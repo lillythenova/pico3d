@@ -1,0 +1,6 @@
+{
+  "name": "Pico3D",
+  "description": "Ultra-lightweight pure-Java OpenGL ES 2.0 3D engine and zero-idle-battery physics sandbox with tactile textured spheres.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
