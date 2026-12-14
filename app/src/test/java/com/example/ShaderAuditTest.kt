@@ -38,5 +38,6 @@ class ShaderAuditTest {
         auditPair("VITA_ORB", ShaderProgram.VITA_ORB_VERTEX_SHADER, ShaderProgram.VITA_ORB_FRAGMENT_SHADER)
         auditPair("GOOEY_CHROME", ShaderProgram.GOOEY_CHROME_VERTEX_SHADER, ShaderProgram.GOOEY_CHROME_FRAGMENT_SHADER)
         auditPair("GL_QUAD", ShaderProgram.GL_QUAD_VERTEX_SHADER, ShaderProgram.GL_QUAD_FRAGMENT_SHADER)
+        auditPair("POOL_TABLE", ShaderProgram.POOL_TABLE_VERTEX_SHADER, ShaderProgram.POOL_TABLE_FRAGMENT_SHADER)
     }
 }

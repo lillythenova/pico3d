@@ -708,6 +708,69 @@ public final class ShaderProgram {
             "  gl_FragColor = outCol;\n" +
             "}\n";
 
+    // =========================================================================
+    // 9. 3D PS VITA POOL TABLE (FELT + ROSEWOOD RAILS + BRASS COLLARS + 3D CUE)
+    // =========================================================================
+    public static final String POOL_TABLE_VERTEX_SHADER =
+            "uniform mat4 uVpMatrix;\n" +
+            "attribute vec3 aPos;\n" +
+            "attribute vec3 aNormal;\n" +
+            "attribute vec4 aColor;\n" +
+            "varying mediump vec3 vWorldPos;\n" +
+            "varying mediump vec3 vWorldNormal;\n" +
+            "varying mediump vec4 vColorMat;\n" +
+            "void main() {\n" +
+            "  gl_Position = uVpMatrix * vec4(aPos, 1.0);\n" +
+            "  vWorldPos = aPos;\n" +
+            "  vWorldNormal = aNormal;\n" +
+            "  vColorMat = aColor;\n" +
+            "}\n";
+
+    public static final String POOL_TABLE_FRAGMENT_SHADER =
+            "precision mediump float;\n" +
+            "uniform vec3 uCameraPos;\n" +
+            "uniform vec2 uPlayHalf;\n" +
+            "varying mediump vec3 vWorldPos;\n" +
+            "varying mediump vec3 vWorldNormal;\n" +
+            "varying mediump vec4 vColorMat;\n" +
+            "void main() {\n" +
+            "  vec3 N = normalize(vWorldNormal);\n" +
+            "  vec3 V = normalize(uCameraPos - vWorldPos);\n" +
+            "  vec3 L = normalize(vec3(-0.22, 0.28, 0.94));\n" +
+            "  vec3 H = normalize(L + V);\n" +
+            "  float ndl = max(dot(N, L), 0.0);\n" +
+            "  float ndh = max(dot(N, H), 0.0);\n" +
+            "  vec3 base = vColorMat.rgb;\n" +
+            "  float matTag = vColorMat.a;\n" +
+            // Overhead warm billiard lamp spotlight + soft vignette
+            "  vec2 pn = vWorldPos.xy / max(uPlayHalf, vec2(0.2));\n" +
+            "  float spot = 1.12 - 0.24 * clamp(dot(pn, pn) * 0.55, 0.0, 1.0);\n" +
+            "  float spec = 0.0;\n" +
+            "  if (matTag < 0.20) {\n" +
+            // Woven teal-emerald billiard felt: cushion shadow AO + fine velvet nap
+            "    float edgeX = 1.0 - smoothstep(0.80, 1.02, abs(pn.x));\n" +
+            "    float edgeY = 1.0 - smoothstep(0.84, 1.02, abs(pn.y));\n" +
+            "    float ao = 0.68 + 0.32 * edgeX * edgeY;\n" +
+            "    float weave = 0.97 + 0.03 * sin(vWorldPos.x * 190.0) * sin(vWorldPos.y * 190.0);\n" +
+            "    base = base * ao * weave * spot;\n" +
+            "    spec = pow(ndh, 10.0) * 0.06;\n" +
+            "  } else if (matTag < 0.55) {\n" +
+            // Hand-rubbed rosewood-mahogany rails & cue wood: subtle grain + satin lacquer
+            "    float grain = sin(vWorldPos.y * 26.0 + sin(vWorldPos.x * 18.0) * 2.4) * 0.5 + 0.5;\n" +
+            "    base = base * (0.86 + 0.22 * grain) * spot;\n" +
+            "    spec = pow(ndh, 34.0) * 0.42;\n" +
+            "  } else if (matTag < 0.85) {\n" +
+            // Brushed warm brass pocket collars
+            "    base = base * (0.88 + 0.25 * ndl);\n" +
+            "    spec = pow(ndh, 48.0) * 0.85;\n" +
+            "  } else {\n" +
+            // Pearl diamond sights & cue ferrule
+            "    spec = pow(ndh, 40.0) * 0.55;\n" +
+            "  }\n" +
+            "  vec3 lit = base * (0.38 + 0.68 * ndl) + vec3(0.98, 0.96, 0.90) * spec;\n" +
+            "  gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);\n" +
+            "}\n";
+
     public final int programId;
 
     private ShaderProgram(int programId) {
