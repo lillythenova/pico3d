@@ -1,0 +1,160 @@
+package com.example
+
+import com.example.engine.LauncherWorld
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.hypot
+
+class LauncherWorldTest {
+
+    private fun buildWorldWithApps(count: Int, letters: CharArray? = null): LauncherWorld {
+        val world = LauncherWorld()
+        world.setViewport(1080f, 2400f, 140f, 80f)
+        val cats = IntArray(count) { 4 } // PLAY
+        val lts = letters ?: CharArray(count) { ('A'.code + (it % 26)).toChar() }
+        val pinned = IntArray(minOf(count, 10)) { it }
+        val atlas = IntArray(count) { it }
+        world.setCatalog(count, cats, lts, pinned, atlas)
+        world.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+        return world
+    }
+
+    @Test
+    fun honeycombLayout_placesTenOrbsIn3232PatternInsideSafeViewport() {
+        val w = buildWorldWithApps(10)
+        assertEquals(10, w.visibleOrbCount)
+
+        // Check zero overlap and strict safe viewport margins (clear of category bar & A-Z rail)
+        val topSafe = w.gridTopNorm
+        val rightSafe = w.azRailLeftNorm
+        for (i in 0 until w.visibleOrbCount) {
+            val x = w.orbNormX[i]
+            val y = w.orbNormY[i]
+            val r = w.orbNormR[i]
+            val ry = r * w.aspect
+            assertTrue("Orb $i left edge out of bounds (x=$x, r=$r)", x - r > 0.01f)
+            assertTrue("Orb $i overlaps right A-Z rail (x=$x, r=$r, rail=$rightSafe)", x + r < rightSafe)
+            assertTrue("Orb $i overlaps top category bar (y=$y, ry=$ry, top=$topSafe)", y - ry >= topSafe)
+            assertTrue("Orb $i bottom out of bounds (y=$y, ry=$ry)", y + ry < 0.96f)
+
+            for (j in i + 1 until w.visibleOrbCount) {
+                val dx = (w.orbNormX[j] - x) * 1080f
+                val dy = (w.orbNormY[j] - y) * 2400f
+                val distPx = hypot(dx, dy)
+                val minPx = (r + w.orbNormR[j]) * 1080f
+                assertTrue("Orbs $i and $j overlap (dist=$distPx, min=$minPx)", distPx > minPx * 1.05f)
+            }
+        }
+
+        // Row 0 has 3 orbs (same y), Row 1 has 2 orbs centered between them
+        assertEquals(w.orbNormY[0], w.orbNormY[1], 0.002f)
+        assertEquals(w.orbNormY[1], w.orbNormY[2], 0.002f)
+        assertEquals(w.orbNormY[3], w.orbNormY[4], 0.002f)
+        assertTrue("Row 1 must sit below Row 0", w.orbNormY[3] > w.orbNormY[0] + 0.05f)
+        assertTrue("Row 1 left orb must stagger between Row 0 orbs 0 and 1", w.orbNormX[3] > w.orbNormX[0] && w.orbNormX[3] < w.orbNormX[1])
+    }
+
+    @Test
+    fun orbitLayout_cornerOrbsStayCompletelyInsideSafeBounds() {
+        val w = buildWorldWithApps(10)
+        // Test top-left (0), top-right adjacent to A-Z rail (2), and bottom-right (9)
+        for (cornerIdx in intArrayOf(0, 2, 9)) {
+            w.openOrbit(cornerIdx, true, 4)
+            repeat(40) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+            assertTrue("Orbit must stay open for corner orb $cornerIdx", w.orbitOpen)
+            assertEquals(4, w.orbitSubCount)
+
+            for (s in 0 until w.orbitSubCount) {
+                val sx = w.orbitSubNormX[s]
+                val sy = w.orbitSubNormY[s]
+                val sr = w.orbitSubNormR[s]
+                val sry = sr * w.aspect
+                assertTrue("Corner $cornerIdx sub $s left clip ($sx-$sr)", sx - sr >= 0.01f)
+                assertTrue("Corner $cornerIdx sub $s right clip ($sx+$sr vs rail ${w.azRailLeftNorm})", sx + sr <= w.azRailLeftNorm)
+                assertTrue("Corner $cornerIdx sub $s top clip ($sy-$sry vs ${w.gridTopNorm})", sy - sry >= w.gridTopNorm)
+                assertTrue("Corner $cornerIdx sub $s bottom clip ($sy+$sry)", sy + sry <= 0.96f)
+            }
+            // Start pill also inside viewport
+            assertTrue("START pill left clip", w.orbitStartNormX - w.orbitStartNormHalfW >= 0.01f)
+            assertTrue("START pill right clip", w.orbitStartNormX + w.orbitStartNormHalfW <= w.azRailLeftNorm)
+            assertTrue("START pill bottom clip", w.orbitStartNormY + w.orbitStartNormHalfH <= 0.97f)
+            w.closeOrbit()
+            repeat(40) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        }
+    }
+
+    @Test
+    fun azScrubber_denseLetterLocksAndScrollsAllFifteenApps_andEmptyLetterSkipsCleanly() {
+        // 15 apps starting with 'S', 0 starting with 'X'
+        val letters = CharArray(15) { 'S' }
+        val w = buildWorldWithApps(15, letters)
+
+        // Locate 'S' y position on A-Z rail ('★' = 0, 'A'=1 ... 'S'=19, 'X'=24)
+        val railX = 0.96f
+        val sNormY = w.getAzTickNormY(19) // 'S'
+        val xNormY = w.getAzTickNormY(24) // 'X'
+
+        // Touch empty letter 'X' -> 0 apps, no crash
+        w.onAzTouchMove(railX, xNormY)
+        w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+        assertTrue(w.scrubberActive)
+        assertEquals(0, w.scrubberFanCount)
+
+        // Move to 'S' -> fans out 6 visible orbs out of 15
+        w.onAzTouchMove(railX, sNormY)
+        repeat(10) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        assertEquals(19, w.scrubberLetterIdx)
+        assertEquals(6, w.scrubberFanCount)
+        assertEquals(15, w.scrubberLetterTotalApps)
+
+        // Slide left into fan zone to LOCK letter 'S' and scroll vertically down to reach app #14
+        w.onAzTouchMove(0.72f, sNormY)
+        assertTrue("Sliding left into fan must lock active letter", w.scrubberLetterLocked)
+        w.onAzTouchMove(0.72f, sNormY + 0.35f)
+        w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+        assertEquals("Letter 'S' must remain locked while scrolling dense fan", 19, w.scrubberLetterIdx)
+        assertTrue("Scroll offset must advance past first 6 apps (offset=${w.scrubberFanScrollOffset})", w.scrubberFanScrollOffset >= 6)
+
+        // Releasing over focused fan orb launches a valid app index in 0..14
+        val focusSlot = w.scrubberFocusedSlot.coerceIn(0, w.scrubberFanCount - 1)
+        val fx = w.scrubberFanNormX[focusSlot]
+        val fy = w.scrubberFanNormY[focusSlot]
+        val launched = w.onAzTouchUp(fx, fy)
+        assertTrue("Releasing on focused orb must launch app (got $launched)", launched in 0..14)
+    }
+
+    @Test
+    fun catalogRemoval_prunesOpenOrbitSafely() {
+        val w = buildWorldWithApps(10)
+        w.openOrbit(3, true, 4)
+        w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+        assertTrue(w.orbitOpen)
+
+        // Remove apps down to 2 -> app 3 no longer exists!
+        val cats = intArrayOf(4, 4)
+        val lts = charArrayOf('A', 'B')
+        val pinned = intArrayOf(0, 1)
+        val atlas = intArrayOf(0, 1)
+        w.setCatalog(2, cats, lts, pinned, atlas)
+        w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+
+        assertFalse("Open Orbit must close cleanly when its app is uninstalled", w.orbitOpen)
+        assertEquals(2, w.visibleOrbCount)
+    }
+
+    @Test
+    fun idleSettled_becomesTrueAfterSpringsConverge() {
+        val w = buildWorldWithApps(10)
+        w.pressOrbRipple(4)
+        w.onHorizontalDrag(-0.35f)
+        w.onHorizontalRelease(-1.5f)
+        assertFalse("Active spring motion must not report idle", w.isIdleSettled())
+
+        repeat(150) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        assertTrue("Launcher springs must converge to idle sleep within ~2.4s", w.isIdleSettled())
+        assertTrue("Horizontal swipe left must advance category", abs(w.categoryIndex - 1) == 0)
+    }
+}
