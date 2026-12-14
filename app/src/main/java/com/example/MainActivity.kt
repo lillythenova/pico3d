@@ -27,14 +27,17 @@ import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.example.engine.AdaptiveSensorController
+import com.example.engine.LauncherWorld
 import com.example.engine.Pico3DSurfaceView
 import com.example.engine.TextureManager
 import com.example.engine.Tiny3DRenderer
+import com.example.engine.VitaWaveTheme
 import com.example.launcher.AppRepository
 import com.example.launcher.AppShortcutInfo
 import com.example.launcher.LauncherApp
 import com.example.launcher.LauncherPrefs
 import com.example.ui.CategoryPickerSheet
+import com.example.ui.HomeAppsPickerOverlay
 import com.example.ui.LauncherModal
 import com.example.ui.LauncherSettingsSheet
 import com.example.ui.SandboxScreen
@@ -70,6 +73,7 @@ class MainActivity : ComponentActivity() {
     private var activeModal by mutableStateOf(LauncherModal.NONE)
     private var engineModeState by mutableIntStateOf(Tiny3DRenderer.MODE_LAUNCHER)
     private var allAppsState by mutableStateOf<List<LauncherApp>>(emptyList())
+    private var pinnedKeysState by mutableStateOf<Set<String>>(emptySet())
     private var categoryPickerApp by mutableStateOf<LauncherApp?>(null)
     private var isDefaultHomeState by mutableStateOf(false)
     private var wallpaperModeState by mutableIntStateOf(LauncherPrefs.WALLPAPER_VITA_WAVE)
@@ -118,6 +122,7 @@ class MainActivity : ComponentActivity() {
         surfaceView.setHapticsEnabled(hapticsEnabledState)
         surfaceView.setPoolSoundsEnabled(poolSoundsEnabledState)
         applyWallpaperWindowMode(wallpaperModeState)
+        sync3DSettingsVisuals()
         if (wallpaperModeState == LauncherPrefs.WALLPAPER_CUSTOM_PHOTO) {
             loadSavedCustomWallpaperAsync()
         }
@@ -152,7 +157,17 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                override fun onShakeDetected(intensity: Float) {}
+                override fun onShakeDetected(intensity: Float) {
+                    if (tiltEnabledState && engineModeState == Tiny3DRenderer.MODE_LAUNCHER) {
+                        surfaceView.triggerShakeImpulse(intensity)
+                    }
+                }
+
+                override fun onDirectionalShake(dirX: Float, dirY: Float, dirZ: Float, strength: Float) {
+                    if (tiltEnabledState && engineModeState == Tiny3DRenderer.MODE_LAUNCHER) {
+                        surfaceView.triggerDirectionalShakeImpulse(dirX, dirY, dirZ, strength)
+                    }
+                }
 
                 override fun onInertialAccel(ax: Float, ay: Float, az: Float) {
                     if (tiltEnabledState && engineModeState != Tiny3DRenderer.MODE_SANDBOX) {
@@ -212,7 +227,8 @@ class MainActivity : ComponentActivity() {
                     3 -> {
                         if (app.isSystemApp) {
                             isDefaultHomeState = appRepo.isDefaultHome()
-                            setModal(LauncherModal.SETTINGS)
+                            sync3DSettingsVisuals()
+                            surfaceView.open3DSettings()
                         } else {
                             appRepo.requestUninstall(app.packageName)
                         }
@@ -225,8 +241,13 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onOpenSettings() {
+                // Settings Deck is now 100% 3D inside OpenGL ES 2.0 (zero 2D bottom sheet!)
                 isDefaultHomeState = appRepo.isDefaultHome()
-                setModal(LauncherModal.SETTINGS)
+                sync3DSettingsVisuals()
+            }
+
+            override fun onSettingsAction(controlId: Int) {
+                handle3DSettingsAction(controlId)
             }
 
             override fun onModeChanged(mode: Int) {
@@ -305,8 +326,10 @@ class MainActivity : ComponentActivity() {
                                             appRepo.openWebOrUrl(q)
                                         },
                                         onOpenSettings = {
+                                            setModal(LauncherModal.NONE)
                                             isDefaultHomeState = appRepo.isDefaultHome()
-                                            setModal(LauncherModal.SETTINGS)
+                                            sync3DSettingsVisuals()
+                                            surfaceView.open3DSettings()
                                         },
                                         onDismiss = { setModal(LauncherModal.NONE) }
                                     )
@@ -375,6 +398,19 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onDismiss = { setModal(LauncherModal.NONE) }
                                     )
+                                    LauncherModal.PICK_HOME_APPS -> HomeAppsPickerOverlay(
+                                        allApps = allAppsState,
+                                        pinnedKeys = pinnedKeysState,
+                                        onTogglePin = { key ->
+                                            prefs.togglePin(key)
+                                            pinnedKeysState = prefs.getPinnedKeys().toSet()
+                                            appRepo.reloadAsync()
+                                        },
+                                        onDone = {
+                                            setModal(LauncherModal.NONE)
+                                            surfaceView.returnToHomeRoot()
+                                        }
+                                    )
                                     LauncherModal.CATEGORY_PICKER -> {
                                         val app = categoryPickerApp
                                         if (app != null) {
@@ -431,6 +467,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         isDefaultHomeState = appRepo.isDefaultHome()
+        sync3DSettingsVisuals()
         glSurfaceView?.resumeEngine()
         syncSensorOwner()
     }
@@ -487,6 +524,7 @@ class MainActivity : ComponentActivity() {
         runOnUiThread {
             currentAppsSnapshot = all
             allAppsState = all
+            pinnedKeysState = pinned.map { it.key }.toSet()
             sv.setCatalogData(count, categories, letters, pinnedOrder, labels, keys)
         }
         enqueueAppIconsAsync(all, pinned)
@@ -533,10 +571,105 @@ class MainActivity : ComponentActivity() {
                     applyWallpaperWindowMode(LauncherPrefs.WALLPAPER_CUSTOM_PHOTO)
                     glSurfaceView?.setCustomWallpaperBitmap(bmp)
                     glSurfaceView?.setWallpaperMode(LauncherPrefs.WALLPAPER_CUSTOM_PHOTO)
+                    sync3DSettingsVisuals()
                 }
             } catch (_: Throwable) {
             }
         }
+    }
+
+    private fun sync3DSettingsVisuals() {
+        glSurfaceView?.syncSettingsVisuals(
+            wallpaperModeState,
+            waveThemeModeState,
+            showSparklesState,
+            showHomeLabelsState,
+            tiltEnabledState,
+            hapticsEnabledState,
+            poolSoundsEnabledState,
+            isDefaultHomeState
+        )
+    }
+
+    private fun handle3DSettingsAction(controlId: Int) {
+        val sv = glSurfaceView ?: return
+        when (controlId) {
+            LauncherWorld.SET_POOL -> {
+                sv.close3DSettings()
+                sv.setEngineMode(Tiny3DRenderer.MODE_POOL)
+            }
+            LauncherWorld.SET_SANDBOX -> {
+                sv.close3DSettings()
+                sv.setEngineMode(Tiny3DRenderer.MODE_SANDBOX)
+            }
+            LauncherWorld.SET_WP_VITA -> {
+                wallpaperModeState = LauncherPrefs.WALLPAPER_VITA_WAVE
+                prefs.wallpaperMode = wallpaperModeState
+                applyWallpaperWindowMode(wallpaperModeState)
+                sv.setWallpaperMode(wallpaperModeState)
+            }
+            LauncherWorld.SET_WP_PHONE -> {
+                wallpaperModeState = LauncherPrefs.WALLPAPER_SYSTEM
+                prefs.wallpaperMode = wallpaperModeState
+                applyWallpaperWindowMode(wallpaperModeState)
+                sv.setWallpaperMode(wallpaperModeState)
+            }
+            LauncherWorld.SET_WP_PHOTO -> {
+                pickWallpaperLauncher.launch("image/*")
+            }
+            LauncherWorld.SET_THEME_AUTO -> {
+                waveThemeModeState = -1
+                prefs.waveThemeMode = -1
+                sv.setWaveThemeLock(-1)
+            }
+            in LauncherWorld.SET_THEME_BASE until (LauncherWorld.SET_THEME_BASE + VitaWaveTheme.PRESETS.size) -> {
+                val preset = controlId - LauncherWorld.SET_THEME_BASE
+                waveThemeModeState = preset
+                prefs.waveThemeMode = preset
+                wallpaperModeState = LauncherPrefs.WALLPAPER_VITA_WAVE
+                prefs.wallpaperMode = wallpaperModeState
+                applyWallpaperWindowMode(wallpaperModeState)
+                sv.setWallpaperMode(wallpaperModeState)
+                sv.setWaveThemeLock(preset)
+            }
+            LauncherWorld.SET_TOGGLE_SPARKLES -> {
+                showSparklesState = !showSparklesState
+                prefs.showSparkles = showSparklesState
+                sv.setShowSparkles(showSparklesState)
+            }
+            LauncherWorld.SET_TOGGLE_LABELS -> {
+                showHomeLabelsState = !showHomeLabelsState
+                prefs.showHomeLabels = showHomeLabelsState
+                sv.setShowHomeLabels(showHomeLabelsState)
+            }
+            LauncherWorld.SET_TOGGLE_TILT -> {
+                tiltEnabledState = !tiltEnabledState
+                prefs.tiltEnabled = tiltEnabledState
+                if (!tiltEnabledState) {
+                    sv.setGravityVector(0f, -1f, 0f, false, 15)
+                }
+                syncSensorOwner()
+            }
+            LauncherWorld.SET_TOGGLE_HAPTICS -> {
+                hapticsEnabledState = !hapticsEnabledState
+                prefs.hapticsEnabled = hapticsEnabledState
+                sv.setHapticsEnabled(hapticsEnabledState)
+            }
+            LauncherWorld.SET_TOGGLE_POOL_SFX -> {
+                poolSoundsEnabledState = !poolSoundsEnabledState
+                prefs.poolSoundsEnabled = poolSoundsEnabledState
+                sv.setPoolSoundsEnabled(poolSoundsEnabledState)
+            }
+            LauncherWorld.SET_DEFAULT_HOME -> {
+                appRepo.openDefaultHomeSettings()
+            }
+            LauncherWorld.SET_PICK_HOME -> {
+                sv.close3DSettings()
+                pinnedKeysState = prefs.getPinnedKeys().toSet()
+                setModal(LauncherModal.PICK_HOME_APPS)
+            }
+        }
+        sync3DSettingsVisuals()
     }
 
     private fun loadSavedCustomWallpaperAsync() {

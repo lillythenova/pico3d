@@ -4,25 +4,38 @@ import android.content.pm.ApplicationInfo
 import java.util.Locale
 
 /**
- * Deterministic app auto-categorizer, first-launch ★ Home favorite seeder,
+ * Smart token-aware app categorizer, first-launch ★ Home favorite seeder,
  * A-Z index normalizer, and instant fuzzy search ranker.
  */
 object AppClassifier {
 
-    private val TALK_HINTS = arrayOf(
-        "dialer", "phone", "telecom", "contacts", "messaging", "mms", "sms",
-        "whatsapp", "telegram", "signal", "discord", "slack", "messenger",
-        "mail", "gmail", "proton", "tutanota", "outlook", "chat", "element",
-        "matrix", "teams", "zoom", "meet", "skype", "viber", "line", "wechat",
-        "reddit", "twitter", "mastodon", "bluesky", "instagram", "snapchat", "threads"
+    // Exact package/word tokens so "line" never falsely matches "offline" and "chatgpt" stays in Tools!
+    private val TOOL_OVERRIDE_HINTS = arrayOf(
+        "chatgpt", "openai", "claude", "gemini", "perplexity",
+        "browser", "brave", "vanadium", "chrome", "firefox", "cromite", "mull", "opera", "edge",
+        "settings", "launcher", "tailscale", "kdeconnect", "wiz", "thermometer",
+        "calculator", "clock", "calendar", "files", "terminal", "termux", "github", "obsidian", "keep", "notes"
+    )
+
+    private val SOCIAL_HINTS = arrayOf(
+        "dialer", "phone", "telecom", "contacts", "messaging", "messages", "mms", "sms",
+        "whatsapp", "telegram", "signal", "discord", "slack", "messenger", "fluxer",
+        "gmail", "protonmail", "tutanota", "outlook", "infomaniak", "thunderbird", "k9", "fairmail",
+        "element", "matrix", "teams", "zoom", "skype", "viber", "wechat",
+        "reddit", "twitter", "mastodon", "bluesky", "instagram", "snapchat", "threads", "facebook"
     )
 
     private val MEDIA_HINTS = arrayOf(
-        "camera", "gallery", "photos", "music", "spotify", "youtube", "vimeo",
-        "netflix", "twitch", "plex", "jellyfin", "vlc", "mpv", "podcast",
-        "audible", "soundcloud", "tidal", "deezer", "recorder", "audio",
-        "video", "media", "cinema", "radio", "bandcamp", "newpipe", "grayjay",
-        "snapseed", "lightroom", "canva"
+        "camera", "gallery", "photos", "music", "simpmusic", "spotify", "youtube", "tizentube",
+        "tiktok", "ytdlnis", "vimeo", "netflix", "twitch", "plex", "jellyfin", "vlc", "mpv",
+        "podcast", "audible", "soundcloud", "tidal", "deezer", "recorder", "audio",
+        "video", "media", "cinema", "radio", "bandcamp", "newpipe", "grayjay", "snapseed", "lightroom", "canva"
+    )
+
+    private val GAME_HINTS = arrayOf(
+        "game", "games", "xbox", "xstreaming", "playstation", "steam", "roblox", "minecraft",
+        "clonedrone", "supercell", "clash", "brawl", "genshin", "honkai", "fortnite", "pubg",
+        "retroarch", "dolphin", "ppsspp", "citra", "yuzu", "vita3k", "drastic", "lemuroid", "itch"
     )
 
     private val PRIORITY_CORE_HINTS = arrayOf(
@@ -30,33 +43,52 @@ object AppClassifier {
         arrayOf("messaging", "sms", "mms", "messages", "signal", "whatsapp"),
         arrayOf("camera"),
         arrayOf("vanadium", "chrome", "firefox", "brave", "browser", "mull", "cromite"),
-        arrayOf("music", "spotify", "youtube", "newpipe", "vlc"),
-        arrayOf("maps", "osmand", "organicmaps", "waze"),
+        arrayOf("simpmusic", "music", "spotify", "youtube", "newpipe", "vlc"),
+        arrayOf("discord", "telegram"),
         arrayOf("gallery", "photos", "aves"),
+        arrayOf("maps", "osmand", "organicmaps", "waze"),
         arrayOf("notes", "keep", "obsidian", "standardnotes"),
-        arrayOf("calendar", "etar"),
         arrayOf("settings")
     )
+
+    private fun matchesToken(pkg: String, lbl: String, hints: Array<String>): Boolean {
+        val tokens = (pkg + " " + lbl).split('.', '_', '-', ' ', '/')
+        for (h in hints) {
+            if (tokens.any { it == h || (h.length >= 5 && it.contains(h)) }) {
+                return true
+            }
+        }
+        return false
+    }
 
     fun classify(packageName: String, label: String, appCategory: Int): LauncherCategory {
         val pkg = packageName.lowercase(Locale.ROOT)
         val lbl = label.lowercase(Locale.ROOT)
 
+        // 1. Explicit tool/browser/AI overrides first (prevents ChatGPT/Brave/Settings misrouting!)
+        if (matchesToken(pkg, lbl, TOOL_OVERRIDE_HINTS)) {
+            return LauncherCategory.TOOLS
+        }
+
+        // 2. Android OS category signals
         when (appCategory) {
-            ApplicationInfo.CATEGORY_SOCIAL -> return LauncherCategory.TALK
+            ApplicationInfo.CATEGORY_GAME -> return LauncherCategory.GAMES
             ApplicationInfo.CATEGORY_AUDIO,
             ApplicationInfo.CATEGORY_VIDEO,
             ApplicationInfo.CATEGORY_IMAGE -> return LauncherCategory.MEDIA
-            ApplicationInfo.CATEGORY_GAME -> return LauncherCategory.PLAY
+            ApplicationInfo.CATEGORY_SOCIAL -> {
+                // TikTok / YouTube sometimes declare SOCIAL; keep video apps in Media
+                return if (matchesToken(pkg, lbl, MEDIA_HINTS)) LauncherCategory.MEDIA else LauncherCategory.SOCIAL
+            }
         }
 
-        if (TALK_HINTS.any { pkg.contains(it) || lbl.contains(it) }) {
-            return LauncherCategory.TALK
-        }
-        if (MEDIA_HINTS.any { pkg.contains(it) || lbl.contains(it) }) {
-            return LauncherCategory.MEDIA
-        }
-        return LauncherCategory.PLAY
+        // 3. Smart token hints
+        if (matchesToken(pkg, lbl, GAME_HINTS)) return LauncherCategory.GAMES
+        if (matchesToken(pkg, lbl, MEDIA_HINTS)) return LauncherCategory.MEDIA
+        if (matchesToken(pkg, lbl, SOCIAL_HINTS)) return LauncherCategory.SOCIAL
+        if (pkg.contains("mail") || lbl.contains("mail")) return LauncherCategory.SOCIAL
+
+        return LauncherCategory.TOOLS
     }
 
     fun sortLetterFor(label: String): Char {
@@ -75,7 +107,7 @@ object AppClassifier {
             val match = apps.firstOrNull { app ->
                 val pkg = app.packageName.lowercase(Locale.ROOT)
                 val lbl = app.label.lowercase(Locale.ROOT)
-                !chosen.contains(app.key) && group.any { hint -> pkg.contains(hint) || lbl.contains(hint) }
+                !chosen.contains(app.key) && matchesToken(pkg, lbl, group)
             }
             if (match != null) {
                 chosen.add(match.key)

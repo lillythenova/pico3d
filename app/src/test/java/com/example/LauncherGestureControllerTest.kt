@@ -18,6 +18,7 @@ class LauncherGestureControllerTest {
         val subActions = ArrayList<Pair<Int, Int>>()
         var searchOpened = 0
         var settingsOpened = 0
+        val settingsActions = ArrayList<Int>()
         var poolEntered = 0
         var poolExited = 0
         var cueStrikes = 0
@@ -29,6 +30,7 @@ class LauncherGestureControllerTest {
         override fun onOrbitSubAction(appIdx: Int, subIdx: Int, systemMode: Boolean) { subActions.add(appIdx to subIdx) }
         override fun onOpenSearch() { searchOpened++ }
         override fun onOpenSettings() { settingsOpened++ }
+        override fun onSettingsAction(controlId: Int) { settingsActions.add(controlId) }
         override fun onEnterPool() { poolEntered++ }
         override fun onExitPool() { poolExited++ }
         override fun onCueStrike(power01: Float) { cueStrikes++ }
@@ -215,5 +217,22 @@ class LauncherGestureControllerTest {
         ctl.onUp(0.55f, 0.42f, 200L)
         assertTrue("Kept-open fan should scroll on vertical drag (offset=${world.scrubberFanScrollOffset})", world.scrubberFanScrollOffset > 0)
         assertTrue("Fan should stay open after scrolling", world.scrubberKeepOpen)
+    }
+
+    @Test
+    fun settings3DDeck_opensHits3DCapsuleAndClosesOutside() {
+        ctl.onDown(world.cornerOrbNormX, world.cornerOrbNormY, 0L)
+        ctl.onUp(world.cornerOrbNormX, world.cornerOrbNormY, 40L)
+        assertTrue("3D Settings Deck should open on corner orb tap", world.settingsOpen)
+
+        val px = LauncherWorld.SET_CX[LauncherWorld.SET_POOL]
+        val py = LauncherWorld.SET_CY[LauncherWorld.SET_POOL]
+        ctl.onDown(px, py, 100L)
+        ctl.onUp(px, py, 140L)
+        assertEquals(listOf(LauncherWorld.SET_POOL), listener.settingsActions)
+
+        ctl.onDown(0.02f, 0.96f, 200L)
+        ctl.onUp(0.02f, 0.96f, 240L)
+        assertFalse("Tapping outside 3D Settings Deck must close it", world.settingsOpen)
     }
 }

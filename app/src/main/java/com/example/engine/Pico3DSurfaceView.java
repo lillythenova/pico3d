@@ -10,6 +10,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.Choreographer;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.Surface;
@@ -39,6 +40,7 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         void onOrbitSubAction(int appIdx, int subIdx, boolean systemMode);
         void onOpenSearch();
         void onOpenSettings();
+        void onSettingsAction(int controlId);
         void onModeChanged(int mode);
         void onIdleStateChanged(boolean idle);
         void onSurfaceRecreated();
@@ -55,9 +57,8 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     private final ScaleGestureDetector scaleDetector;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    private static final long IDLE_WAVE_FRAME_MS = 33L; // 30 FPS smooth launcher idle wave
     private static final float FPS_IDLE = 30.0f;
-    private static final float FPS_ACTIVE = 60.0f;
+    private static final float FPS_ACTIVE = 120.0f;
     private static final float FPS_BENCHMARK = 120.0f;
 
     private SandboxCallback callback;
@@ -66,26 +67,32 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     private volatile boolean continuousActive = false;
     private volatile boolean idleWaveLoopActive = false;
     private float currentSurfaceFps = 0.0f;
+    private float lastWakeGx = 0f, lastWakeGy = -1f;
+    private long lastIdleRenderNs = 0L;
 
     private boolean isPinchingUi = false;
     private float cumulativePinchScale = 1.0f;
 
-    private final Runnable idleWavePulse = new Runnable() {
+    // Exact VSync-aligned Choreographer callback for silky zero-jitter 30Hz idle wave!
+    private final Choreographer.FrameCallback idleChoreographerCb = new Choreographer.FrameCallback() {
         @Override
-        public void run() {
+        public void doFrame(long frameTimeNanos) {
             if (!isResumed || !idleWaveLoopActive || continuousActive) return;
-            requestRender();
-            mainHandler.postDelayed(this, IDLE_WAVE_FRAME_MS);
+            if (frameTimeNanos - lastIdleRenderNs >= 31_000_000L) {
+                lastIdleRenderNs = frameTimeNanos;
+                requestRender();
+            }
+            Choreographer.getInstance().postFrameCallback(this);
         }
     };
 
     public Pico3DSurfaceView(Context context) {
         super(context);
         setEGLContextClientVersion(2);
-        // Zero-MSAA RGBA8888 + 16-bit depth + TRANSLUCENT format so System Wallpaper shines through
-        // cleanly when selected, while PS Vita Wave & Custom Photo render 100% opaque!
+        // Zero-MSAA RGBA8888 + 16-bit depth; starts OPAQUE for direct zero-copy HWC scanout,
+        // switching to TRANSLUCENT only when the user picks Phone System Wallpaper!
         setEGLConfigChooser(8, 8, 8, 8, 16, 0);
-        getHolder().setFormat(PixelFormat.TRANSLUCENT);
+        getHolder().setFormat(PixelFormat.OPAQUE);
         setPreserveEGLContextOnPause(true);
 
         this.world = new PhysicsWorld();
@@ -139,7 +146,16 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
                     @Override
                     public void onOpenSettings() {
                         mainHandler.post(() -> {
+                            wakeEngine(false);
                             if (launcherCallback != null) launcherCallback.onOpenSettings();
+                        });
+                    }
+
+                    @Override
+                    public void onSettingsAction(int controlId) {
+                        mainHandler.post(() -> {
+                            wakeEngine(false);
+                            if (launcherCallback != null) launcherCallback.onSettingsAction(controlId);
                         });
                     }
 
@@ -283,17 +299,26 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     }
 
     private void startIdleWaveLoop() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(this::startIdleWaveLoop);
+            return;
+        }
         if (!isResumed || continuousActive) return;
         if (!idleWaveLoopActive) {
             idleWaveLoopActive = true;
-            mainHandler.removeCallbacks(idleWavePulse);
-            mainHandler.postDelayed(idleWavePulse, IDLE_WAVE_FRAME_MS);
+            lastIdleRenderNs = 0L;
+            Choreographer.getInstance().removeFrameCallback(idleChoreographerCb);
+            Choreographer.getInstance().postFrameCallback(idleChoreographerCb);
         }
     }
 
     private void stopIdleWaveLoop() {
         idleWaveLoopActive = false;
-        mainHandler.removeCallbacks(idleWavePulse);
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(() -> Choreographer.getInstance().removeFrameCallback(idleChoreographerCb));
+            return;
+        }
+        Choreographer.getInstance().removeFrameCallback(idleChoreographerCb);
     }
 
     public void setSandboxCallback(SandboxCallback callback) {
@@ -348,7 +373,37 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     }
 
     public void setWallpaperMode(int mode) {
+        getHolder().setFormat(mode == Tiny3DRenderer.WALLPAPER_SYSTEM
+                ? PixelFormat.TRANSLUCENT
+                : PixelFormat.OPAQUE);
         renderer.setWallpaperMode(mode);
+        wakeEngine(false);
+    }
+
+    public void syncSettingsVisuals(
+            int wallpaperMode,
+            int waveThemeLock,
+            boolean showSparkles,
+            boolean showHomeLabels,
+            boolean tiltEnabled,
+            boolean hapticsEnabled,
+            boolean poolSoundsEnabled,
+            boolean isDefaultHome
+    ) {
+        renderer.vitaLauncherRenderer.syncSettingsVisuals(
+                wallpaperMode, waveThemeLock, showSparkles, showHomeLabels,
+                tiltEnabled, hapticsEnabled, poolSoundsEnabled, isDefaultHome
+        );
+        if (isResumed) requestRender();
+    }
+
+    public void open3DSettings() {
+        queueEvent(launcherWorld::openSettings);
+        wakeEngine(false);
+    }
+
+    public void close3DSettings() {
+        queueEvent(launcherWorld::closeSettings);
         wakeEngine(false);
     }
 
@@ -389,15 +444,24 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         wakeEngine(false);
     }
 
-    /** Returns true if an internal engine state (Orbit, Scrubber, Pool, or Sandbox) was dismissed. */
+    /** Returns true if an internal engine state (3D Settings, Orbit, Scrubber, Tube Filter, Pool, or Sandbox) was dismissed. */
     public boolean handleBackPressed() {
         int mode = renderer.getEngineMode();
         if (mode == Tiny3DRenderer.MODE_POOL || mode == Tiny3DRenderer.MODE_SANDBOX) {
             setEngineMode(Tiny3DRenderer.MODE_LAUNCHER);
             return true;
         }
+        if (launcherWorld.settingsOpen) {
+            close3DSettings();
+            return true;
+        }
         if (launcherWorld.orbitOpen || launcherWorld.scrubberActive) {
             closeOverlaysOnEngine();
+            return true;
+        }
+        if (launcherWorld.tubeFilterActive) {
+            queueEvent(() -> launcherWorld.setCategory(launcherWorld.categoryIndex));
+            wakeEngine(false);
             return true;
         }
         return false;
@@ -483,7 +547,11 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         });
         if (isResumed) {
             stopIdleWaveLoop();
-            applySurfaceFrameRate(benchmarkMode ? FPS_BENCHMARK : FPS_ACTIVE);
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                applySurfaceFrameRate(benchmarkMode ? FPS_BENCHMARK : FPS_ACTIVE);
+            } else {
+                mainHandler.post(() -> applySurfaceFrameRate(benchmarkMode ? FPS_BENCHMARK : FPS_ACTIVE));
+            }
             if (!continuousActive) {
                 continuousActive = true;
                 setRenderMode(RENDERMODE_CONTINUOUSLY);
@@ -507,23 +575,38 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
 
     public void setGravityVector(float gx, float gy, float gz, boolean virtualTilt, int sensorHz) {
         renderer.postGravityLockFree(gx, gy, gz, virtualTilt, sensorHz);
-        // Only wake 60Hz continuously for Sandbox marble rolling; Launcher silk wave & gentle orb sway
-        // smoothly consume gravity at 30Hz idle without waking full-rate rendering!
-        if (renderer.getEngineMode() == Tiny3DRenderer.MODE_SANDBOX && isResumed && !continuousActive) {
-            wakeEngine();
+        if (!isResumed) return;
+        if (renderer.getEngineMode() == Tiny3DRenderer.MODE_SANDBOX) {
+            if (!continuousActive) wakeEngine();
+        } else {
+            // Wake silky 120Hz whenever the user noticeably tilts the phone so 3D orbs & camera glide smoothly!
+            float delta = Math.abs(gx - lastWakeGx) + Math.abs(gy - lastWakeGy);
+            if (delta > 0.08f) {
+                lastWakeGx = gx;
+                lastWakeGy = gy;
+                if (!continuousActive) wakeEngine(false);
+            }
         }
     }
 
     public void setInertialAccel(float ax, float ay, float az) {
         renderer.postInertialAccelLockFree(ax, ay, az);
-        if (renderer.getEngineMode() == Tiny3DRenderer.MODE_SANDBOX && isResumed && !continuousActive) {
-            wakeEngine();
+        if (!isResumed) return;
+        if (renderer.getEngineMode() == Tiny3DRenderer.MODE_SANDBOX) {
+            if (!continuousActive) wakeEngine();
+        } else if ((Math.abs(ax) + Math.abs(ay)) > 1.3f && !continuousActive) {
+            wakeEngine(false);
         }
     }
 
     public void triggerDirectionalShakeImpulse(float dirX, float dirY, float dirZ, float strength) {
-        if (renderer.getEngineMode() != Tiny3DRenderer.MODE_SANDBOX) return;
         haptics.playShakeBurst(strength);
+        if (renderer.getEngineMode() == Tiny3DRenderer.MODE_LAUNCHER) {
+            queueEvent(() -> launcherWorld.applyShakeImpulse(dirX, dirY, strength));
+            wakeEngine(false);
+            return;
+        }
+        if (renderer.getEngineMode() != Tiny3DRenderer.MODE_SANDBOX) return;
         queueEvent(() -> {
             world.applyDirectionalShakeImpulse(dirX, dirY, dirZ, strength);
             renderer.resetFrameClock();
@@ -533,8 +616,13 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     }
 
     public void triggerShakeImpulse(float strength) {
-        if (renderer.getEngineMode() != Tiny3DRenderer.MODE_SANDBOX) return;
         haptics.playShakeBurst(strength);
+        if (renderer.getEngineMode() == Tiny3DRenderer.MODE_LAUNCHER) {
+            queueEvent(() -> launcherWorld.applyShakeImpulse(0.75f, 0.55f, strength));
+            wakeEngine(false);
+            return;
+        }
+        if (renderer.getEngineMode() != Tiny3DRenderer.MODE_SANDBOX) return;
         queueEvent(() -> {
             world.applyShakeImpulse(strength);
             renderer.resetFrameClock();

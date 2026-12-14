@@ -67,7 +67,8 @@ enum class LauncherModal {
     NONE,
     SEARCH,
     SETTINGS,
-    CATEGORY_PICKER
+    CATEGORY_PICKER,
+    PICK_HOME_APPS
 }
 
 private val VitaSapphireSurface = Color(0xEE0B1C42)
@@ -729,26 +730,31 @@ fun CategoryPickerSheet(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf(LauncherCategory.TALK, LauncherCategory.MEDIA, LauncherCategory.PLAY).forEach { cat ->
+                listOf(
+                    LauncherCategory.SOCIAL,
+                    LauncherCategory.MEDIA,
+                    LauncherCategory.GAMES,
+                    LauncherCategory.TOOLS
+                ).forEach { cat ->
                     val selected = app.category == cat
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(18.dp))
                             .background(if (selected) VitaPillActive else Color(cat.pillArgb))
                             .border(
                                 width = if (selected) 1.5.dp else 1.dp,
                                 color = if (selected) Color.White else VitaRimBorder,
-                                shape = RoundedCornerShape(20.dp)
+                                shape = RoundedCornerShape(18.dp)
                             )
                             .clickable { onSelectCategory(cat) }
-                            .padding(vertical = 12.dp),
+                            .padding(vertical = 11.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = cat.label,
                             color = if (selected) VitaNavyInk else Color.White,
-                            fontSize = 14.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -787,6 +793,154 @@ fun CategoryPickerSheet(
                         Icon(PicoIcons.Delete, null, tint = Color(0xFFFFB0BC), modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Uninstall", color = Color(0xFFFFD8DE), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun HomeAppsPickerOverlay(
+    allApps: List<LauncherApp>,
+    pinnedKeys: Set<String>,
+    onTogglePin: (String) -> Unit,
+    onDone: () -> Unit
+) {
+    var filter by remember { mutableStateOf("") }
+    val shown = remember(filter, allApps) {
+        val q = filter.trim()
+        if (q.isEmpty()) allApps else AppClassifier.fuzzyFilter(allApps, q)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x99040B1F))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDone
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(16.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.Center)
+                .clip(RoundedCornerShape(28.dp))
+                .background(VitaSapphireSurface)
+                .border(1.2.dp, VitaRimBorder, RoundedCornerShape(28.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "★ Pick Home Apps",
+                        color = Color.White,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${pinnedKeys.size} selected for startup Home",
+                        color = VitaCyan.copy(alpha = 0.85f),
+                        fontSize = 12.sp
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(VitaPillActive)
+                        .clickable(onClick = onDone)
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text("Done", color = VitaNavyInk, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(VitaSapphireCard)
+                    .border(1.dp, VitaRimBorder, RoundedCornerShape(20.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(PicoIcons.Search, null, tint = VitaCyan, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (filter.isEmpty()) {
+                        Text("Filter apps...", color = Color(0x88C4E4FF), fontSize = 14.sp)
+                    }
+                    BasicTextField(
+                        value = filter,
+                        onValueChange = { filter = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                        cursorBrush = SolidColor(VitaCyan),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(360.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(shown, key = { it.key }) { app ->
+                    val pinned = pinnedKeys.contains(app.key)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (pinned) VitaPillActive else VitaSapphireCard.copy(alpha = 0.72f))
+                            .clickable { onTogglePin(app.key) }
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = PicoIcons.Star,
+                                contentDescription = null,
+                                tint = if (pinned) Color(0xFFE6A214) else Color(0x66A8C8F0),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = app.label,
+                                color = if (pinned) VitaNavyInk else Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = if (pinned) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = if (pinned) "On Home" else app.category.label,
+                            color = if (pinned) VitaNavyInk.copy(alpha = 0.75f) else VitaCyan.copy(alpha = 0.8f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }

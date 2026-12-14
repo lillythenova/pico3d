@@ -17,6 +17,7 @@ public final class LauncherGestureController {
         void onOrbitSubAction(int appIdx, int subIdx, boolean systemMode);
         void onOpenSearch();
         void onOpenSettings();
+        default void onSettingsAction(int controlId) {}
         void onEnterPool();
         void onExitPool();
         void onCueStrike(float power01);
@@ -44,6 +45,7 @@ public final class LauncherGestureController {
     private static final int MODE_SCRUBBER_KEEP_OPEN = 6;
     private static final int MODE_POOL_SLIDER = 7;
     private static final int MODE_POOL_AIM = 8;
+    private static final int MODE_SETTINGS_TAP = 9;
 
     private final LauncherWorld world;
     private final PoolPhysics3D pool;
@@ -99,6 +101,11 @@ public final class LauncherGestureController {
             return;
         }
 
+        if (world.settingsOpen) {
+            gestureMode = MODE_SETTINGS_TAP;
+            return;
+        }
+
         if (world.orbitOpen) {
             gestureMode = MODE_ORBIT_TAP;
             return;
@@ -113,7 +120,14 @@ public final class LauncherGestureController {
                     listener.onHaptic(false);
                 }
             } else {
-                gestureMode = MODE_SCRUBBER_KEEP_OPEN;
+                // Allow tapping/interacting directly with the filtered 3D honeycomb orbs OR category pills!
+                int catHit = world.hitTestCategoryBar(normX, normY);
+                if (catHit >= 0 || world.hitTestCornerOrb(normX, normY)) {
+                    world.closeScrubber();
+                    gestureMode = MODE_PENDING;
+                } else {
+                    gestureMode = MODE_SCRUBBER_KEEP_OPEN;
+                }
             }
             return;
         }
@@ -197,8 +211,10 @@ public final class LauncherGestureController {
 
         if (gestureMode == MODE_HORIZ) {
             world.onHorizontalDrag(dx);
+            world.nudgeOrbsNear(normX, normY, dx, dy);
         } else if (gestureMode == MODE_VERT) {
             world.onVerticalDrag(dy);
+            world.nudgeOrbsNear(normX, normY, dx, dy);
         }
     }
 
@@ -214,6 +230,7 @@ public final class LauncherGestureController {
                     listener.onOrbLongPress(pressedOrbAppIdx);
                 }
             } else if (!world.hitTestCornerOrb(downX, downY) && world.hitTestCategoryBar(downX, downY) < 0) {
+                world.openSettings();
                 if (listener != null) {
                     listener.onHaptic(true);
                     listener.onOpenSettings();
@@ -252,6 +269,18 @@ public final class LauncherGestureController {
             return;
         }
 
+        if (mode == MODE_SETTINGS_TAP) {
+            int hit = world.hitTestSettingsDeck(normX, normY);
+            if (hit == LauncherWorld.SET_NONE) {
+                world.closeSettings();
+                if (listener != null) listener.onHaptic(false);
+            } else if (listener != null) {
+                listener.onHaptic(false);
+                listener.onSettingsAction(hit);
+            }
+            return;
+        }
+
         if (mode == MODE_ORBIT_TAP) {
             int hit = world.hitTestOrbit(normX, normY);
             int parent = world.orbitParentAppIdx;
@@ -278,6 +307,23 @@ public final class LauncherGestureController {
             if (scrubberKeepOpenDragged) {
                 scrubberKeepOpenDragged = false;
                 return;
+            }
+            // Check visible main honeycomb orbs first when filtering in-grid via the 3D glass tube!
+            if (world.tubeFilterActive) {
+                for (int i = 0; i < world.visibleOrbCount; i++) {
+                    float ddx = normX - world.orbNormX[i];
+                    float ddy = (normY - world.orbNormY[i]) / Math.max(0.35f, world.aspect);
+                    float r = world.orbNormR[i] * 1.25f;
+                    if (ddx * ddx + ddy * ddy <= r * r) {
+                        int appIdx = world.orbAppIdx[i];
+                        world.pressOrbRipple(appIdx);
+                        if (listener != null) {
+                            listener.onHaptic(false);
+                            listener.onOrbTap(appIdx);
+                        }
+                        return;
+                    }
+                }
             }
             int res = world.hitTestScrubberKeepOpenTap(normX, normY);
             if (res >= 0 && listener != null) {
@@ -315,6 +361,7 @@ public final class LauncherGestureController {
 
         if (mode == MODE_PENDING && !longPressFired) {
             if (world.hitTestCornerOrb(normX, normY)) {
+                world.openSettings();
                 if (listener != null) {
                     listener.onHaptic(false);
                     listener.onOpenSettings();

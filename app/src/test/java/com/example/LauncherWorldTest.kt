@@ -49,10 +49,10 @@ class LauncherWorldTest {
             }
         }
 
-        // Row 0 has 3 orbs (same y), Row 1 has 2 orbs centered between them
-        assertEquals(w.orbNormY[0], w.orbNormY[1], 0.002f)
-        assertEquals(w.orbNormY[1], w.orbNormY[2], 0.002f)
-        assertEquals(w.orbNormY[3], w.orbNormY[4], 0.002f)
+        // Row 0 has 3 orbs (same horizontal band within lively float), Row 1 has 2 orbs centered between them
+        assertEquals(w.orbNormY[0], w.orbNormY[1], 0.010f)
+        assertEquals(w.orbNormY[1], w.orbNormY[2], 0.010f)
+        assertEquals(w.orbNormY[3], w.orbNormY[4], 0.010f)
         assertTrue("Row 1 must sit below Row 0", w.orbNormY[3] > w.orbNormY[0] + 0.05f)
         assertTrue("Row 1 left orb must stagger between Row 0 orbs 0 and 1", w.orbNormX[3] > w.orbNormX[0] && w.orbNormX[3] < w.orbNormX[1])
     }
@@ -183,5 +183,40 @@ class LauncherWorldTest {
         val shiftedSlots = IntArray(n) { if (it < 1) it else it + 1 }
         w.setCatalog(n, cats, lts, pinned, shiftedSlots)
         assertFalse("Orbit must close if parent index now refers to a different app", w.orbitOpen)
+    }
+
+    @Test
+    fun shakeAndTilt_moveAndRotateOrbsFreely() {
+        val w = buildWorldWithApps(10)
+        repeat(60) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        val restX = w.orbNormX[0]
+
+        w.applyShakeImpulse(1.0f, 0.5f, 1.5f)
+        repeat(8) { w.step(0.016f, 0.65f, -0.75f, 0f, 3.0f, 1.0f) }
+
+        val movedDx = abs(w.orbNormX[0] - restX)
+        assertTrue("Orbs should visibly move on shake/tilt (dx=$movedDx)", movedDx > 0.018f)
+        val rotMag = abs(w.orbQuat[0]) + abs(w.orbQuat[1]) + abs(w.orbQuat[2])
+        assertTrue("Orbs should visibly rotate in 3D when moving (rot=$rotMag)", rotMag > 0.04f)
+    }
+
+    @Test
+    fun glassTubeDrag_filtersMainHoneycombGridAndSpinsBall() {
+        val w = LauncherWorld()
+        w.setViewport(1080f, 2400f, 120f, 60f)
+        val n = 12
+        val cats = IntArray(n) { 2 }
+        val letters = CharArray(n) { if (it < 4) 'M' else 'A' }
+        val pinned = IntArray(10) { it }
+        val slots = IntArray(n) { it }
+        w.setCatalog(n, cats, letters, pinned, slots)
+
+        val mY = w.getAzTickNormY(13) // 'M'
+        w.onAzTouchMove(w.azRailCenterNormX, mY)
+        repeat(20) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+
+        assertTrue("Glass tube should filter main honeycomb grid in place", w.tubeFilterActive)
+        assertEquals("Main grid should show exactly the 4 'M' apps", 4, w.visibleOrbCount)
+        assertTrue("3D marble inside tube should physically roll", abs(w.tubeBallSpinRad) > 0.05f)
     }
 }

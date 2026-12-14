@@ -57,5 +57,6 @@ class ShaderAuditTest {
         auditPair("GOOEY_CHROME", ShaderProgram.GOOEY_CHROME_VERTEX_SHADER, ShaderProgram.GOOEY_CHROME_FRAGMENT_SHADER)
         auditPair("GL_QUAD", ShaderProgram.GL_QUAD_VERTEX_SHADER, ShaderProgram.GL_QUAD_FRAGMENT_SHADER)
         auditPair("POOL_TABLE", ShaderProgram.POOL_TABLE_VERTEX_SHADER, ShaderProgram.POOL_TABLE_FRAGMENT_SHADER)
+        auditPair("VITA_3D_CHROME", ShaderProgram.VITA_3D_CHROME_VERTEX_SHADER, ShaderProgram.VITA_3D_CHROME_FRAGMENT_SHADER)
     }
 }

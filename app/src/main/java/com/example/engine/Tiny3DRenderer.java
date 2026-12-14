@@ -28,8 +28,8 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     public static final int MODE_POOL = 1;
     public static final int MODE_SANDBOX = 2;
 
-    // Matches LauncherCategory (Home=1 Electric Azure, All=0 Cobalt, Talk=2 Indigo, Media=6 Violet, Play=3 Emerald)
-    private static final int[] CATEGORY_WAVE_THEMES = new int[]{1, 0, 2, 6, 3};
+    // Matches LauncherCategory (Home=1 Electric Azure, Social=2 Indigo, Media=6 Violet, Games=3 Emerald, Tools=0 Cobalt)
+    private static final int[] CATEGORY_WAVE_THEMES = new int[]{1, 2, 6, 3, 0};
 
     public interface FrameListener {
         void onFrameRendered(boolean physicsActive, boolean benchmarkMode, EngineStats maybeStats);
@@ -118,7 +118,16 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     private final float[] projMatrix = new float[16];
     private final float[] viewMatrix = new float[16];
     private final float[] vpMatrix = new float[16];
+    private final float[] liveViewMatrix = new float[16];
+    private final float[] liveVpMatrix = new float[16];
     private final float[] invVpMatrix = new float[16];
+
+    // Pre-allocated scratch for App Icon Orbs rendered inside the 3D Physics Box (MODE_SANDBOX)
+    private final float[] sandboxOrbPosR = new float[ShaderProgram.VITA_ORB_BATCH_MAX * 4];
+    private final float[] sandboxOrbUv = new float[ShaderProgram.VITA_ORB_BATCH_MAX * 4];
+    private final float[] sandboxOrbAccent = new float[ShaderProgram.VITA_ORB_BATCH_MAX * 4];
+    private final float[] sandboxOrbQuat = new float[ShaderProgram.VITA_ORB_BATCH_MAX * 4];
+    private final float[] sandboxUvTmp = new float[4];
 
     private float cameraZ = 8.2f;
     private float viewportAspect = 0.5f;
@@ -262,6 +271,11 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         } else {
             // Always reset pinchTarget & poolActive cleanly (fixes Back from pinch-entered Pool!)
             launcherWorld.exitPoolMode();
+            if (mode == MODE_SANDBOX) {
+                // Spawn matching count of bouncing 3D App Icon Orbs inside the 3D glass physics box!
+                int appCount = Math.max(5, Math.min(10, launcherWorld.visibleOrbCount));
+                world.resetSandbox(appCount);
+            }
         }
         resetFrameClock();
         forceStatsRefresh();
@@ -1009,8 +1023,18 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             frameDrawCalls++;
         }
 
-        // Pass 1 (Opaque Early-Z): 3D PS Vita jewel app orbs (Home + Orbit + A-Z fan)
-        frameDrawCalls += vitaLauncherRenderer.drawLauncherOrbsPass(launcherWorld, waveTiltX, waveTiltY, curTheme);
+        // Live 3D perspective camera orbit from gyro tilt so EVERY orb, bevel, glass tube & shadow shifts in 3D!
+        float eyeX = Math.max(-0.78f, Math.min(0.78f, waveTiltX * 0.72f));
+        float eyeY = Math.max(-0.56f, Math.min(0.56f, -waveTiltY * 0.50f));
+        Matrix.setLookAtM(liveViewMatrix, 0,
+                eyeX, eyeY, cameraZ,
+                0f, 0f, -0.35f,
+                0f, 1f, 0f);
+        Matrix.multiplyMM(liveVpMatrix, 0, projMatrix, 0, liveViewMatrix, 0);
+        vitaLauncherRenderer.updateLiveCamera(liveVpMatrix, eyeX, eyeY, cameraZ);
+
+        // Pass 1 (Opaque Early-Z): 3D PS Vita jewel app orbs + Settings orb + Glass Tube marble + Orbit/Theme jewels
+        frameDrawCalls += vitaLauncherRenderer.drawLauncherOrbsPass(launcherWorld, waveTiltX, waveTiltY, curTheme, waveTimeSec);
 
         // Pass 2 (Depth GL_LEQUAL behind orbs): Native-res FP16 PS Vita silk wave + optional twinkling bokeh motes
         if (!useSystemWp && !useCustomWp) {
@@ -1021,8 +1045,8 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             frameDrawCalls++;
         }
 
-        // Pass 3 (Blended 0-frame-locked M3E Gooey Chrome & GL Label Atlas batch)
-        frameDrawCalls += vitaLauncherRenderer.drawLauncherChromeAndLabels(launcherWorld, waveTimeSec);
+        // Pass 3 (True 3D Beveled Chrome, Crystal Glass Tube, 3D Orbit Rings, 3D Settings Deck & 3D-Projected Labels)
+        frameDrawCalls += vitaLauncherRenderer.drawLauncherChromeAndLabels(launcherWorld, waveTimeSec, curTheme);
 
         GLES20.glDisable(GLES20.GL_BLEND);
         GLES20.glDepthMask(true);
@@ -1032,7 +1056,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
                 || uploaded > 0
                 || isThemeTransitioning();
         if (frameListener != null) {
-            frameListener.onFrameRendered(active, false, null);
+            frameListener.onFrameRendered(active, active, null);
         }
     }
 
@@ -1088,18 +1112,35 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             vitaLauncherRenderer.drawCustomWallpaperBackdrop(waveTiltX, waveTiltY);
             frameDrawCalls++;
         }
+
+        // Authentic 3D elevated tournament pool-table perspective (~13 deg angle) so rails, skirt & ball height pop!
+        float poolEyeX = Math.max(-0.35f, Math.min(0.35f, waveTiltX * 0.28f));
+        float poolEyeY = -1.48f;
+        float poolEyeZ = cameraZ * 0.96f;
+        Matrix.setLookAtM(liveViewMatrix, 0,
+                poolEyeX, poolEyeY, poolEyeZ,
+                0f, 0.08f, 0f,
+                0f, 1f, 0f);
+        Matrix.multiplyMM(liveVpMatrix, 0, projMatrix, 0, liveViewMatrix, 0);
+        vitaLauncherRenderer.updateLiveCamera(liveVpMatrix, poolEyeX, poolEyeY, poolEyeZ);
+
         frameDrawCalls += poolTableMesh.drawPoolScene(
-                poolPhysics, vitaLauncherRenderer, iconAtlas, vpMatrix, cameraZ, curTheme
+                poolPhysics, vitaLauncherRenderer, vitaLauncherRenderer.chromeMesh,
+                iconAtlas, liveVpMatrix, poolEyeX, poolEyeY, poolEyeZ, curTheme
         );
         if (!useSystemWp && !useCustomWp) {
             drawVitaBackground();
         }
+
+        // Restore straight-on perspective for floating 3D Pool HUD capsules & 3D Glass Power Tube
+        vitaLauncherRenderer.updateLiveCamera(vpMatrix, 0f, 0f, cameraZ);
         vitaLauncherRenderer.drawPoolHudGooeyAndLabels(
                 poolPhysics.powerPull,
                 !poolPhysics.areAllBallsStopped(),
                 poolPhysics.getShots(),
                 poolPhysics.isCleared(),
-                launcherWorld.topInsetNorm
+                launcherWorld.topInsetNorm,
+                curTheme
         );
         frameDrawCalls += 2;
 
@@ -1402,6 +1443,32 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
      * theme-harmonized studio IBL + soft sphere-on-sphere shadows!
      */
     private void drawHeroSpheresOpaque(int count, int heroOccCount) {
+        // When apps are loaded, render the 3D Physics Box spheres as REAL rolling 3D App Icon Orbs!
+        if (launcherWorld.visibleOrbCount > 0 && count <= ShaderProgram.VITA_ORB_BATCH_MAX) {
+            vitaLauncherRenderer.updateLiveCamera(vpMatrix, 0f, 0f, cameraZ);
+            int n = Math.min(count, ShaderProgram.VITA_ORB_BATCH_MAX);
+            for (int i = 0; i < n; i++) {
+                int bodyIdx = sortedIndices[i];
+                Body3D b = world.getBody(bodyIdx);
+                int slot = launcherWorld.orbAtlasSlot[bodyIdx % launcherWorld.visibleOrbCount];
+                int argb = iconAtlas.getDominantColorArgb(slot);
+                int p = i * 4;
+                sandboxOrbPosR[p] = b.x; sandboxOrbPosR[p + 1] = b.y; sandboxOrbPosR[p + 2] = b.z; sandboxOrbPosR[p + 3] = b.radius;
+                AppIconAtlas.getTileUvRect(slot, sandboxUvTmp);
+                sandboxOrbUv[p] = sandboxUvTmp[0]; sandboxOrbUv[p + 1] = sandboxUvTmp[1];
+                sandboxOrbUv[p + 2] = sandboxUvTmp[2]; sandboxOrbUv[p + 3] = sandboxUvTmp[3];
+                sandboxOrbAccent[p]     = ((argb >> 16) & 0xFF) / 255f;
+                sandboxOrbAccent[p + 1] = ((argb >> 8) & 0xFF) / 255f;
+                sandboxOrbAccent[p + 2] = (argb & 0xFF) / 255f;
+                sandboxOrbAccent[p + 3] = (b.highlight > 0.1f) ? 2.0f : 1.0f;
+                sandboxOrbQuat[p] = b.qx; sandboxOrbQuat[p + 1] = b.qy; sandboxOrbQuat[p + 2] = b.qz; sandboxOrbQuat[p + 3] = b.qw;
+            }
+            frameDrawCalls += vitaLauncherRenderer.drawVitaOrbBatch(
+                    n, sandboxOrbPosR, sandboxOrbUv, sandboxOrbAccent, sandboxOrbQuat,
+                    waveTiltX, waveTiltY, true, curTheme
+            );
+            return;
+        }
         bucketBodiesByMaterial(count);
 
         sphereHeroShader.use();

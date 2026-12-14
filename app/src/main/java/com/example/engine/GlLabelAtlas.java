@@ -53,7 +53,12 @@ public final class GlLabelAtlas {
     public static final int FIXED_INFO = 48;
     public static final int FIXED_UNINSTALL = 49;
     public static final int FIXED_CLEARED = 50;
-    private static final int FIXED_TOTAL = 51;
+    public static final int FIXED_SYM_STAR = 51;
+    public static final int FIXED_SYM_CAT = 52;
+    public static final int FIXED_SYM_INFO = 53;
+    public static final int FIXED_SYM_DEL = 54;
+    public static final int FIXED_SYM_GEAR = 55;
+    private static final int FIXED_TOTAL = 56;
 
     private final HashMap<String, Integer> dynMap = new HashMap<>(DYN_COUNT * 2);
     private final String[] dynText = new String[DYN_COUNT];
@@ -124,8 +129,8 @@ public final class GlLabelAtlas {
         p.setColor(Color.WHITE);
         p.setTextAlign(Paint.Align.CENTER);
 
-        // 1. Category names at y=336..364 (5 cells of 96x28)
-        String[] cats = new String[]{"\u2605 Home", "All", "Talk", "Media", "Play"};
+        // 1. Smart category names at y=336..364 (5 cells of 96x28)
+        String[] cats = new String[]{"\u2605 Home", "Social", "Media", "Games", "Tools"};
         p.setTextSize(17.5f);
         for (int i = 0; i < cats.length; i++) {
             int x = i * 96;
@@ -168,6 +173,17 @@ public final class GlLabelAtlas {
             int y = 456 + (i / 4) * 28;
             drawCenteredText(c, p, actions[i], x, y, 120, 28, true);
             recordFixed(ids[i], x, y, 120, 28);
+        }
+
+        // 4. Bold centered 3D sub-orb & settings jewel glyphs at y=484..512, x=256..496
+        p.setTextSize(20.5f);
+        String[] syms = new String[]{"\u2605", "\u2261", "i", "\u00D7", "\u2699"};
+        int[] symIds = new int[]{FIXED_SYM_STAR, FIXED_SYM_CAT, FIXED_SYM_INFO, FIXED_SYM_DEL, FIXED_SYM_GEAR};
+        for (int i = 0; i < syms.length; i++) {
+            int x = 256 + i * 44;
+            int y = 484;
+            drawCenteredText(c, p, syms[i], x, y, 40, 28, true);
+            recordFixed(symIds[i], x, y, 40, 28);
         }
     }
 

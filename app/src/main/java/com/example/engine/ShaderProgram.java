@@ -532,7 +532,7 @@ public final class ShaderProgram {
             "  int id = int(aInstanceId + 0.5);\n" +
             "  vec4 pr = uOrbPosR[id];\n" +
             "  vec4 q = uOrbQuat[id];\n" +
-            "  vec3 wNorm = (uUseQuatUv > 0.5) ? normalize(qrot(q, aNormal)) : aNormal;\n" +
+            "  vec3 wNorm = normalize(qrot(q, aNormal));\n" +
             "  vec3 wPos = pr.xyz + wNorm * pr.w;\n" +
             "  gl_Position = uVpMatrix * vec4(wPos, 1.0);\n" +
             "  vWorldPos = wPos;\n" +
@@ -564,21 +564,21 @@ public final class ShaderProgram {
             "  float focusBoost = smoothstep(1.3, 1.9, alphaFlag);\n" +
             "  float dimMask = clamp(alphaFlag, 0.25, 1.0);\n" +
             "  vec3 baseCol = accent;\n" +
-            "  if (vUvRect.z > 0.0) {\n" +
+  "  if (vUvRect.z > 0.0) {\n" +
+            "    vec3 ln = normalize(vLocalNormal);\n" +
             "    if (uUseQuatUv < 0.5) {\n" +
-            "      vec2 domeUv = vec2(N.x, -N.y) * 0.55 + vec2(0.5) - uTilt * 0.035;\n" +
+            "      vec2 domeUv = vec2(ln.x, -ln.y) * 0.55 + vec2(0.5) - uTilt * 0.025;\n" +
             "      vec2 uv = vUvRect.xy + clamp(domeUv, 0.015, 0.985) * vUvRect.zw;\n" +
             "      vec3 texCol = texture2D(uAtlasTex, uv).rgb;\n" +
-            "      float faceMask = smoothstep(0.18, 0.52, ndv);\n" +
-            "      baseCol = mix(accent * 0.72, texCol, faceMask);\n" +
+            "      float faceMask = smoothstep(0.18, 0.54, max(ln.z, 0.0));\n" +
+            "      baseCol = mix(accent * 0.78, texCol, faceMask);\n" +
             "    } else {\n" +
-            "      vec3 ln = normalize(vLocalNormal);\n" +
             "      float pole = abs(ln.z);\n" +
-            "      float medMask = smoothstep(0.66, 0.75, pole);\n" +
-            "      vec2 medUv = vec2(ln.x * sign(ln.z + 0.0001), -ln.y) * 0.72 + vec2(0.5);\n" +
+            "      float medMask = smoothstep(0.60, 0.70, pole);\n" +
+            "      vec2 medUv = vec2(ln.x * sign(ln.z + 0.0001), -ln.y) * 0.68 + vec2(0.5);\n" +
             "      vec2 uv = vUvRect.xy + clamp(medUv, 0.02, 0.98) * vUvRect.zw;\n" +
             "      vec3 texCol = texture2D(uAtlasTex, uv).rgb;\n" +
-            "      float ring = smoothstep(0.62, 0.68, pole) * (1.0 - medMask);\n" +
+            "      float ring = smoothstep(0.56, 0.62, pole) * (1.0 - medMask);\n" +
             "      baseCol = mix(accent * 0.88, texCol, medMask) + vec3(0.92, 0.96, 1.0) * ring * 0.55;\n" +
             "    }\n" +
             "  } else {\n" +
@@ -769,6 +769,83 @@ public final class ShaderProgram {
             "  }\n" +
             "  vec3 lit = base * (0.38 + 0.68 * ndl) + vec3(0.98, 0.96, 0.90) * spec;\n" +
             "  gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);\n" +
+            "}\n";
+
+    // =========================================================================
+    // 10. TRUE 3D VITA CHROME (BEVELED 3D CAPSULES, GLASS TUBE, 3D ORBIT RINGS)
+    // =========================================================================
+    public static final String VITA_3D_CHROME_VERTEX_SHADER =
+            "uniform mat4 uVpMatrix;\n" +
+            "uniform mat4 uModelMatrix;\n" +
+            "attribute vec3 aPos;\n" +
+            "attribute vec3 aNormal;\n" +
+            "varying mediump vec3 vWorldPos;\n" +
+            "varying mediump vec3 vWorldNormal;\n" +
+            "varying mediump vec3 vLocalPos;\n" +
+            "void main() {\n" +
+            "  vec4 wp = uModelMatrix * vec4(aPos, 1.0);\n" +
+            "  gl_Position = uVpMatrix * wp;\n" +
+            "  vWorldPos = wp.xyz;\n" +
+            "  vWorldNormal = normalize((uModelMatrix * vec4(aNormal, 0.0)).xyz);\n" +
+            "  vLocalPos = aPos;\n" +
+            "}\n";
+
+    public static final String VITA_3D_CHROME_FRAGMENT_SHADER =
+            "precision mediump float;\n" +
+            "uniform vec3 uCameraPos;\n" +
+            "uniform vec4 uBaseColor;\n" +
+            "uniform vec4 uChromeParams;\n" + // x: 0=glossy acrylic pill, 1=clear glass tube, 2=glowing energy ring, 3=soft shadow; y=gloss; z=rimBoost; w=pulse
+            "uniform vec3 uThemeGlow;\n" +
+            "varying mediump vec3 vWorldPos;\n" +
+            "varying mediump vec3 vWorldNormal;\n" +
+            "varying mediump vec3 vLocalPos;\n" +
+            "void main() {\n" +
+            "  float mode = uChromeParams.x;\n" +
+            "  if (mode > 2.5) {\n" +
+            // Soft 3D floating drop shadow disc behind orbs/pills
+            "    float r2 = dot(vLocalPos.xy, vLocalPos.xy);\n" +
+            "    if (r2 > 1.0) discard;\n" +
+            "    float s = (1.0 - smoothstep(0.05, 1.0, r2));\n" +
+            "    gl_FragColor = vec4(0.01, 0.04, 0.14, s * s * uBaseColor.a);\n" +
+            "    return;\n" +
+            "  }\n" +
+            "  vec3 N = normalize(vWorldNormal);\n" +
+            "  vec3 V = normalize(uCameraPos - vWorldPos);\n" +
+            "  float ndv = abs(dot(N, V));\n" +
+            "  float fresnel = pow(1.0 - clamp(ndv, 0.0, 1.0), 2.4);\n" +
+            "  vec3 L1 = normalize(vec3(-0.38, 0.78, 0.65));\n" +
+            "  vec3 L2 = normalize(vec3(0.55, -0.45, 0.70));\n" +
+            "  vec3 H1 = normalize(L1 + V);\n" +
+            "  vec3 H2 = normalize(L2 + V);\n" +
+            "  float diff = max(dot(N, L1), 0.0) * 0.52 + 0.54;\n" +
+            "  float spec1 = pow(max(dot(N, H1), 0.0), 44.0);\n" +
+            "  float spec2 = pow(max(dot(N, H2), 0.0), 22.0);\n" +
+            "  if (mode > 1.5) {\n" +
+            // Mode 2: 3D holographic glowing Orbit ring / energy strut
+            "    vec3 col = mix(uBaseColor.rgb, vec3(0.88, 0.98, 1.0), fresnel * 0.65 + spec1 * 0.5);\n" +
+            "    float a = uBaseColor.a * (0.45 + 0.55 * fresnel + spec1 * 0.4);\n" +
+            "    gl_FragColor = vec4(clamp(col, 0.0, 1.0), clamp(a, 0.0, 1.0));\n" +
+            "    return;\n" +
+            "  }\n" +
+            "  if (mode > 0.5) {\n" +
+            // Mode 1: Real 3D Clear Crystal Glass Tube (transparent center so inner 3D marble shines through!)
+            "    float streakL = exp(-pow((N.x + 0.58) * 5.2, 2.0)) * 0.85;\n" +
+            "    float streakR = exp(-pow((N.x - 0.64) * 6.5, 2.0)) * 0.45;\n" +
+            "    float rim = fresnel * 0.92;\n" +
+            "    vec3 glassCol = mix(uBaseColor.rgb, vec3(0.82, 0.96, 1.0), clamp(rim * 0.65 + streakL * 0.85 + spec1 * 0.75, 0.0, 1.0));\n" +
+            "    glassCol += uThemeGlow * spec2 * 0.35;\n" +
+            "    float alpha = clamp(uBaseColor.a * (0.14 + rim * 0.72 + streakL * 0.55 + streakR * 0.30 + spec1 * 0.65), 0.0, 0.94);\n" +
+            "    gl_FragColor = vec4(clamp(glassCol, 0.0, 1.0), alpha);\n" +
+            "    return;\n" +
+            "  }\n" +
+            // Mode 0: Sculpted 3D glossy PS Vita × M3E beveled acrylic capsule / pill / bead
+            "  float topCrescent = smoothstep(0.18, 0.82, N.y) * smoothstep(0.20, 0.85, ndv) * uChromeParams.y;\n" +
+            "  float botCaustic = smoothstep(0.12, 0.88, -N.y) * 0.45;\n" +
+            "  vec3 col = uBaseColor.rgb * diff;\n" +
+            "  col += vec3(0.95, 0.99, 1.0) * (spec1 * 0.68 * uChromeParams.y + topCrescent * 0.36);\n" +
+            "  col += mix(uBaseColor.rgb, uThemeGlow, 0.45) * botCaustic * 0.48;\n" +
+            "  col += mix(uBaseColor.rgb, vec3(0.75, 0.97, 1.0), 0.65) * fresnel * (0.48 + 0.42 * uChromeParams.z);\n" +
+            "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), uBaseColor.a);\n" +
             "}\n";
 
     public final int programId;

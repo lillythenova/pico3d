@@ -24,7 +24,7 @@ class LauncherCoreTest {
     private fun fakeApp(
         pkg: String,
         label: String,
-        cat: LauncherCategory = LauncherCategory.PLAY,
+        cat: LauncherCategory = LauncherCategory.TOOLS,
         isSystem: Boolean = false
     ) = LauncherApp(
         key = "$pkg/.MainActivity",
@@ -40,15 +40,15 @@ class LauncherCoreTest {
     @Test
     fun classifier_routesCategoriesDeterministically() {
         assertEquals(
-            LauncherCategory.PLAY,
+            LauncherCategory.GAMES,
             AppClassifier.classify("com.supercell.clash", "Clash", ApplicationInfo.CATEGORY_GAME)
         )
         assertEquals(
-            LauncherCategory.TALK,
+            LauncherCategory.SOCIAL,
             AppClassifier.classify("com.whatsapp", "WhatsApp", ApplicationInfo.CATEGORY_SOCIAL)
         )
         assertEquals(
-            LauncherCategory.TALK,
+            LauncherCategory.SOCIAL,
             AppClassifier.classify("com.android.dialer", "Phone", ApplicationInfo.CATEGORY_UNDEFINED)
         )
         assertEquals(
@@ -60,17 +60,25 @@ class LauncherCoreTest {
             AppClassifier.classify("com.spotify.music", "Spotify", ApplicationInfo.CATEGORY_AUDIO)
         )
         assertEquals(
-            LauncherCategory.PLAY,
+            LauncherCategory.TOOLS,
+            AppClassifier.classify("com.openai.chatgpt", "ChatGPT", ApplicationInfo.CATEGORY_SOCIAL)
+        )
+        assertEquals(
+            LauncherCategory.TOOLS,
+            AppClassifier.classify("com.brave.browser", "Brave", ApplicationInfo.CATEGORY_UNDEFINED)
+        )
+        assertEquals(
+            LauncherCategory.TOOLS,
             AppClassifier.classify("com.example.calculator", "Calculator", ApplicationInfo.CATEGORY_PRODUCTIVITY)
         )
 
         val apps = listOf(
             fakeApp("com.random.zzz", "Zzz Utility"),
-            fakeApp("com.android.dialer", "Phone", LauncherCategory.TALK),
+            fakeApp("com.android.dialer", "Phone", LauncherCategory.SOCIAL),
             fakeApp("com.android.camera2", "Camera", LauncherCategory.MEDIA),
-            fakeApp("app.vanadium.browser", "Vanadium", LauncherCategory.PLAY),
-            fakeApp("com.android.settings", "Settings", LauncherCategory.PLAY, isSystem = true),
-            fakeApp("com.android.messaging", "Messages", LauncherCategory.TALK),
+            fakeApp("app.vanadium.browser", "Vanadium", LauncherCategory.TOOLS),
+            fakeApp("com.android.settings", "Settings", LauncherCategory.TOOLS, isSystem = true),
+            fakeApp("com.android.messaging", "Messages", LauncherCategory.SOCIAL),
             fakeApp("com.spotify.music", "Music", LauncherCategory.MEDIA)
         )
         val seeded = AppClassifier.seedDefaultFavorites(apps, 5)
@@ -113,7 +121,7 @@ class LauncherCoreTest {
         assertEquals(LauncherCategory.MEDIA, prefs.getCategoryOverride("pkg.a/.A"))
 
         // Simulate pkg.c uninstalled mid-session -> prune must clean both pins & overrides
-        prefs.setCategoryOverride("pkg.c/.C", LauncherCategory.TALK)
+        prefs.setCategoryOverride("pkg.c/.C", LauncherCategory.SOCIAL)
         prefs.pruneMissingKeys(setOf("pkg.a/.A"))
         assertEquals(listOf("pkg.a/.A"), prefs.getPinnedKeys())
         assertNull(prefs.getCategoryOverride("pkg.c/.C"))
