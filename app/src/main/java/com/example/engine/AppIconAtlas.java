@@ -1,0 +1,333 @@
+package com.example.engine;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
+import android.graphics.drawable.AdaptiveIconDrawable;
+import android.graphics.drawable.Drawable;
+import android.opengl.GLES20;
+import android.os.Build;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.HashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Asynchronous GPU App Icon Atlas (1024x1024 RGBA_8888, up to 144 uniform 80x80 PS Vita jewel tiles).
+ *
+ * Rasterizes Android AdaptiveIconDrawables & legacy icons off the main/GL threads into cohesive
+ * full-bleed circular Vita enamel art, extracting each app's dominant saturated rim color for
+ * bottom caustic bounce light, and uploads incrementally on the GL thread (Favorites first).
+ */
+public final class AppIconAtlas {
+
+    public static final int ATLAS_SIZE = 1024;
+    public static final int TILE_SIZE = 80;
+    public static final int CELL_STRIDE = 84; // 80px tile + 4px gutter -> 12 * 84 = 1008 <= 1024
+    public static final int COLS = 12;
+    public static final int MAX_TILES = COLS * COLS; // 144 icons in 1 GPU texture (~4.0-5.3MB VRAM)
+
+    private static final class PendingUpload {
+        final int slot;
+        final ByteBuffer rgba;
+        final int dominantRgb;
+
+        PendingUpload(int slot, ByteBuffer rgba, int dominantRgb) {
+            this.slot = slot;
+            this.rgba = rgba;
+            this.dominantRgb = dominantRgb;
+        }
+    }
+
+    private final HashMap<String, Integer> keyToSlot = new HashMap<>(MAX_TILES * 2);
+    private final String[] slotKeys = new String[MAX_TILES];
+    private final int[] dominantColors = new int[MAX_TILES];
+    private final boolean[] slotRasterized = new boolean[MAX_TILES];
+    private int nextSlotCursor = 0;
+
+    private final ConcurrentLinkedQueue<PendingUpload> highPriorityQueue = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<PendingUpload> normalPriorityQueue = new ConcurrentLinkedQueue<>();
+
+    private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "Vita3D-IconRaster");
+        t.setDaemon(true);
+        t.setPriority(Thread.NORM_PRIORITY);
+        return t;
+    });
+
+    private int textureId = 0;
+    private boolean glInitialized = false;
+    private boolean mipmapsDirty = false;
+
+    public AppIconAtlas() {
+        for (int i = 0; i < MAX_TILES; i++) {
+            dominantColors[i] = defaultPaletteForSlot(i);
+        }
+    }
+
+    /**
+     * Writes normalized [u0, v0, uScale, vScale] for {@code slot} with a 1-texel bleed guard
+     * so linear/mipmap filtering never bleeds adjacent app icons.
+     */
+    public static void getTileUvRect(int slot, float[] out4) {
+        int s = Math.max(0, Math.min(MAX_TILES - 1, slot));
+        int col = s % COLS;
+        int row = s / COLS;
+        float inv = 1.0f / ATLAS_SIZE;
+        float pad = 1.0f;
+        float px0 = col * CELL_STRIDE + 2.0f + pad;
+        float py0 = row * CELL_STRIDE + 2.0f + pad;
+        float span = TILE_SIZE - pad * 2.0f;
+        out4[0] = px0 * inv;
+        out4[1] = py0 * inv;
+        out4[2] = span * inv;
+        out4[3] = span * inv;
+    }
+
+    public synchronized int allocateOrGetSlot(String key) {
+        if (key == null) return 0;
+        Integer existing = keyToSlot.get(key);
+        if (existing != null) return existing;
+
+        int slot = nextSlotCursor % MAX_TILES;
+        nextSlotCursor = (nextSlotCursor + 1) % MAX_TILES;
+        String evicted = slotKeys[slot];
+        if (evicted != null) {
+            keyToSlot.remove(evicted);
+        }
+        slotKeys[slot] = key;
+        slotRasterized[slot] = false;
+        keyToSlot.put(key, slot);
+        return slot;
+    }
+
+    public synchronized boolean isSlotRasterized(int slot) {
+        return slot >= 0 && slot < MAX_TILES && slotRasterized[slot];
+    }
+
+    public int getDominantColorArgb(int slot) {
+        if (slot < 0 || slot >= MAX_TILES) return 0xFF3FA8FF;
+        return dominantColors[slot];
+    }
+
+    public void enqueueIconRasterize(String key, Drawable icon, boolean highPriority) {
+        final int slot = allocateOrGetSlot(key);
+        if (icon == null) return;
+        synchronized (this) {
+            if (slotRasterized[slot]) return;
+            slotRasterized[slot] = true;
+        }
+        worker.execute(() -> {
+            try {
+                PendingUpload upload = rasterizeToVitaTile(slot, icon);
+                if (upload != null) {
+                    if (highPriority) highPriorityQueue.offer(upload);
+                    else normalPriorityQueue.offer(upload);
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    public void initGl() {
+        delete();
+        int[] ids = new int[1];
+        GLES20.glGenTextures(1, ids, 0);
+        textureId = ids[0];
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_NEAREST);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+
+        // Allocate clean Vita-sapphire blank atlas on GPU immediately (zero stalls on Frame 1)
+        ByteBuffer empty = ByteBuffer.allocateDirect(ATLAS_SIZE * ATLAS_SIZE * 4).order(ByteOrder.nativeOrder());
+        for (int i = 0; i < ATLAS_SIZE * ATLAS_SIZE; i++) {
+            empty.put((byte) 28).put((byte) 72).put((byte) 168).put((byte) 255);
+        }
+        empty.position(0);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
+        GLES20.glTexImage2D(
+                GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA,
+                ATLAS_SIZE, ATLAS_SIZE, 0,
+                GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, empty
+        );
+        GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+        glInitialized = true;
+        mipmapsDirty = false;
+    }
+
+    /**
+     * Drains up to {@code maxPerFrame} freshly rasterized icons directly into the GPU atlas via
+     * glTexSubImage2D. Regenerates mipmaps once a batch finishes draining.
+     */
+    public int uploadPendingBatchOnGlThread(int maxPerFrame) {
+        if (!glInitialized || textureId == 0) return 0;
+        int uploaded = 0;
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
+
+        while (uploaded < maxPerFrame) {
+            PendingUpload item = highPriorityQueue.poll();
+            if (item == null) item = normalPriorityQueue.poll();
+            if (item == null) break;
+
+            dominantColors[item.slot] = item.dominantRgb;
+            int col = item.slot % COLS;
+            int row = item.slot / COLS;
+            int px = col * CELL_STRIDE + 2;
+            int py = row * CELL_STRIDE + 2;
+            item.rgba.position(0);
+            GLES20.glTexSubImage2D(
+                    GLES20.GL_TEXTURE_2D, 0,
+                    px, py, TILE_SIZE, TILE_SIZE,
+                    GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, item.rgba
+            );
+            uploaded++;
+            mipmapsDirty = true;
+        }
+
+        if (mipmapsDirty && highPriorityQueue.isEmpty() && normalPriorityQueue.isEmpty()) {
+            GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
+            mipmapsDirty = false;
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+        return uploaded;
+    }
+
+    public boolean hasPendingUploads() {
+        return !highPriorityQueue.isEmpty() || !normalPriorityQueue.isEmpty();
+    }
+
+    public int getTextureId() {
+        return textureId;
+    }
+
+    public int getGpuBytes() {
+        if (!glInitialized) return 0;
+        return (int) (((long) ATLAS_SIZE * ATLAS_SIZE * 4L * 4L) / 3L);
+    }
+
+    public void delete() {
+        if (glInitialized && textureId != 0) {
+            GLES20.glDeleteTextures(1, new int[]{textureId}, 0);
+            textureId = 0;
+            glInitialized = false;
+        }
+    }
+
+    public synchronized void markAllForReupload() {
+        for (int i = 0; i < MAX_TILES; i++) {
+            slotRasterized[i] = false;
+        }
+    }
+
+    private static PendingUpload rasterizeToVitaTile(int slot, Drawable icon) {
+        Bitmap bmp = Bitmap.createBitmap(TILE_SIZE, TILE_SIZE, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bmp);
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && icon instanceof AdaptiveIconDrawable) {
+            AdaptiveIconDrawable adaptive = (AdaptiveIconDrawable) icon;
+            // Adaptive icons live on a 108dp canvas with a 72dp safe center -> scale 1.32x for bold full-bleed Vita orb
+            int over = Math.round(TILE_SIZE * 0.22f);
+            Drawable bg = adaptive.getBackground();
+            if (bg != null) {
+                bg.setBounds(-over, -over, TILE_SIZE + over, TILE_SIZE + over);
+                bg.draw(canvas);
+            } else {
+                drawVitaBackdrop(canvas, defaultPaletteForSlot(slot));
+            }
+            Drawable fg = adaptive.getForeground();
+            if (fg != null) {
+                fg.setBounds(-over, -over, TILE_SIZE + over, TILE_SIZE + over);
+                fg.draw(canvas);
+            }
+        } else {
+            // Legacy drawable: probe dominant color, paint rich Vita enamel gradient, center icon cleanly
+            Bitmap probe = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888);
+            Canvas pc = new Canvas(probe);
+            icon.setBounds(0, 0, 32, 32);
+            icon.draw(pc);
+            int dom = extractDominantColor(probe, defaultPaletteForSlot(slot));
+            probe.recycle();
+
+            drawVitaBackdrop(canvas, dom);
+            int pad = Math.round(TILE_SIZE * 0.14f);
+            icon.setBounds(pad, pad, TILE_SIZE - pad, TILE_SIZE - pad);
+            icon.draw(canvas);
+        }
+
+        int dominant = extractDominantColor(bmp, defaultPaletteForSlot(slot));
+        int[] argb = new int[TILE_SIZE * TILE_SIZE];
+        bmp.getPixels(argb, 0, TILE_SIZE, 0, 0, TILE_SIZE, TILE_SIZE);
+        bmp.recycle();
+
+        ByteBuffer buf = ByteBuffer.allocateDirect(TILE_SIZE * TILE_SIZE * 4).order(ByteOrder.nativeOrder());
+        for (int c : argb) {
+            buf.put((byte) ((c >> 16) & 0xFF));
+            buf.put((byte) ((c >> 8) & 0xFF));
+            buf.put((byte) (c & 0xFF));
+            buf.put((byte) 255); // Opaque enamel orb face
+        }
+        buf.position(0);
+        return new PendingUpload(slot, buf, dominant);
+    }
+
+    private static void drawVitaBackdrop(Canvas canvas, int baseArgb) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(baseArgb, hsv);
+        hsv[1] = Math.max(0.42f, Math.min(0.88f, hsv[1]));
+        hsv[2] = Math.min(0.95f, Math.max(0.45f, hsv[2] * 1.15f));
+        int light = Color.HSVToColor(hsv);
+        hsv[2] = Math.max(0.20f, hsv[2] * 0.58f);
+        int dark = Color.HSVToColor(hsv);
+
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setShader(new RadialGradient(
+                TILE_SIZE * 0.42f, TILE_SIZE * 0.34f, TILE_SIZE * 0.72f,
+                light, dark, Shader.TileMode.CLAMP
+        ));
+        canvas.drawRect(0, 0, TILE_SIZE, TILE_SIZE, p);
+    }
+
+    private static int extractDominantColor(Bitmap bmp, int fallback) {
+        int w = bmp.getWidth();
+        int h = bmp.getHeight();
+        float rSum = 0f, gSum = 0f, bSum = 0f, wSum = 0f;
+        float[] hsv = new float[3];
+        for (int y = h / 6; y < h * 5 / 6; y += 3) {
+            for (int x = w / 6; x < w * 5 / 6; x += 3) {
+                int c = bmp.getPixel(x, y);
+                int a = (c >>> 24) & 0xFF;
+                if (a < 180) continue;
+                Color.colorToHSV(c, hsv);
+                float weight = 0.25f + hsv[1] * 2.2f;
+                rSum += ((c >> 16) & 0xFF) * weight;
+                gSum += ((c >> 8) & 0xFF) * weight;
+                bSum += (c & 0xFF) * weight;
+                wSum += weight;
+            }
+        }
+        if (wSum < 1f) return fallback;
+        int r = Math.max(0, Math.min(255, Math.round(rSum / wSum)));
+        int g = Math.max(0, Math.min(255, Math.round(gSum / wSum)));
+        int b = Math.max(0, Math.min(255, Math.round(bSum / wSum)));
+        return Color.rgb(r, g, b);
+    }
+
+    private static int defaultPaletteForSlot(int slot) {
+        int[] palette = new int[]{
+                0xFF22B866, 0xFF2B88F0, 0xFF5674A8, 0xFF2E68E6,
+                0xFFE84878, 0xFF20A898, 0xFFE89828, 0xFF7B4CE8
+        };
+        return palette[Math.abs(slot) % palette.length];
+    }
+}

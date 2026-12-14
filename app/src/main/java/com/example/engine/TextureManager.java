@@ -42,6 +42,7 @@ public final class TextureManager {
     private static final int TILE_SIZE_DETAIL = 256;
     private static final int TILE_SIZE_COMPACT = 128;
     private static final int WAVE_TEX_SIZE = 128;
+    public static final int WAVE_ONLY_GPU_BYTES = (WAVE_TEX_SIZE * WAVE_TEX_SIZE * 4 * 4) / 3;
 
     private static int tileSizeForSlot(int slot) {
         return (slot == MATERIAL_COPPER || slot == MATERIAL_STONE) ? TILE_SIZE_COMPACT : TILE_SIZE_DETAIL;
@@ -100,7 +101,8 @@ public final class TextureManager {
     private final int[] materialTexIds = new int[MATERIAL_COUNT];
     private final int[] uploadedSizes = new int[PACK_SLOT_COUNT];
     private int waveTexId = 0;
-    private boolean loaded = false;
+    private boolean waveLoaded = false;
+    private boolean materialsLoaded = false;
 
     /**
      * Kicks off background decompression of pico3d_textures.pack right from MainActivity.onCreate()
@@ -175,6 +177,56 @@ public final class TextureManager {
         }
     }
 
+    /**
+     * Ultra-lean launcher boot path: uploads ONLY the 128x128 PS3/PS Vita silk wave texture (~85 KB)
+     * and keeps the 5 legacy sandbox PBR textures unloaded until "3D Physics Chamber" is opened.
+     */
+    public void loadWaveOnly(Context context) {
+        delete();
+        int[] wIds = new int[1];
+        GLES20.glGenTextures(1, wIds, 0);
+        waveTexId = wIds[0];
+
+        DecodedPack pack = consumePrewarmedOrLoad(context);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
+        if (pack != null && pack.pixels[MATERIAL_COUNT] != null) {
+            uploadRgba(waveTexId, pack.sizes[MATERIAL_COUNT], pack.pixels[MATERIAL_COUNT], true);
+            uploadedSizes[MATERIAL_COUNT] = pack.sizes[MATERIAL_COUNT];
+        } else {
+            ByteBuffer fb = createTinyFallback(MATERIAL_COUNT);
+            uploadRgba(waveTexId, 4, fb, true);
+            uploadedSizes[MATERIAL_COUNT] = 4;
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+        waveLoaded = true;
+        materialsLoaded = false;
+    }
+
+    /** Lazy-loads the 5 marble/wood/copper/stone/checker PBR textures only for Sandbox mode. */
+    public void ensureSandboxMaterialsLoaded(Context context) {
+        if (materialsLoaded) return;
+        if (!waveLoaded) {
+            loadAll(context);
+            return;
+        }
+        GLES20.glGenTextures(MATERIAL_COUNT, materialTexIds, 0);
+        DecodedPack pack = readPack(context);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
+        for (int slot = 0; slot < MATERIAL_COUNT; slot++) {
+            boolean repeatT = (slot != MATERIAL_CHECKER);
+            if (pack != null && pack.pixels[slot] != null) {
+                uploadRgba(materialTexIds[slot], pack.sizes[slot], pack.pixels[slot], repeatT);
+                uploadedSizes[slot] = pack.sizes[slot];
+            } else {
+                ByteBuffer fb = createTinyFallback(slot);
+                uploadRgba(materialTexIds[slot], 4, fb, repeatT);
+                uploadedSizes[slot] = 4;
+            }
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+        materialsLoaded = true;
+    }
+
     public void loadAll(Context context) {
         delete();
         GLES20.glGenTextures(MATERIAL_COUNT, materialTexIds, 0);
@@ -207,7 +259,8 @@ public final class TextureManager {
         }
 
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
-        loaded = true;
+        waveLoaded = true;
+        materialsLoaded = true;
     }
 
     private static void uploadRgba(int texId, int size, ByteBuffer rgba, boolean repeatT) {
@@ -262,29 +315,34 @@ public final class TextureManager {
     }
 
     public int getGpuBytes() {
-        if (!loaded) return 0;
         long total = 0L;
-        for (int i = 0; i < PACK_SLOT_COUNT; i++) {
-            long sz = uploadedSizes[i] > 0 ? uploadedSizes[i]
-                    : (i < MATERIAL_COUNT ? tileSizeForSlot(i) : WAVE_TEX_SIZE);
+        if (materialsLoaded) {
+            for (int i = 0; i < MATERIAL_COUNT; i++) {
+                long sz = uploadedSizes[i] > 0 ? uploadedSizes[i] : tileSizeForSlot(i);
+                total += (sz * sz * 4L * 4L) / 3L;
+            }
+        }
+        if (waveLoaded) {
+            long sz = uploadedSizes[MATERIAL_COUNT] > 0 ? uploadedSizes[MATERIAL_COUNT] : WAVE_TEX_SIZE;
             total += (sz * sz * 4L * 4L) / 3L;
         }
         return (int) total;
     }
 
     public void delete() {
-        if (loaded) {
+        if (materialsLoaded) {
             GLES20.glDeleteTextures(MATERIAL_COUNT, materialTexIds, 0);
             for (int i = 0; i < MATERIAL_COUNT; i++) {
                 materialTexIds[i] = 0;
                 uploadedSizes[i] = 0;
             }
-            if (waveTexId != 0) {
-                GLES20.glDeleteTextures(1, new int[]{waveTexId}, 0);
-                waveTexId = 0;
-            }
+            materialsLoaded = false;
+        }
+        if (waveLoaded && waveTexId != 0) {
+            GLES20.glDeleteTextures(1, new int[]{waveTexId}, 0);
+            waveTexId = 0;
             uploadedSizes[MATERIAL_COUNT] = 0;
-            loaded = false;
+            waveLoaded = false;
         }
     }
 }
