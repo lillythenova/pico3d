@@ -2,6 +2,8 @@ package com.example.engine;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.PixelFormat;
 import android.graphics.drawable.Drawable;
 import android.opengl.GLSurfaceView;
 import android.os.Build;
@@ -80,8 +82,10 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     public Pico3DSurfaceView(Context context) {
         super(context);
         setEGLContextClientVersion(2);
-        // Zero-MSAA opaque RGB888 + 16-bit depth: direct zero-copy HWC scanout
-        setEGLConfigChooser(8, 8, 8, 0, 16, 0);
+        // Zero-MSAA RGBA8888 + 16-bit depth + TRANSLUCENT format so System Wallpaper shines through
+        // cleanly when selected, while PS Vita Wave & Custom Photo render 100% opaque!
+        setEGLConfigChooser(8, 8, 8, 8, 16, 0);
+        getHolder().setFormat(PixelFormat.TRANSLUCENT);
         setPreserveEGLContextOnPause(true);
 
         this.world = new PhysicsWorld();
@@ -335,8 +339,26 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         for (int i = 0; i < count; i++) {
             atlasSlots[i] = iconAtlas.allocateOrGetSlot(keys[i]);
         }
-        renderer.vitaLauncherRenderer.setAppLabels(labels);
-        queueEvent(() -> launcherWorld.setCatalog(count, categories, sortLetters, pinnedOrder, atlasSlots));
+        // Update labels and catalog atomically on the GL thread so indices never desync!
+        queueEvent(() -> {
+            renderer.vitaLauncherRenderer.setAppLabels(labels);
+            launcherWorld.setCatalog(count, categories, sortLetters, pinnedOrder, atlasSlots);
+        });
+        wakeEngine(false);
+    }
+
+    public void setWallpaperMode(int mode) {
+        renderer.setWallpaperMode(mode);
+        wakeEngine(false);
+    }
+
+    public void setShowSparkles(boolean show) {
+        renderer.setShowSparkles(show);
+        renderSingleFrame();
+    }
+
+    public void setCustomWallpaperBitmap(Bitmap bmp) {
+        renderer.setCustomWallpaperBitmap(bmp);
         wakeEngine(false);
     }
 

@@ -1,15 +1,23 @@
 package com.example
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import java.io.File
+import java.io.FileOutputStream
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,11 +44,20 @@ import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
 
+    private var rootLayout: FrameLayout? = null
     private var glSurfaceView: Pico3DSurfaceView? = null
     private var composeOverlayView: ComposeView? = null
     private lateinit var prefs: LauncherPrefs
     private lateinit var appRepo: AppRepository
     private var launcherSensorController: AdaptiveSensorController? = null
+
+    private val pickWallpaperLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            importCustomWallpaperAsync(uri)
+        }
+    }
 
     private val iconLoaderExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "Vita3D-IconFetch").apply {
@@ -55,7 +72,9 @@ class MainActivity : ComponentActivity() {
     private var allAppsState by mutableStateOf<List<LauncherApp>>(emptyList())
     private var categoryPickerApp by mutableStateOf<LauncherApp?>(null)
     private var isDefaultHomeState by mutableStateOf(false)
+    private var wallpaperModeState by mutableIntStateOf(LauncherPrefs.WALLPAPER_VITA_WAVE)
     private var waveThemeModeState by mutableIntStateOf(-1)
+    private var showSparklesState by mutableStateOf(true)
     private var showHomeLabelsState by mutableStateOf(true)
     private var tiltEnabledState by mutableStateOf(true)
     private var hapticsEnabledState by mutableStateOf(true)
@@ -73,7 +92,9 @@ class MainActivity : ComponentActivity() {
         prefs = LauncherPrefs(applicationContext)
         appRepo = AppRepository(applicationContext, prefs)
 
+        wallpaperModeState = prefs.wallpaperMode
         waveThemeModeState = prefs.waveThemeMode
+        showSparklesState = prefs.showSparkles
         showHomeLabelsState = prefs.showHomeLabels
         tiltEnabledState = prefs.tiltEnabled
         hapticsEnabledState = prefs.hapticsEnabled
@@ -86,15 +107,20 @@ class MainActivity : ComponentActivity() {
         )
 
         // Mount pure-Java OpenGL ES 2.0 SurfaceView natively first so Frame 1 renders immediately
-        val root = FrameLayout(this).apply {
-            setBackgroundColor(0xFF0A1438.toInt())
-        }
+        val root = FrameLayout(this)
+        rootLayout = root
         val surfaceView = Pico3DSurfaceView(this)
         glSurfaceView = surfaceView
+        surfaceView.setWallpaperMode(wallpaperModeState)
         surfaceView.setWaveThemeLock(waveThemeModeState)
+        surfaceView.setShowSparkles(showSparklesState)
         surfaceView.setShowHomeLabels(showHomeLabelsState)
         surfaceView.setHapticsEnabled(hapticsEnabledState)
         surfaceView.setPoolSoundsEnabled(poolSoundsEnabledState)
+        applyWallpaperWindowMode(wallpaperModeState)
+        if (wallpaperModeState == LauncherPrefs.WALLPAPER_CUSTOM_PHOTO) {
+            loadSavedCustomWallpaperAsync()
+        }
 
         root.addView(
             surfaceView,
@@ -218,6 +244,9 @@ class MainActivity : ComponentActivity() {
                 if (apps.isNotEmpty()) {
                     enqueueAppIconsAsync(apps, appRepo.pinnedApps)
                 }
+                if (wallpaperModeState == LauncherPrefs.WALLPAPER_CUSTOM_PHOTO) {
+                    loadSavedCustomWallpaperAsync()
+                }
             }
         })
 
@@ -283,16 +312,35 @@ class MainActivity : ComponentActivity() {
                                     )
                                     LauncherModal.SETTINGS -> LauncherSettingsSheet(
                                         isDefaultHome = isDefaultHomeState,
+                                        wallpaperMode = wallpaperModeState,
                                         waveThemeMode = waveThemeModeState,
+                                        showSparkles = showSparklesState,
                                         showHomeLabels = showHomeLabelsState,
                                         tiltEnabled = tiltEnabledState,
                                         hapticsEnabled = hapticsEnabledState,
                                         poolSoundsEnabled = poolSoundsEnabledState,
                                         onSetDefaultHome = { appRepo.openDefaultHomeSettings() },
+                                        onSelectWallpaperMode = { mode ->
+                                            wallpaperModeState = mode
+                                            prefs.wallpaperMode = mode
+                                            applyWallpaperWindowMode(mode)
+                                            surfaceView.setWallpaperMode(mode)
+                                            if (mode == LauncherPrefs.WALLPAPER_CUSTOM_PHOTO) {
+                                                loadSavedCustomWallpaperAsync()
+                                            }
+                                        },
+                                        onPickCustomPhoto = {
+                                            pickWallpaperLauncher.launch("image/*")
+                                        },
                                         onSelectWaveThemeMode = { mode ->
                                             waveThemeModeState = mode
                                             prefs.waveThemeMode = mode
                                             surfaceView.setWaveThemeLock(mode)
+                                        },
+                                        onToggleShowSparkles = { show ->
+                                            showSparklesState = show
+                                            prefs.showSparkles = show
+                                            surfaceView.setShowSparkles(show)
                                         },
                                         onToggleShowLabels = { show ->
                                             showHomeLabelsState = show
@@ -420,7 +468,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun pushCatalogToEngine(all: List<LauncherApp>, pinned: List<LauncherApp>) {
-        currentAppsSnapshot = all
         val sv = glSurfaceView ?: return
 
         val count = all.size
@@ -438,10 +485,73 @@ class MainActivity : ComponentActivity() {
         val pinnedOrder = IntArray(pinnedOrderList.size) { pinnedOrderList[it] }
 
         runOnUiThread {
+            currentAppsSnapshot = all
             allAppsState = all
             sv.setCatalogData(count, categories, letters, pinnedOrder, labels, keys)
         }
         enqueueAppIconsAsync(all, pinned)
+    }
+
+    private fun applyWallpaperWindowMode(mode: Int) {
+        if (mode == LauncherPrefs.WALLPAPER_SYSTEM) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            rootLayout?.setBackgroundColor(Color.TRANSPARENT)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+            window.setBackgroundDrawable(ColorDrawable(0xFF0A1438.toInt()))
+            rootLayout?.setBackgroundColor(0xFF0A1438.toInt())
+        }
+    }
+
+    private fun customWallpaperFile(): File = File(filesDir, "vita_custom_wallpaper.jpg")
+
+    private fun importCustomWallpaperAsync(uri: Uri) {
+        iconLoaderExecutor.execute {
+            try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+                var sample = 1
+                while (maxDim / sample > 1600) sample *= 2
+
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                val bmp = contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, opts)
+                } ?: return@execute
+
+                // Persist compressed copy to filesDir so wallpaper survives reboots without URI grants
+                FileOutputStream(customWallpaperFile()).use { fos ->
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                }
+                runOnUiThread {
+                    wallpaperModeState = LauncherPrefs.WALLPAPER_CUSTOM_PHOTO
+                    prefs.wallpaperMode = LauncherPrefs.WALLPAPER_CUSTOM_PHOTO
+                    applyWallpaperWindowMode(LauncherPrefs.WALLPAPER_CUSTOM_PHOTO)
+                    glSurfaceView?.setCustomWallpaperBitmap(bmp)
+                    glSurfaceView?.setWallpaperMode(LauncherPrefs.WALLPAPER_CUSTOM_PHOTO)
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun loadSavedCustomWallpaperAsync() {
+        iconLoaderExecutor.execute {
+            try {
+                val f = customWallpaperFile()
+                if (!f.exists()) return@execute
+                val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+                val bmp = BitmapFactory.decodeFile(f.absolutePath, opts) ?: return@execute
+                runOnUiThread {
+                    glSurfaceView?.setCustomWallpaperBitmap(bmp)
+                }
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     private fun enqueueAppIconsAsync(all: List<LauncherApp>, pinned: List<LauncherApp>) {

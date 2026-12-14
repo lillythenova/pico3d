@@ -157,4 +157,31 @@ class LauncherWorldTest {
         assertTrue("Launcher springs must converge to idle sleep within ~2.4s", w.isIdleSettled())
         assertTrue("Horizontal swipe left must advance category", abs(w.categoryIndex - 1) == 0)
     }
+
+    @Test
+    fun exitPoolMode_recoversPinchProgressAndRestoresHome() {
+        val w = buildWorldWithApps(10)
+        w.onPinchProgress(0.92f)
+        assertTrue(w.onPinchRelease())
+        assertTrue(w.poolActive)
+        w.exitPoolMode()
+        assertFalse(w.poolActive)
+        repeat(90) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        assertTrue("pinchProgress must return to 0 after exitPoolMode (was ${w.pinchProgress})", w.pinchProgress < 0.02f)
+    }
+
+    @Test
+    fun catalogShift_closesOpenOrbitWhenEarlierAppRemoved() {
+        val w = buildWorldWithApps(10)
+        w.openOrbit(3, true, 4)
+        assertTrue(w.orbitOpen)
+        // Simulate uninstall of app #1 shifting indices 2..9 down by 1 (so index 3 now holds atlasSlot 4)
+        val n = 9
+        val cats = IntArray(n) { 2 }
+        val lts = CharArray(n) { 'A' }
+        val pinned = IntArray(n) { it }
+        val shiftedSlots = IntArray(n) { if (it < 1) it else it + 1 }
+        w.setCatalog(n, cats, lts, pinned, shiftedSlots)
+        assertFalse("Orbit must close if parent index now refers to a different app", w.orbitOpen)
+    }
 }

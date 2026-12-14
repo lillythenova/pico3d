@@ -1,6 +1,7 @@
 package com.example.engine;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
 import android.opengl.Matrix;
@@ -50,8 +51,15 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     private final FrameListener frameListener;
     private final TactileHapticsEngine haptics;
 
+    public static final int WALLPAPER_VITA_WAVE = 0;
+    public static final int WALLPAPER_SYSTEM = 1;
+    public static final int WALLPAPER_CUSTOM_PHOTO = 2;
+
     private volatile int engineMode = MODE_LAUNCHER;
     private volatile int waveThemeLock = -1; // -1 = auto per category, 0..7 = locked preset
+    private volatile int wallpaperMode = WALLPAPER_VITA_WAVE;
+    private volatile boolean showSparkles = true;
+    private volatile Bitmap pendingCustomWallpaper = null;
     private float topInsetPx = 110f;
     private float bottomInsetPx = 56f;
     private float worldHalfWAtZ0 = 1.2f;
@@ -252,10 +260,23 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             poolSoundEngine.ensureInitialized(appContext);
             rackPoolFromCurrentPage();
         } else {
-            launcherWorld.poolActive = false;
+            // Always reset pinchTarget & poolActive cleanly (fixes Back from pinch-entered Pool!)
+            launcherWorld.exitPoolMode();
         }
         resetFrameClock();
         forceStatsRefresh();
+    }
+
+    public void setWallpaperMode(int mode) {
+        this.wallpaperMode = mode;
+    }
+
+    public void setShowSparkles(boolean show) {
+        this.showSparkles = show;
+    }
+
+    public void setCustomWallpaperBitmap(Bitmap bmp) {
+        this.pendingCustomWallpaper = bmp;
     }
 
     public void rackPoolFromCurrentPage() {
@@ -959,6 +980,23 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
         launcherWorld.step(dt, curGx, curGy, curGz, curIx, curIy);
 
+        Bitmap pendingWp = this.pendingCustomWallpaper;
+        if (pendingWp != null) {
+            this.pendingCustomWallpaper = null;
+            vitaLauncherRenderer.uploadCustomWallpaperBitmap(pendingWp);
+            pendingWp.recycle();
+            recomputeGpuVramKb();
+        }
+
+        int wpMode = this.wallpaperMode;
+        boolean useSystemWp = (wpMode == WALLPAPER_SYSTEM);
+        boolean useCustomWp = (wpMode == WALLPAPER_CUSTOM_PHOTO && vitaLauncherRenderer.hasCustomWallpaper());
+
+        if (useSystemWp) {
+            GLES20.glClearColor(0f, 0f, 0f, 0f);
+        } else {
+            GLES20.glClearColor(0.042f, 0.030f, 0.155f, 1.0f);
+        }
         GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(true);
         GLES20.glEnable(GLES20.GL_CULL_FACE);
@@ -966,13 +1004,22 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
 
         frameDrawCalls = 0;
+        if (useCustomWp) {
+            vitaLauncherRenderer.drawCustomWallpaperBackdrop(waveTiltX, waveTiltY);
+            frameDrawCalls++;
+        }
+
         // Pass 1 (Opaque Early-Z): 3D PS Vita jewel app orbs (Home + Orbit + A-Z fan)
         frameDrawCalls += vitaLauncherRenderer.drawLauncherOrbsPass(launcherWorld, waveTiltX, waveTiltY, curTheme);
 
-        // Pass 2 (Depth GL_LEQUAL behind orbs): Native-res FP16 PS Vita silk wave + twinkling bokeh motes
-        drawVitaBackground();
-        vitaLauncherRenderer.drawSparkles(waveTimeSec, launcherWorld.waveParallaxX, curTheme);
-        frameDrawCalls++;
+        // Pass 2 (Depth GL_LEQUAL behind orbs): Native-res FP16 PS Vita silk wave + optional twinkling bokeh motes
+        if (!useSystemWp && !useCustomWp) {
+            drawVitaBackground();
+        }
+        if (showSparkles) {
+            vitaLauncherRenderer.drawSparkles(waveTimeSec, launcherWorld.waveParallaxX, curTheme);
+            frameDrawCalls++;
+        }
 
         // Pass 3 (Blended 0-frame-locked M3E Gooey Chrome & GL Label Atlas batch)
         frameDrawCalls += vitaLauncherRenderer.drawLauncherChromeAndLabels(launcherWorld, waveTimeSec);
@@ -1023,6 +1070,13 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             }
         }
 
+        boolean useSystemWp = (this.wallpaperMode == WALLPAPER_SYSTEM);
+        boolean useCustomWp = (this.wallpaperMode == WALLPAPER_CUSTOM_PHOTO && vitaLauncherRenderer.hasCustomWallpaper());
+        if (useSystemWp) {
+            GLES20.glClearColor(0f, 0f, 0f, 0f);
+        } else {
+            GLES20.glClearColor(0.042f, 0.030f, 0.155f, 1.0f);
+        }
         GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(true);
         GLES20.glEnable(GLES20.GL_CULL_FACE);
@@ -1030,15 +1084,22 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
 
         frameDrawCalls = 0;
+        if (useCustomWp) {
+            vitaLauncherRenderer.drawCustomWallpaperBackdrop(waveTiltX, waveTiltY);
+            frameDrawCalls++;
+        }
         frameDrawCalls += poolTableMesh.drawPoolScene(
                 poolPhysics, vitaLauncherRenderer, iconAtlas, vpMatrix, cameraZ, curTheme
         );
-        drawVitaBackground();
+        if (!useSystemWp && !useCustomWp) {
+            drawVitaBackground();
+        }
         vitaLauncherRenderer.drawPoolHudGooeyAndLabels(
                 poolPhysics.powerPull,
                 !poolPhysics.areAllBallsStopped(),
                 poolPhysics.getShots(),
-                poolPhysics.isCleared()
+                poolPhysics.isCleared(),
+                launcherWorld.topInsetNorm
         );
         frameDrawCalls += 2;
 
@@ -1046,7 +1107,8 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         GLES20.glDepthMask(true);
 
         boolean ballsMoving = !poolPhysics.areAllBallsStopped() || poolPhysics.cueStrikeAnim > 0.02f;
-        boolean active = ballsMoving || poolPhysics.powerPull > 0.01f || uploaded > 0 || isThemeTransitioning();
+        boolean aiming = (gestureController != null && gestureController.isPoolAiming());
+        boolean active = ballsMoving || aiming || poolPhysics.powerPull > 0.01f || uploaded > 0 || isThemeTransitioning();
         if (frameListener != null) {
             frameListener.onFrameRendered(active, ballsMoving, null);
         }

@@ -515,7 +515,7 @@ public final class ShaderProgram {
             "uniform vec4 uOrbUvRect[16];\n" +
             "uniform vec4 uOrbAccentAlpha[16];\n" +
             "uniform vec4 uOrbQuat[16];\n" +
-            "uniform float uUseQuatUv;\n" +
+            "uniform mediump float uUseQuatUv;\n" +
             "attribute vec3 aNormal;\n" +
             "attribute vec2 aTexCoord;\n" +
             "attribute float aInstanceId;\n" +
@@ -547,7 +547,7 @@ public final class ShaderProgram {
             "uniform vec3 uCameraPos;\n" +
             "uniform sampler2D uAtlasTex;\n" +
             "uniform vec2 uTilt;\n" +
-            "uniform float uUseQuatUv;\n" +
+            "uniform mediump float uUseQuatUv;\n" +
             "uniform vec3 uThemeGlow;\n" +
             "varying mediump vec3 vWorldPos;\n" +
             "varying mediump vec3 vWorldNormal;\n" +

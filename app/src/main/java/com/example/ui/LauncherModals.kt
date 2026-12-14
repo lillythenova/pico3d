@@ -57,9 +57,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.VitaWaveTheme
+import com.example.launcher.AppClassifier
 import com.example.launcher.AppShortcutInfo
 import com.example.launcher.LauncherApp
 import com.example.launcher.LauncherCategory
+import com.example.launcher.LauncherPrefs
 
 enum class LauncherModal {
     NONE,
@@ -100,13 +102,7 @@ fun SearchIslandOverlay(
         if (trimmed.isEmpty()) {
             allApps.take(12)
         } else {
-            val lower = trimmed.lowercase()
-            val prefix = allApps.filter { it.label.lowercase().startsWith(lower) }
-            val contains = allApps.filter {
-                !it.label.lowercase().startsWith(lower) &&
-                    (it.label.lowercase().contains(lower) || it.packageName.lowercase().contains(lower))
-            }
-            (prefix + contains).take(24)
+            AppClassifier.fuzzyFilter(allApps, trimmed).take(24)
         }
     }
 
@@ -335,13 +331,18 @@ fun SearchIslandOverlay(
 @Composable
 fun LauncherSettingsSheet(
     isDefaultHome: Boolean,
+    wallpaperMode: Int,
     waveThemeMode: Int,
+    showSparkles: Boolean,
     showHomeLabels: Boolean,
     tiltEnabled: Boolean,
     hapticsEnabled: Boolean,
     poolSoundsEnabled: Boolean,
     onSetDefaultHome: () -> Unit,
+    onSelectWallpaperMode: (Int) -> Unit,
+    onPickCustomPhoto: () -> Unit,
     onSelectWaveThemeMode: (Int) -> Unit,
+    onToggleShowSparkles: (Boolean) -> Unit,
     onToggleShowLabels: (Boolean) -> Unit,
     onToggleTilt: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
@@ -474,39 +475,104 @@ fun LauncherSettingsSheet(
                 }
             }
 
-            // Wave Theme presets (Auto per Category vs Locked Vita preset)
+            // Wallpaper Source Selector (PS Vita Silk Wave / Phone System Wallpaper / Custom Photo)
             Text(
-                text = "Silk Wave Atmosphere",
+                text = "Wallpaper",
                 color = VitaCyan,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ThemeChip(
-                    label = "Auto (Category)",
-                    dotColor = VitaCyan,
-                    selected = waveThemeMode < 0,
-                    onClick = { onSelectWaveThemeMode(-1) }
+                WallpaperOptionPill(
+                    label = "PS Vita Wave",
+                    selected = wallpaperMode == LauncherPrefs.WALLPAPER_VITA_WAVE,
+                    onClick = { onSelectWallpaperMode(LauncherPrefs.WALLPAPER_VITA_WAVE) },
+                    modifier = Modifier.weight(1f)
                 )
-                for (id in 0 until VitaWaveTheme.PRESETS.size) {
-                    val preset = VitaWaveTheme.byId(id)
+                WallpaperOptionPill(
+                    label = "Phone Wallpaper",
+                    selected = wallpaperMode == LauncherPrefs.WALLPAPER_SYSTEM,
+                    onClick = { onSelectWallpaperMode(LauncherPrefs.WALLPAPER_SYSTEM) },
+                    modifier = Modifier.weight(1f)
+                )
+                WallpaperOptionPill(
+                    label = "Pick Photo",
+                    selected = wallpaperMode == LauncherPrefs.WALLPAPER_CUSTOM_PHOTO,
+                    onClick = onPickCustomPhoto,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Wave Theme presets (shown when PS Vita Silk Wave is selected)
+            if (wallpaperMode == LauncherPrefs.WALLPAPER_VITA_WAVE) {
+                Text(
+                    text = "Silk Wave Atmosphere",
+                    color = VitaCyan,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     ThemeChip(
-                        label = preset.name,
-                        dotColor = Color(preset.waveEdgeR, preset.waveEdgeG, preset.waveEdgeB),
-                        selected = waveThemeMode == id,
-                        onClick = { onSelectWaveThemeMode(id) }
+                        label = "Auto (Category)",
+                        dotColor = VitaCyan,
+                        selected = waveThemeMode < 0,
+                        onClick = { onSelectWaveThemeMode(-1) }
                     )
+                    for (id in 0 until VitaWaveTheme.PRESETS.size) {
+                        val preset = VitaWaveTheme.byId(id)
+                        ThemeChip(
+                            label = preset.name,
+                            dotColor = Color(preset.waveEdgeR, preset.waveEdgeG, preset.waveEdgeB),
+                            selected = waveThemeMode == id,
+                            onClick = { onSelectWaveThemeMode(id) }
+                        )
+                    }
                 }
             }
 
+            SettingsToggleRow("Twinkling Bokeh Sparkles", showSparkles, onToggleShowSparkles)
             SettingsToggleRow("Home Orb Labels", showHomeLabels, onToggleShowLabels)
             SettingsToggleRow("Tilt & Inertia Sway", tiltEnabled, onToggleTilt)
             SettingsToggleRow("HD Tactile Haptics", hapticsEnabled, onToggleHaptics)
             SettingsToggleRow("3D Pool Sound Effects", poolSoundsEnabled, onTogglePoolSounds)
         }
+    }
+}
+
+@Composable
+private fun WallpaperOptionPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (selected) VitaPillActive else VitaSapphireCard)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) Color.White else VitaRimBorder,
+                shape = RoundedCornerShape(18.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) VitaNavyInk else Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

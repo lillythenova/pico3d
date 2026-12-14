@@ -59,6 +59,11 @@ public final class LauncherGestureController {
     private boolean longPressFired = false;
     private boolean pinchActive = false;
     private boolean poolExitPinchArmed = false;
+    private boolean scrubberKeepOpenDragged = false;
+
+    public boolean isPoolAiming() {
+        return gestureMode == MODE_POOL_AIM || gestureMode == MODE_POOL_SLIDER;
+    }
 
     // World projection half-extents at z = 0 for Pool felt aiming
     private float poolWorldHalfW = 1.2f;
@@ -87,6 +92,7 @@ public final class LauncherGestureController {
         velY = 0f;
         pressedOrbAppIdx = -1;
         longPressFired = false;
+        scrubberKeepOpenDragged = false;
 
         if (world.poolActive) {
             handlePoolDown(normX, normY);
@@ -159,6 +165,17 @@ public final class LauncherGestureController {
             world.onAzTouchMove(normX, normY);
             if ((world.scrubberLetterIdx != prevLetter || world.scrubberFocusedSlot != prevFocus) && listener != null) {
                 listener.onHaptic(false);
+            }
+            return;
+        }
+
+        if (gestureMode == MODE_SCRUBBER_KEEP_OPEN) {
+            float totalDy = normY - downY;
+            if (!scrubberKeepOpenDragged && Math.abs(totalDy) >= DRAG_SLOP_NORM) {
+                scrubberKeepOpenDragged = true;
+                world.onScrubberKeepOpenDrag(totalDy);
+            } else if (scrubberKeepOpenDragged) {
+                world.onScrubberKeepOpenDrag(dy);
             }
             return;
         }
@@ -258,6 +275,10 @@ public final class LauncherGestureController {
         }
 
         if (mode == MODE_SCRUBBER_KEEP_OPEN) {
+            if (scrubberKeepOpenDragged) {
+                scrubberKeepOpenDragged = false;
+                return;
+            }
             int res = world.hitTestScrubberKeepOpenTap(normX, normY);
             if (res >= 0 && listener != null) {
                 listener.onHaptic(false);
@@ -325,6 +346,7 @@ public final class LauncherGestureController {
         gestureMode = MODE_NONE;
         pressedOrbAppIdx = -1;
         longPressFired = false;
+        scrubberKeepOpenDragged = false;
     }
 
     public void onPinch(float cumulativeScale) {

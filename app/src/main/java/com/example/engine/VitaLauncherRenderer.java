@@ -1,7 +1,9 @@
 package com.example.engine;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.opengl.GLES20;
+import android.opengl.GLUtils;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -23,10 +25,10 @@ public final class VitaLauncherRenderer {
     private static final int MAX_QUADS = 96;
     private static final int QUAD_FLOATS_PER_VERT = 8; // ndcX, ndcY, u, v, r, g, b, a
 
-    // Category pill colors matching LauncherCategory (Home, All, Talk, Media, Play)
-    private static final float[] CAT_R = new float[]{0.86f, 0.16f, 0.25f, 0.49f, 0.12f};
-    private static final float[] CAT_G = new float[]{0.96f, 0.36f, 0.30f, 0.24f, 0.62f};
-    private static final float[] CAT_B = new float[]{1.00f, 0.80f, 0.82f, 0.80f, 0.36f};
+    // Category pill colors when inactive: Home=Electric Vita Sapphire, All=Cobalt, Talk=Indigo, Media=Violet, Play=Emerald
+    private static final float[] CAT_R = new float[]{0.12f, 0.16f, 0.25f, 0.49f, 0.12f};
+    private static final float[] CAT_G = new float[]{0.44f, 0.36f, 0.30f, 0.24f, 0.62f};
+    private static final float[] CAT_B = new float[]{0.88f, 0.80f, 0.82f, 0.80f, 0.36f};
 
     private ShaderProgram sparkleShader;
     private ShaderProgram orbShader;
@@ -83,6 +85,9 @@ public final class VitaLauncherRenderer {
     private volatile String[] appLabels = new String[0];
     private volatile String[] orbitSubLabels = new String[LauncherWorld.MAX_ORBIT_SUBS];
     private volatile boolean showHomeLabels = true;
+    private int customWallpaperTexId = 0;
+    private float customWallpaperAspect = 0.5f;
+    private int customWallpaperBytes = 0;
 
     public VitaLauncherRenderer() {
         quadVertBuf = ByteBuffer.allocateDirect(MAX_QUADS * 4 * QUAD_FLOATS_PER_VERT * 4)
@@ -182,6 +187,8 @@ public final class VitaLauncherRenderer {
 
         buildSparkleVbo();
         buildUnitQuadVbo();
+        customWallpaperTexId = 0;
+        customWallpaperBytes = 0;
 
         orbShader.use();
         GLES20.glUniform1i(uOrbAtlas, 0);
@@ -199,7 +206,57 @@ public final class VitaLauncherRenderer {
     }
 
     public int getGpuBytes() {
-        return SPARKLE_COUNT * 4 * 6 * 4 + SPARKLE_COUNT * 6 * 2 + 4 * 2 * 4;
+        return SPARKLE_COUNT * 4 * 6 * 4 + SPARKLE_COUNT * 6 * 2 + 4 * 2 * 4 + customWallpaperBytes;
+    }
+
+    public boolean hasCustomWallpaper() {
+        return customWallpaperTexId != 0;
+    }
+
+    public void uploadCustomWallpaperBitmap(Bitmap bmp) {
+        if (bmp == null || bmp.isRecycled()) return;
+        if (customWallpaperTexId == 0) {
+            int[] ids = new int[1];
+            GLES20.glGenTextures(1, ids, 0);
+            customWallpaperTexId = ids[0];
+        }
+        customWallpaperAspect = (float) bmp.getWidth() / Math.max(1f, (float) bmp.getHeight());
+        customWallpaperBytes = bmp.getWidth() * bmp.getHeight() * 4;
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, customWallpaperTexId);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+    }
+
+    /** Renders user's custom photo wallpaper center-cropped with gentle 3D tilt parallax. */
+    public void drawCustomWallpaperBackdrop(float tiltX, float tiltY) {
+        if (customWallpaperTexId == 0 || quadShader == null) return;
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST);
+        GLES20.glDepthMask(false);
+        GLES20.glDisable(GLES20.GL_CULL_FACE);
+        GLES20.glDisable(GLES20.GL_BLEND);
+
+        float viewAspect = (float) viewportW / Math.max(1f, (float) viewportH);
+        float uSpan = 1f, vSpan = 1f;
+        if (customWallpaperAspect > viewAspect) {
+            uSpan = viewAspect / customWallpaperAspect;
+        } else {
+            vSpan = customWallpaperAspect / viewAspect;
+        }
+        uSpan *= 0.94f;
+        vSpan *= 0.94f;
+        float panX = Math.max(-0.025f, Math.min(0.025f, tiltX * 0.022f));
+        float panY = Math.max(-0.025f, Math.min(0.025f, tiltY * 0.022f));
+        float u0 = Math.max(0f, Math.min(1f - uSpan, 0.5f - uSpan * 0.5f + panX));
+        float v0 = Math.max(0f, Math.min(1f - vSpan, 0.5f - vSpan * 0.5f + panY));
+
+        quadCount = 0;
+        uvTmp[0] = u0; uvTmp[1] = v0; uvTmp[2] = uSpan; uvTmp[3] = vSpan;
+        emitQuad(0.5f, 0.5f, 1.0f, 1.0f, uvTmp, 0.92f, 0.93f, 0.96f, 1.0f);
+        flushQuadBatchWithTexture(customWallpaperTexId);
     }
 
     public void drawSparkles(float waveTimeSec, float parallaxX, float[] curTheme) {
@@ -355,7 +412,10 @@ public final class VitaLauncherRenderer {
         GLES20.glDepthMask(false);
         GLES20.glDisable(GLES20.GL_CULL_FACE);
         GLES20.glEnable(GLES20.GL_BLEND);
-        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        GLES20.glBlendFuncSeparate(
+                GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA,
+                GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA
+        );
 
         // 1. Top smoked-sapphire Vita bar + pulsing cyan corner status orb + Gooey Category Bar
         calls += drawTopHeaderAndCategoryBarGooey(world, waveTimeSec, uiFade);
@@ -380,17 +440,17 @@ public final class VitaLauncherRenderer {
         int p = 0;
 
         // Smoked-sapphire top status strip backdrop
-        packGooeyPrim(p++, 0.5f, world.topInsetNorm * 0.55f, 0.50f, world.topInsetNorm * 0.55f,
+        packGooeyPrim(p++, 0.5f, world.topInsetNorm * 0.50f, 0.50f, world.topInsetNorm * 0.50f,
                 0.008f, 0f, 0.35f, 0.62f * fade, 0.05f, 0.14f, 0.36f, 0.25f);
 
-        // Pulsing cyan Vita corner status jewel orb (top-right)
+        // Pulsing cyan Vita corner status/settings jewel orb (tucked cleanly to the right of Category Bar, clear of battery!)
         float pulse = 0.5f + 0.5f * (float) Math.sin(timeSec * 2.4f);
         packGooeyPrim(p++, world.cornerOrbNormX, world.cornerOrbNormY, 0f, 0f,
                 world.cornerOrbNormR * (0.94f + 0.08f * pulse), 0f, 1.0f, 0.96f * fade,
                 0.18f + 0.22f * pulse, 0.78f + 0.14f * pulse, 0.96f, 0.90f);
 
-        // 5 sculpted M3E Category pills (active pill bright cyan-white, merges smoothly with neighbors!)
-        float mergeK = (world.categoryMergeStrength > 0.01f) ? (0.024f * world.categoryMergeStrength) : 0.008f;
+        // 5 sculpted M3E Category pills (active pill bright cyan-white, bridges smoothly with neighbors during swipe!)
+        float mergeK = (world.categoryMergeStrength > 0.01f) ? (0.044f * world.categoryMergeStrength) : 0.0f;
         for (int i = 0; i < LauncherWorld.CATEGORY_COUNT && p < ShaderProgram.GOOEY_PRIM_MAX; i++) {
             float d = Math.abs(world.categoryVisualPos - i);
             if (d > LauncherWorld.CATEGORY_COUNT * 0.5f) d = LauncherWorld.CATEGORY_COUNT - d;
@@ -414,7 +474,7 @@ public final class VitaLauncherRenderer {
     private int drawAzRailGooey(LauncherWorld world, float fade) {
         int p = 0;
         float railCenterY = 0.5f * (world.azRailTopNorm + world.azRailBotNorm);
-        float railHalfH = 0.5f * (world.azRailBotNorm - world.azRailTopNorm);
+        float railHalfH = 0.5f * (world.azRailBotNorm - world.azRailTopNorm) + 0.015f;
         float railR = 0.022f;
 
         // Beveled sapphire vertical Niagara A-Z rail
@@ -431,13 +491,16 @@ public final class VitaLauncherRenderer {
                     0.82f, 0.95f, 1.00f, 0.95f);
         }
 
-        // Left-edge Vita vertical page dots (when category has >1 page)
+        // Left-edge Vita vertical page dots (when category has >1 page; sliding window for >6 pages)
         if (world.pageCount > 1 && world.orbitProgress < 0.2f) {
             int dots = Math.min(world.pageCount, 6);
+            int activeDot = (world.pageCount <= dots)
+                    ? world.pageIndex
+                    : Math.round((float) world.pageIndex / Math.max(1, world.pageCount - 1) * (dots - 1));
             float span = (dots - 1) * 0.022f;
             float topY = 0.50f - span * 0.5f;
             for (int d = 0; d < dots && p < ShaderProgram.GOOEY_PRIM_MAX; d++) {
-                boolean active = (d == world.pageIndex);
+                boolean active = (d == activeDot);
                 packGooeyPrim(p++, 0.030f, topY + d * 0.022f, 0f, active ? 0.008f : 0f,
                         active ? 0.009f : 0.006f, 0f, 0.6f, (active ? 0.95f : 0.45f) * fade,
                         active ? 0.90f : 0.65f, active ? 0.97f : 0.80f, 1.0f, active ? 0.8f : 0.2f);
@@ -486,20 +549,25 @@ public final class VitaLauncherRenderer {
             float powerPull01,
             boolean ballsMoving,
             int shots,
-            boolean cleared
+            boolean cleared,
+            float topInsetNorm
     ) {
         GLES20.glDisable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(false);
         GLES20.glDisable(GLES20.GL_CULL_FACE);
         GLES20.glEnable(GLES20.GL_BLEND);
-        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+        GLES20.glBlendFuncSeparate(
+                GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA,
+                GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA
+        );
 
+        float hudY = Math.max(0.068f, topInsetNorm + 0.026f);
         int p = 0;
         // Top-left M3E Home exit pill
-        packGooeyPrim(p++, 0.17f, 0.072f, 0.072f, 0.002f, 0.032f, 0f, 0.8f, 0.90f,
+        packGooeyPrim(p++, 0.17f, hudY, 0.072f, 0.002f, 0.032f, 0f, 0.8f, 0.90f,
                 0.14f, 0.30f, 0.58f, 0.65f);
         // Top-right M3E SHOTS pill
-        packGooeyPrim(p++, 0.80f, 0.072f, 0.095f, 0.002f, 0.032f, 0f, 0.7f, 0.90f,
+        packGooeyPrim(p++, 0.80f, hudY, 0.095f, 0.002f, 0.032f, 0f, 0.7f, 0.90f,
                 0.24f, 0.14f, 0.09f, 0.55f);
 
         // Right-edge glowing cyan-to-amber vertical M3E power slider
@@ -531,15 +599,15 @@ public final class VitaLauncherRenderer {
 
         // Draw Home + SHOTS + digits (and Cleared! banner) via GlLabelAtlas
         quadCount = 0;
-        emitFixedLabel(GlLabelAtlas.FIXED_CAT_BASE, 0.17f, 0.072f, 0.024f, 0.92f, 0.98f, 1.0f, 0.96f);
-        emitFixedLabel(GlLabelAtlas.FIXED_SHOTS, 0.765f, 0.072f, 0.024f, 0.98f, 0.94f, 0.86f, 0.95f);
+        emitFixedLabel(GlLabelAtlas.FIXED_CAT_BASE, 0.17f, hudY, 0.024f, 0.92f, 0.98f, 1.0f, 0.96f);
+        emitFixedLabel(GlLabelAtlas.FIXED_SHOTS, 0.765f, hudY, 0.024f, 0.98f, 0.94f, 0.86f, 0.95f);
         int tens = (shots / 10) % 10;
         int ones = shots % 10;
         if (shots >= 10) {
-            emitFixedLabel(GlLabelAtlas.FIXED_DIGIT_BASE + tens, 0.842f, 0.072f, 0.026f, 1f, 0.92f, 0.65f, 1f);
-            emitFixedLabel(GlLabelAtlas.FIXED_DIGIT_BASE + ones, 0.866f, 0.072f, 0.026f, 1f, 0.92f, 0.65f, 1f);
+            emitFixedLabel(GlLabelAtlas.FIXED_DIGIT_BASE + tens, 0.842f, hudY, 0.026f, 1f, 0.92f, 0.65f, 1f);
+            emitFixedLabel(GlLabelAtlas.FIXED_DIGIT_BASE + ones, 0.866f, hudY, 0.026f, 1f, 0.92f, 0.65f, 1f);
         } else {
-            emitFixedLabel(GlLabelAtlas.FIXED_DIGIT_BASE + ones, 0.852f, 0.072f, 0.026f, 1f, 0.92f, 0.65f, 1f);
+            emitFixedLabel(GlLabelAtlas.FIXED_DIGIT_BASE + ones, 0.852f, hudY, 0.026f, 1f, 0.92f, 0.65f, 1f);
         }
         if (cleared) {
             emitFixedLabel(GlLabelAtlas.FIXED_CLEARED, 0.50f, 0.48f, 0.036f, 0.07f, 0.15f, 0.36f, 1f);
@@ -561,7 +629,7 @@ public final class VitaLauncherRenderer {
             float tr = 1.0f * (1f - active) + 0.06f * active;
             float tg = 1.0f * (1f - active) + 0.14f * active;
             float tb = 1.0f * (1f - active) + 0.34f * active;
-            emitFixedLabel(GlLabelAtlas.FIXED_CAT_BASE + i, centersX[i], world.catBarNormY, 0.026f, tr, tg, tb, fade);
+            emitFixedLabel(GlLabelAtlas.FIXED_CAT_BASE + i, centersX[i], world.catBarNormY, 0.022f, tr, tg, tb, fade);
         }
 
         // 2. Single-line PS Vita app labels tucked neatly underneath each Home orb (0-frame locked!)
@@ -667,10 +735,14 @@ public final class VitaLauncherRenderer {
     }
 
     private int flushQuadBatch() {
-        if (quadCount == 0) return 0;
+        return flushQuadBatchWithTexture(labelAtlas.getTextureId());
+    }
+
+    private int flushQuadBatchWithTexture(int texId) {
+        if (quadCount == 0 || texId == 0) return 0;
         quadShader.use();
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, labelAtlas.getTextureId());
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId);
 
         int floatCount = quadCount * 4 * QUAD_FLOATS_PER_VERT;
         quadVertBuf.position(0);

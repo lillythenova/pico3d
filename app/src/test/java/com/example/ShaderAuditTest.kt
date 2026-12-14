@@ -18,6 +18,24 @@ class ShaderAuditTest {
             assertTrue("$name varying '$vName' type mismatch (VS=${vsVaryings[vName]} FS=$fsType)", vsVaryings[vName] == fsType)
         }
 
+        // Verify every uniform shared between VS and FS has matching effective precision (GLES 1.00 link rule!)
+        val uniformRegex = Regex("""uniform\s+(lowp|mediump|highp)?\s*(float|vec2|vec3|vec4|mat2|mat3|mat4)\s+(\w+)""")
+        val vsDefaultPrec = if (vs.contains("precision mediump float;") && !vs.contains("GL_FRAGMENT_PRECISION_HIGH")) "mediump" else "highp"
+        val fsDefaultPrec = if (fs.contains("GL_FRAGMENT_PRECISION_HIGH")) "highp" else "mediump"
+        val vsUniforms = uniformRegex.findAll(vs).associate {
+            it.groupValues[3] to (it.groupValues[1].ifEmpty { vsDefaultPrec })
+        }
+        val fsUniforms = uniformRegex.findAll(fs).associate {
+            it.groupValues[3] to (it.groupValues[1].ifEmpty { fsDefaultPrec })
+        }
+        for ((uName, fsPrec) in fsUniforms) {
+            val vsPrec = vsUniforms[uName] ?: continue
+            assertTrue(
+                "$name shared uniform '$uName' precision mismatch (VS=$vsPrec FS=$fsPrec) fails strict GLES 2.0 link",
+                vsPrec == fsPrec
+            )
+        }
+
         // Verify no invalid literal smoothstep(a, b, x) where a >= b (UB in GLSL ES 1.00)
         val smoothRegex = Regex("""smoothstep\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,""")
         for ((stage, src) in listOf("VS" to vs, "FS" to fs)) {

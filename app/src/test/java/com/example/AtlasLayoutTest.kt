@@ -29,12 +29,16 @@ class AtlasLayoutTest {
     @Test
     fun iconAtlas_slotAllocation_recyclesAndCapsGracefully() {
         val atlas = AppIconAtlas()
-        for (i in 0 until AppIconAtlas.MAX_TILES + 20) {
+        assertTrue("Atlas must hold at least 256 apps without slot eviction", AppIconAtlas.MAX_TILES >= 256)
+        val seen = HashSet<Int>()
+        for (i in 0 until 256) {
             val slot = atlas.allocateOrGetSlot("pkg.$i/.Main")
             assertTrue("Slot must stay in bounds [0, MAX_TILES): $slot", slot in 0 until AppIconAtlas.MAX_TILES)
+            seen.add(slot)
         }
-        val firstAgain = atlas.allocateOrGetSlot("pkg.0/.Main")
-        assertTrue("Re-requesting key returns valid slot", firstAgain in 0 until AppIconAtlas.MAX_TILES)
+        assertTrue("All 256 apps must receive distinct slots", seen.size == 256)
+        val overflow = atlas.allocateOrGetSlot("pkg.overflow/.Main")
+        assertTrue("Overflow still returns valid slot", overflow in 0 until AppIconAtlas.MAX_TILES)
     }
 
     @Test

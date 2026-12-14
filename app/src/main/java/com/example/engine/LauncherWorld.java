@@ -25,12 +25,12 @@ public final class LauncherWorld {
 
     public static final float PINCH_ENTER_THRESHOLD = 0.80f;
 
-    // Color-coded PS Vita LiveArea Orbit sub-orb hues (coral, violet, gold, teal)
+    // Color-coded PS Vita LiveArea Orbit sub-orb hues: Gold(Pin), Violet(Category), Teal(Info), Coral(Uninstall)
     public static final int[] ORBIT_SUB_COLORS = new int[]{
-            0xFFE84C6E, // Coral (Selfie / Action 1)
-            0xFF8A4CE8, // Violet (Video / Category)
             0xFFE6B438, // Gold (Pin / Favorite)
-            0xFF28B5B5  // Teal (App Info / Action 4)
+            0xFF8A4CE8, // Violet (Category)
+            0xFF28B5B5, // Teal (App Info)
+            0xFFE84C6E  // Coral (Uninstall / Settings)
     };
 
     // Staggered 3-2-3-2 normalized grid pattern (fractions of grid width [0..1] and row [0..3])
@@ -201,12 +201,13 @@ public final class LauncherWorld {
         bottomInsetNorm = clamp(bottomInsetPx / viewportH, 0.015f, 0.10f);
 
         boolean landscape = aspect >= 1.0f;
-        cornerOrbNormX = landscape ? 0.945f : 0.915f;
-        cornerOrbNormY = topInsetNorm * 0.56f + 0.012f;
-        cornerOrbNormR = landscape ? 0.022f : 0.032f;
-
         catBarNormY = topInsetNorm + (landscape ? 0.068f : 0.044f);
         catBarHalfH = landscape ? 0.036f : 0.021f;
+
+        // Place pulsing cyan Vita Settings orb cleanly to the right of the Category Bar, clear of status bar battery!
+        cornerOrbNormX = landscape ? 0.955f : 0.946f;
+        cornerOrbNormY = catBarNormY;
+        cornerOrbNormR = landscape ? 0.020f : 0.028f;
 
         gridTopNorm = catBarNormY + catBarHalfH + (landscape ? 0.040f : 0.028f);
         gridBotNorm = 1.0f - bottomInsetNorm - (landscape ? 0.055f : 0.038f);
@@ -220,7 +221,7 @@ public final class LauncherWorld {
         float availH = gridBotNorm - gridTopNorm;
         float maxRByWidth = availW * 0.125f;
         float maxRByHeight = (availH / 8.8f) / Math.max(0.35f, aspect);
-        baseOrbNormR = clamp(Math.min(maxRByWidth, maxRByHeight), 0.048f, 0.096f);
+        baseOrbNormR = clamp(Math.min(maxRByWidth, maxRByHeight), landscape ? 0.030f : 0.048f, 0.096f);
 
         if (orbitOpen) {
             computeOrbitTargets();
@@ -251,12 +252,15 @@ public final class LauncherWorld {
             }
         }
 
-        // Prune open Orbit or Scrubber safely if an app was uninstalled mid-session
-        if (orbitOpen && (orbitParentAppIdx < 0 || orbitParentAppIdx >= totalApps)) {
+        // Prune open Orbit or Scrubber safely if an app was uninstalled/shifted mid-session
+        if (orbitOpen && (orbitParentAppIdx < 0
+                || orbitParentAppIdx >= totalApps
+                || appAtlasSlot[orbitParentAppIdx] != orbitParentAtlasSlot)) {
             orbitOpen = false;
             orbitProgress = 0f;
             orbitVel = 0f;
             orbitParentAppIdx = -1;
+            orbitParentAtlasSlot = -1;
             orbitSubCount = 0;
         }
         if (scrubberActive) {
@@ -588,8 +592,10 @@ public final class LauncherWorld {
             int maxOffset = Math.max(0, scrubberLetterTotalApps - MAX_SCRUBBER_FAN);
             if (maxOffset > 0) {
                 float dragDeltaY = normY - scrubberLockAnchorY;
-                // ~0.036 normY per app step so gliding down scrolls smoothly through all 15+ apps
-                int stepOffset = Math.round(dragDeltaY / 0.036f);
+                // Scale step to remaining downward screen travel so lower letters (N-Z) reach the last app cleanly
+                float availDown = Math.max(0.14f, gridBotNorm - scrubberLockAnchorY);
+                float stepPerApp = Math.min(0.034f, Math.max(0.014f, availDown / (float) maxOffset));
+                int stepOffset = Math.round(dragDeltaY / stepPerApp);
                 int newOff = clampInt(scrubberLockBaseOffset + stepOffset, 0, maxOffset);
                 if (newOff != scrubberFanScrollOffset) {
                     scrubberFanScrollOffset = newOff;
@@ -646,6 +652,27 @@ public final class LauncherWorld {
         if (isInsideAzRail(normX, normY)) return -1;
         closeScrubber();
         return -2;
+    }
+
+    private float scrubberKeepOpenAccumY = 0f;
+
+    /** Scrolls a kept-open dense A-Z fan cleanly when dragging vertically on the fan. */
+    public void onScrubberKeepOpenDrag(float deltaNormY) {
+        if (!scrubberActive || !scrubberKeepOpen) return;
+        int maxOffset = Math.max(0, scrubberLetterTotalApps - MAX_SCRUBBER_FAN);
+        if (maxOffset <= 0) return;
+        scrubberKeepOpenAccumY -= deltaNormY;
+        float step = 0.042f;
+        int deltaSteps = (int) (scrubberKeepOpenAccumY / step);
+        if (deltaSteps != 0) {
+            scrubberKeepOpenAccumY -= deltaSteps * step;
+            int newOff = clampInt(scrubberFanScrollOffset + deltaSteps, 0, maxOffset);
+            if (newOff != scrubberFanScrollOffset) {
+                scrubberFanScrollOffset = newOff;
+                refreshScrubberFanSlice();
+                settledTimerSec = 0f;
+            }
+        }
     }
 
     public void closeScrubber() {
@@ -805,7 +832,8 @@ public final class LauncherWorld {
             totalW += catHalfWsTmp[i] * 2f;
         }
         totalW += gap * (CATEGORY_COUNT - 1);
-        float cursor = 0.5f - totalW * 0.5f;
+        // Center category pills slightly left of the top-right Vita Settings orb so nothing crowds
+        float cursor = 0.462f - totalW * 0.5f;
         for (int i = 0; i < CATEGORY_COUNT; i++) {
             catCentersTmp[i] = cursor + catHalfWsTmp[i];
             cursor += catHalfWsTmp[i] * 2f + gap;

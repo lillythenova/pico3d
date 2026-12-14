@@ -77,6 +77,15 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getInt(KEY_WAVE_THEME_MODE, -1)
         set(value) = prefs.edit().putInt(KEY_WAVE_THEME_MODE, value).apply()
 
+    /** 0 = PS Vita Silk Wave, 1 = Phone System Wallpaper (Transparent), 2 = Custom Photo Wallpaper. */
+    var wallpaperMode: Int
+        get() = prefs.getInt(KEY_WALLPAPER_MODE, WALLPAPER_VITA_WAVE)
+        set(value) = prefs.edit().putInt(KEY_WALLPAPER_MODE, value).apply()
+
+    var showSparkles: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_SPARKLES, true)
+        set(value) = prefs.edit().putBoolean(KEY_SHOW_SPARKLES, value).apply()
+
     var showHomeLabels: Boolean
         get() = prefs.getBoolean(KEY_SHOW_LABELS, true)
         set(value) = prefs.edit().putBoolean(KEY_SHOW_LABELS, value).apply()
@@ -99,9 +108,15 @@ class LauncherPrefs(context: Context) {
         private const val KEY_PINNED_LIST = "pinned_keys_v1"
         private const val KEY_CAT_PREFIX = "cat_override_"
         private const val KEY_WAVE_THEME_MODE = "wave_theme_mode"
+        private const val KEY_WALLPAPER_MODE = "wallpaper_mode"
+        private const val KEY_SHOW_SPARKLES = "show_sparkles"
         private const val KEY_SHOW_LABELS = "show_home_labels"
         private const val KEY_TILT_ENABLED = "tilt_enabled"
         private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
         private const val KEY_POOL_SOUNDS_ENABLED = "pool_sounds_enabled"
+
+        const val WALLPAPER_VITA_WAVE = 0
+        const val WALLPAPER_SYSTEM = 1
+        const val WALLPAPER_CUSTOM_PHOTO = 2
     }
 }

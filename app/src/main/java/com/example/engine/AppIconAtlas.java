@@ -29,10 +29,10 @@ import java.util.concurrent.Executors;
 public final class AppIconAtlas {
 
     public static final int ATLAS_SIZE = 1024;
-    public static final int TILE_SIZE = 80;
-    public static final int CELL_STRIDE = 84; // 80px tile + 4px gutter -> 12 * 84 = 1008 <= 1024
-    public static final int COLS = 12;
-    public static final int MAX_TILES = COLS * COLS; // 144 icons in 1 GPU texture (~4.0-5.3MB VRAM)
+    public static final int TILE_SIZE = 60;
+    public static final int CELL_STRIDE = 64; // 60px tile + 4px gutter -> 16 * 64 = 1024
+    public static final int COLS = 16;
+    public static final int MAX_TILES = COLS * COLS; // 256 icons in 1 GPU texture (~4.0-5.3MB VRAM)
 
     private static final class PendingUpload {
         final int slot;

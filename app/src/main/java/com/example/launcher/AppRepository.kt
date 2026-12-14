@@ -126,7 +126,6 @@ class AppRepository(
             emptyList()
         }
 
-        activityCache.clear()
         val apps = ArrayList<LauncherApp>(infos.size)
         val validKeys = HashSet<String>(infos.size * 2)
 
@@ -163,6 +162,7 @@ class AppRepository(
         }
 
         apps.sortBy { it.label.lowercase(Locale.ROOT) }
+        activityCache.keys.retainAll(validKeys)
         if (validKeys.isNotEmpty()) {
             prefs.pruneMissingKeys(validKeys)
         }

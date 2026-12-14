@@ -191,4 +191,29 @@ class LauncherGestureControllerTest {
         ctl.onUp(nx, ny, 32L)
         assertEquals(0f, pool.cueAngle, 0.05f)
     }
+
+    @Test
+    fun scrubberKeepOpenFan_scrollsDenseListOnDrag() {
+        // Populate 14 apps starting with 'S'
+        val n = 14
+        val cats = IntArray(n) { 2 }
+        val letters = CharArray(n) { 'S' }
+        val pinned = IntArray(6) { it }
+        val slots = IntArray(n) { it }
+        world.setCatalog(n, cats, letters, pinned, slots)
+
+        val sY = world.getAzTickNormY(19) // 'S'
+        // Tap & lift on 'S' on the rail -> keeps scrollable 3D fan open
+        ctl.onDown(world.azRailCenterNormX, sY, 0L)
+        ctl.onUp(world.azRailCenterNormX, sY, 50L)
+        assertTrue("Fan should stay open after lifting on rail", world.scrubberKeepOpen)
+        assertEquals(0, world.scrubberFanScrollOffset)
+
+        // Drag up inside fan area to scroll down through dense list
+        ctl.onDown(0.55f, 0.60f, 100L)
+        ctl.onMove(0.55f, 0.42f, 160L)
+        ctl.onUp(0.55f, 0.42f, 200L)
+        assertTrue("Kept-open fan should scroll on vertical drag (offset=${world.scrubberFanScrollOffset})", world.scrubberFanScrollOffset > 0)
+        assertTrue("Fan should stay open after scrolling", world.scrubberKeepOpen)
+    }
 }
