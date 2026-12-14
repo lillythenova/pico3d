@@ -47,8 +47,9 @@ public final class PhysicsWorld {
     private static final float SLEEP_ANGULAR_SQ = 0.016f;
     private static final float SLEEP_DELAY_SEC = 0.45f;
 
-    // Pre-allocated zero-GC Hero Sequential Impulse contact manifold pool (SoA)
-    private static final int MAX_HERO_CONTACTS = 192;
+    // Worst-case contacts for the 24-body PGS tier: every sphere pair plus up to three
+    // chamber-wall contacts per sphere. Keep headroom so dense piles never drop contacts.
+    private static final int MAX_HERO_CONTACTS = (24 * 23 / 2) + (24 * 3);
     private static final int HERO_SOLVER_ITERS = 6;
     private static final int HERO_POS_ITERS = 3;
 
@@ -559,7 +560,9 @@ public final class PhysicsWorld {
             }
         }
 
-        boolean isSwarm = bodyCount > 24;
+        // Match the renderer's 12-sphere Hero/Swarm boundary so larger scenes use the
+        // spatial-grid broadphase instead of the quadratic all-pairs PGS collector.
+        boolean isSwarm = bodyCount > 12;
         int subSteps;
         if (isSwarm) {
             subSteps = (dt <= 0.0185f) ? 1 : 2;
