@@ -22,6 +22,8 @@ public final class ShaderProgram {
     public static final int HERO_BATCH_MAX = 12;
     public static final int SHADOW_QUAD_BATCH_MAX = 50;
     public static final int HERO_OCCLUDERS_MAX = 12;
+    public static final int VITA_ORB_BATCH_MAX = 16;
+    public static final int GOOEY_PRIM_MAX = 12;
 
     // Shared precision preamble keeps VS/FS varying precision 100% identical on every GLES 2.0 GPU
     // while using full fp32 precision wherever supported (eliminating fp16 specular & gradient banding).
@@ -174,7 +176,7 @@ public final class ShaderProgram {
             "  float keyCard = smoothstep(0.74 - rSoft * 0.32, 0.97, dot(R, L)) * mix(0.50, 0.08, roughness);\n" +
             "  float horDist = R.y - 0.06;\n" +
             "  float ribbonBand = (1.0 / (1.0 + (horDist * horDist) * mix(22.0, 3.2, roughness))) * mix(0.46, 0.18, roughness);\n" +
-            "  float floorRefl = smoothstep(0.15, -0.78, R.y) * 0.42;\n" +
+            "  float floorRefl = (1.0 - smoothstep(-0.78, 0.15, R.y)) * 0.42;\n" +
             "  vec3 envSpec = envTop * topBox\n" +
             "               + vec3(1.04, 0.99, 0.93) * keyCard\n" +
             "               + uThemeGlow * ribbonBand\n" +
@@ -464,6 +466,246 @@ public final class ShaderProgram {
             "uniform mediump vec4 uColor;\n" +
             "void main() {\n" +
             "  gl_FragColor = uColor;\n" +
+            "}\n";
+
+    // =========================================================================
+    // 5. PS VITA SILK-WAVE TWINKLING BOKEH MOTES (FP16 ADDITIVE)
+    // =========================================================================
+    public static final String VITA_SPARKLE_VERTEX_SHADER =
+            "uniform float uTime;\n" +
+            "uniform float uParallaxX;\n" +
+            "uniform float uAspect;\n" +
+            "attribute vec2 aCorner;\n" +
+            "attribute vec4 aSeed;\n" +
+            "varying mediump vec2 vCorner;\n" +
+            "varying mediump float vTwinkle;\n" +
+            "void main() {\n" +
+            "  float driftX = fract(aSeed.x + uTime * (0.011 + aSeed.z * 0.25) - uParallaxX * 0.08);\n" +
+            "  float ndcX = driftX * 2.2 - 1.1;\n" +
+            "  float ndcY = aSeed.y + sin(uTime * 0.55 + aSeed.w + driftX * 4.0) * 0.055;\n" +
+            "  float pulse = 0.45 + 0.55 * sin(uTime * (1.1 + aSeed.z * 28.0) + aSeed.w * 2.1);\n" +
+            "  float sz = aSeed.z * (0.85 + 0.35 * pulse);\n" +
+            "  vec2 offset = vec2(aCorner.x * sz, aCorner.y * sz * uAspect);\n" +
+            "  gl_Position = vec4(ndcX + offset.x, ndcY + offset.y, 0.0, 1.0);\n" +
+            "  vCorner = aCorner;\n" +
+            "  vTwinkle = pulse * pulse;\n" +
+            "}\n";
+
+    public static final String VITA_SPARKLE_FRAGMENT_SHADER =
+            "precision mediump float;\n" +
+            "uniform mediump vec3 uSparkleCol;\n" +
+            "varying mediump vec2 vCorner;\n" +
+            "varying mediump float vTwinkle;\n" +
+            "void main() {\n" +
+            "  float r2 = dot(vCorner, vCorner);\n" +
+            "  if (r2 > 1.0) discard;\n" +
+            "  float core = exp(-r2 * 5.2);\n" +
+            "  float halo = (1.0 - smoothstep(0.05, 1.0, r2)) * 0.42;\n" +
+            "  float a = (core * 0.78 + halo) * (0.28 + 0.52 * vTwinkle);\n" +
+            "  vec3 col = mix(uSparkleCol, vec3(0.95, 0.99, 1.0), core * 0.65);\n" +
+            "  gl_FragColor = vec4(col, a);\n" +
+            "}\n";
+
+    // =========================================================================
+    // 6. 3D PS VITA JEWEL APP ORBS & ROLLING BILLIARD BALLS (UP TO 16/CALL)
+    // =========================================================================
+    public static final String VITA_ORB_VERTEX_SHADER =
+            "uniform mat4 uVpMatrix;\n" +
+            "uniform vec4 uOrbPosR[16];\n" +
+            "uniform vec4 uOrbUvRect[16];\n" +
+            "uniform vec4 uOrbAccentAlpha[16];\n" +
+            "uniform vec4 uOrbQuat[16];\n" +
+            "uniform float uUseQuatUv;\n" +
+            "attribute vec3 aNormal;\n" +
+            "attribute vec2 aTexCoord;\n" +
+            "attribute float aInstanceId;\n" +
+            "varying mediump vec3 vWorldPos;\n" +
+            "varying mediump vec3 vWorldNormal;\n" +
+            "varying mediump vec3 vLocalNormal;\n" +
+            "varying mediump vec4 vUvRect;\n" +
+            "varying mediump vec4 vAccentAlpha;\n" +
+            "vec3 qrot(vec4 q, vec3 v) {\n" +
+            "  vec3 t = 2.0 * cross(q.xyz, v);\n" +
+            "  return v + q.w * t + cross(q.xyz, t);\n" +
+            "}\n" +
+            "void main() {\n" +
+            "  int id = int(aInstanceId + 0.5);\n" +
+            "  vec4 pr = uOrbPosR[id];\n" +
+            "  vec4 q = uOrbQuat[id];\n" +
+            "  vec3 wNorm = (uUseQuatUv > 0.5) ? normalize(qrot(q, aNormal)) : aNormal;\n" +
+            "  vec3 wPos = pr.xyz + wNorm * pr.w;\n" +
+            "  gl_Position = uVpMatrix * vec4(wPos, 1.0);\n" +
+            "  vWorldPos = wPos;\n" +
+            "  vWorldNormal = wNorm;\n" +
+            "  vLocalNormal = aNormal;\n" +
+            "  vUvRect = uOrbUvRect[id];\n" +
+            "  vAccentAlpha = uOrbAccentAlpha[id];\n" +
+            "}\n";
+
+    public static final String VITA_ORB_FRAGMENT_SHADER =
+            "precision mediump float;\n" +
+            "uniform vec3 uCameraPos;\n" +
+            "uniform sampler2D uAtlasTex;\n" +
+            "uniform vec2 uTilt;\n" +
+            "uniform float uUseQuatUv;\n" +
+            "uniform vec3 uThemeGlow;\n" +
+            "varying mediump vec3 vWorldPos;\n" +
+            "varying mediump vec3 vWorldNormal;\n" +
+            "varying mediump vec3 vLocalNormal;\n" +
+            "varying mediump vec4 vUvRect;\n" +
+            "varying mediump vec4 vAccentAlpha;\n" +
+            "void main() {\n" +
+            "  vec3 N = normalize(vWorldNormal);\n" +
+            "  vec3 V = normalize(uCameraPos - vWorldPos);\n" +
+            "  float ndv = clamp(dot(N, V), 0.0, 1.0);\n" +
+            "  float fresnel = pow(1.0 - ndv, 2.7);\n" +
+            "  vec3 accent = vAccentAlpha.rgb;\n" +
+            "  float alphaFlag = vAccentAlpha.a;\n" +
+            "  float focusBoost = smoothstep(1.3, 1.9, alphaFlag);\n" +
+            "  float dimMask = clamp(alphaFlag, 0.25, 1.0);\n" +
+            "  vec3 baseCol = accent;\n" +
+            "  if (vUvRect.z > 0.0) {\n" +
+            "    if (uUseQuatUv < 0.5) {\n" +
+            "      vec2 domeUv = vec2(N.x, -N.y) * 0.55 + vec2(0.5) - uTilt * 0.035;\n" +
+            "      vec2 uv = vUvRect.xy + clamp(domeUv, 0.015, 0.985) * vUvRect.zw;\n" +
+            "      vec3 texCol = texture2D(uAtlasTex, uv).rgb;\n" +
+            "      float faceMask = smoothstep(0.18, 0.52, ndv);\n" +
+            "      baseCol = mix(accent * 0.72, texCol, faceMask);\n" +
+            "    } else {\n" +
+            "      vec3 ln = normalize(vLocalNormal);\n" +
+            "      float pole = abs(ln.z);\n" +
+            "      float medMask = smoothstep(0.66, 0.75, pole);\n" +
+            "      vec2 medUv = vec2(ln.x * sign(ln.z + 0.0001), -ln.y) * 0.72 + vec2(0.5);\n" +
+            "      vec2 uv = vUvRect.xy + clamp(medUv, 0.02, 0.98) * vUvRect.zw;\n" +
+            "      vec3 texCol = texture2D(uAtlasTex, uv).rgb;\n" +
+            "      float ring = smoothstep(0.62, 0.68, pole) * (1.0 - medMask);\n" +
+            "      baseCol = mix(accent * 0.88, texCol, medMask) + vec3(0.92, 0.96, 1.0) * ring * 0.55;\n" +
+            "    }\n" +
+            "  } else {\n" +
+            "    float jewelCore = 0.65 + 0.45 * pow(ndv, 1.4);\n" +
+            "    baseCol = accent * jewelCore;\n" +
+            "  }\n" +
+            "  vec3 Lkey = normalize(vec3(-0.34 + uTilt.x * 0.25, 0.78 - uTilt.y * 0.18, 0.62));\n" +
+            "  vec3 Hkey = normalize(Lkey + V);\n" +
+            "  float diff = max(dot(N, Lkey), 0.0) * 0.42 + 0.62;\n" +
+            "  float specSharp = pow(max(dot(N, Hkey), 0.0), 42.0);\n" +
+            "  float topCrescent = smoothstep(0.22, 0.74, N.y + uTilt.y * 0.12) * smoothstep(0.32, 0.88, ndv) * (1.0 - smoothstep(0.72, 0.96, length(vec2(N.x * 0.9, (N.y - 0.52) * 1.65))));\n" +
+            "  float botCaustic = smoothstep(0.10, 0.88, -N.y) * smoothstep(0.10, 0.72, 1.0 - ndv);\n" +
+            "  vec3 col = baseCol * diff;\n" +
+            "  col += vec3(0.94, 0.98, 1.0) * (specSharp * 0.72 + topCrescent * 0.46);\n" +
+            "  col += mix(accent, uThemeGlow, 0.40) * botCaustic * 0.58;\n" +
+            "  vec3 rimTint = mix(mix(accent, vec3(0.62, 0.92, 1.0), 0.55), vec3(0.72, 0.97, 1.0), focusBoost);\n" +
+            "  col += rimTint * fresnel * (0.68 + 0.65 * focusBoost);\n" +
+            "  vec3 mutedAmbient = mix(uThemeGlow * 0.35, vec3(0.06, 0.14, 0.30), 0.55);\n" +
+            "  col = mix(mutedAmbient, col, dimMask);\n" +
+            "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);\n" +
+            "}\n";
+
+    // =========================================================================
+    // 7. FP16 ANALYTICAL SDF GOOEY M3E CHROME (CATEGORY BAR, A-Z RAIL, ORBIT)
+    // =========================================================================
+    public static final String GOOEY_CHROME_VERTEX_SHADER =
+            "uniform vec4 uBoundsNdc;\n" +
+            "attribute vec2 aPos;\n" +
+            "varying mediump vec2 vScreenNorm;\n" +
+            "void main() {\n" +
+            "  vec2 ndc = vec2(mix(uBoundsNdc.x, uBoundsNdc.z, aPos.x), mix(uBoundsNdc.y, uBoundsNdc.w, aPos.y));\n" +
+            "  gl_Position = vec4(ndc, 0.0, 1.0);\n" +
+            "  vScreenNorm = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);\n" +
+            "}\n";
+
+    public static final String GOOEY_CHROME_FRAGMENT_SHADER =
+            "precision mediump float;\n" +
+            "uniform vec2 uAspectScale;\n" +
+            "uniform int uPrimCount;\n" +
+            "uniform vec4 uPrimBox[12];\n" +
+            "uniform vec4 uPrimParams[12];\n" +
+            "uniform vec4 uPrimCol[12];\n" +
+            "varying mediump vec2 vScreenNorm;\n" +
+            "void main() {\n" +
+            "  float sdTotal = 10.0;\n" +
+            "  vec3 colTotal = vec3(0.1, 0.3, 0.6);\n" +
+            "  float glossTotal = 0.5;\n" +
+            "  float alphaTotal = 0.0;\n" +
+            "  float bevelTotal = 0.5;\n" +
+            "  vec2 gradTotal = vec2(0.0, -1.0);\n" +
+            "  for (int i = 0; i < 12; i++) {\n" +
+            "    if (i >= uPrimCount) break;\n" +
+            "    vec4 box = uPrimBox[i];\n" +
+            "    vec4 prm = uPrimParams[i];\n" +
+            "    vec4 c = uPrimCol[i];\n" +
+            "    vec2 d = (vScreenNorm - box.xy) * uAspectScale;\n" +
+            "    vec2 b = box.zw * uAspectScale;\n" +
+            "    vec2 q = abs(d) - b;\n" +
+            "    vec2 mq = max(q, 0.0);\n" +
+            "    float sd = length(mq) + min(max(q.x, q.y), 0.0) - prm.x;\n" +
+            "    vec2 sgn = vec2(d.x < 0.0 ? -1.0 : 1.0, d.y < 0.0 ? -1.0 : 1.0);\n" +
+            "    vec2 g = (q.x > 0.0 || q.y > 0.0) ? (mq / max(length(mq), 0.0001)) * sgn : ((q.x > q.y) ? vec2(sgn.x, 0.0) : vec2(0.0, sgn.y));\n" +
+            "    float k = prm.y;\n" +
+            "    if (i == 0) {\n" +
+            "      sdTotal = sd;\n" +
+            "      colTotal = c.rgb;\n" +
+            "      glossTotal = prm.z;\n" +
+            "      alphaTotal = prm.w;\n" +
+            "      bevelTotal = c.a;\n" +
+            "      gradTotal = g;\n" +
+            "    } else if (k > 0.0005) {\n" +
+            "      float h = clamp(0.5 + 0.5 * (sd - sdTotal) / k, 0.0, 1.0);\n" +
+            "      sdTotal = mix(sd, sdTotal, h) - k * h * (1.0 - h);\n" +
+            "      colTotal = mix(c.rgb, colTotal, h);\n" +
+            "      glossTotal = mix(prm.z, glossTotal, h);\n" +
+            "      alphaTotal = mix(prm.w, alphaTotal, h);\n" +
+            "      bevelTotal = mix(c.a, bevelTotal, h);\n" +
+            "      gradTotal = normalize(mix(g, gradTotal, h) + vec2(0.0001));\n" +
+            "    } else if (sd < sdTotal) {\n" +
+            "      sdTotal = sd;\n" +
+            "      colTotal = c.rgb;\n" +
+            "      glossTotal = prm.z;\n" +
+            "      alphaTotal = prm.w;\n" +
+            "      bevelTotal = c.a;\n" +
+            "      gradTotal = g;\n" +
+            "    }\n" +
+            "  }\n" +
+            "  if (sdTotal > 0.045) discard;\n" +
+            "  float aa = 1.0 - smoothstep(-0.0022, 0.0022, sdTotal);\n" +
+            "  float shadow = exp(-max(sdTotal, 0.0) * 90.0) * 0.34 * alphaTotal;\n" +
+            "  float depth = clamp(-sdTotal / 0.022, 0.0, 1.0);\n" +
+            "  float edgeSlope = 1.0 - smoothstep(0.0, 1.0, depth);\n" +
+            "  vec3 N = normalize(vec3(gradTotal.x * edgeSlope * 0.85, -gradTotal.y * edgeSlope * 0.85, 0.45 + depth * 0.75));\n" +
+            "  float topRim = smoothstep(0.15, 0.82, N.y) * edgeSlope * (0.55 + 0.45 * glossTotal);\n" +
+            "  float botBounce = smoothstep(0.15, 0.82, -N.y) * edgeSlope * 0.32;\n" +
+            "  float sheen = smoothstep(0.45, 0.96, N.z + N.y * 0.42) * glossTotal * 0.24;\n" +
+            "  vec3 bodyCol = colTotal * (0.86 + 0.18 * N.y) + vec3(0.88, 0.97, 1.0) * (topRim * 0.58 + sheen) + colTotal * botBounce * (0.4 + 0.5 * bevelTotal);\n" +
+            "  float outAlpha = mix(shadow, alphaTotal, aa);\n" +
+            "  vec3 outCol = mix(vec3(0.02, 0.07, 0.20), clamp(bodyCol, 0.0, 1.0), aa);\n" +
+            "  gl_FragColor = vec4(outCol, outAlpha);\n" +
+            "}\n";
+
+    // =========================================================================
+    // 8. 0-FRAME-LOCKED GL LABEL & GLYPH ATLAS QUAD BATCH SHADER
+    // =========================================================================
+    public static final String GL_QUAD_VERTEX_SHADER =
+            "attribute vec2 aPos;\n" +
+            "attribute vec2 aUv;\n" +
+            "attribute vec4 aColor;\n" +
+            "varying mediump vec2 vUv;\n" +
+            "varying mediump vec4 vColor;\n" +
+            "void main() {\n" +
+            "  gl_Position = vec4(aPos, 0.0, 1.0);\n" +
+            "  vUv = aUv;\n" +
+            "  vColor = aColor;\n" +
+            "}\n";
+
+    public static final String GL_QUAD_FRAGMENT_SHADER =
+            "precision mediump float;\n" +
+            "uniform sampler2D uTex;\n" +
+            "varying mediump vec2 vUv;\n" +
+            "varying mediump vec4 vColor;\n" +
+            "void main() {\n" +
+            "  vec4 t = texture2D(uTex, vUv);\n" +
+            "  vec4 outCol = t * vColor;\n" +
+            "  if (outCol.a < 0.01) discard;\n" +
+            "  gl_FragColor = outCol;\n" +
             "}\n";
 
     public final int programId;
