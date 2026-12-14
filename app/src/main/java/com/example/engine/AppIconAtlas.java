@@ -20,19 +20,18 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Asynchronous GPU App Icon Atlas (1024x1024 RGBA_8888, up to 144 uniform 80x80 PS Vita jewel tiles).
+ * Asynchronous GPU App Icon Atlas (2048x2048 RGBA_8888, up to 256 crisp 124x124 Vita icon tiles).
  *
- * Rasterizes Android AdaptiveIconDrawables & legacy icons off the main/GL threads into cohesive
- * full-bleed circular Vita enamel art, extracting each app's dominant saturated rim color for
- * bottom caustic bounce light, and uploads incrementally on the GL thread (Favorites first).
+ * Rasterizes Android AdaptiveIconDrawables & legacy icons at high DPI off the main/GL threads into
+ * sharp full-bleed circular art with trilinear mipmaps, extracting each app's dominant rim color.
  */
 public final class AppIconAtlas {
 
-    public static final int ATLAS_SIZE = 1024;
-    public static final int TILE_SIZE = 60;
-    public static final int CELL_STRIDE = 64; // 60px tile + 4px gutter -> 16 * 64 = 1024
+    public static final int ATLAS_SIZE = 2048;
+    public static final int TILE_SIZE = 124;
+    public static final int CELL_STRIDE = 128; // 124px tile + 4px gutter -> 16 * 128 = 2048
     public static final int COLS = 16;
-    public static final int MAX_TILES = COLS * COLS; // 256 icons in 1 GPU texture (~4.0-5.3MB VRAM)
+    public static final int MAX_TILES = COLS * COLS; // 256 retina icons in 1 GPU texture (~16-21MB VRAM)
 
     private static final class PendingUpload {
         final int slot;
@@ -144,7 +143,7 @@ public final class AppIconAtlas {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId);
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_NEAREST);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR);
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
 
         // Allocate clean Vita-sapphire blank atlas on GPU immediately (zero stalls on Frame 1)
@@ -236,31 +235,32 @@ public final class AppIconAtlas {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && icon instanceof AdaptiveIconDrawable) {
             AdaptiveIconDrawable adaptive = (AdaptiveIconDrawable) icon;
-            // Adaptive icons live on a 108dp canvas with a 72dp safe center -> scale 1.32x for bold full-bleed Vita orb
-            int over = Math.round(TILE_SIZE * 0.22f);
+            // Adaptive icons sit on a 108dp canvas with a 72dp circular safe zone -> clean canonical 1.24x fill so the full app logo is crisp and unclipped!
+            int bgOver = Math.round(TILE_SIZE * 0.24f);
+            int fgOver = Math.round(TILE_SIZE * 0.16f);
             Drawable bg = adaptive.getBackground();
             if (bg != null) {
-                bg.setBounds(-over, -over, TILE_SIZE + over, TILE_SIZE + over);
+                bg.setBounds(-bgOver, -bgOver, TILE_SIZE + bgOver, TILE_SIZE + bgOver);
                 bg.draw(canvas);
             } else {
                 drawVitaBackdrop(canvas, defaultPaletteForSlot(slot));
             }
             Drawable fg = adaptive.getForeground();
             if (fg != null) {
-                fg.setBounds(-over, -over, TILE_SIZE + over, TILE_SIZE + over);
+                fg.setBounds(-fgOver, -fgOver, TILE_SIZE + fgOver, TILE_SIZE + fgOver);
                 fg.draw(canvas);
             }
         } else {
-            // Legacy drawable: probe dominant color, paint rich Vita enamel gradient, center icon cleanly
-            Bitmap probe = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888);
+            // Legacy drawable: probe dominant color, paint clean backdrop, center icon crisply
+            Bitmap probe = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
             Canvas pc = new Canvas(probe);
-            icon.setBounds(0, 0, 32, 32);
+            icon.setBounds(0, 0, 48, 48);
             icon.draw(pc);
             int dom = extractDominantColor(probe, defaultPaletteForSlot(slot));
             probe.recycle();
 
             drawVitaBackdrop(canvas, dom);
-            int pad = Math.round(TILE_SIZE * 0.14f);
+            int pad = Math.round(TILE_SIZE * 0.12f);
             icon.setBounds(pad, pad, TILE_SIZE - pad, TILE_SIZE - pad);
             icon.draw(canvas);
         }

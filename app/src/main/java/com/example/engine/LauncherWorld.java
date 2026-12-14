@@ -95,6 +95,14 @@ public final class LauncherWorld {
     private float pageVel = 0f;
     private boolean vertDragging = false;
     public float pullSearchProgress = 0f; // 0..1+ when pulling down from page 0
+    public float swipeUpDrawerProgress = 0f; // 0..1+ when swiping up from Home into 3D All-Apps Drawer!
+    public boolean allAppsDrawerOpen = false;
+    public float drawerAnimProgress = 0f;
+    private float drawerAnimVel = 0f;
+
+    // 3D floating Favorite toast feedback ("Added to Home" / "Removed from Home")
+    public String toastMessage = "";
+    public float toastTimerSec = 0f;
 
     // 3D Floating Settings Deck control IDs (shared identically between VitaLauncherRenderer & touch hit-test)
     public static final int SET_NONE = -1;
@@ -284,28 +292,30 @@ public final class LauncherWorld {
         bottomInsetNorm = clamp(bottomInsetPx / viewportH, 0.015f, 0.10f);
 
         boolean landscape = aspect >= 1.0f;
-        catBarNormY = topInsetNorm + (landscape ? 0.068f : 0.044f);
-        catBarHalfH = landscape ? 0.036f : 0.021f;
+        // Flatter, cleaner low-profile top category strip
+        catBarNormY = topInsetNorm + (landscape ? 0.056f : 0.036f);
+        catBarHalfH = landscape ? 0.026f : 0.0155f;
 
-        // Place pulsing cyan Vita Settings orb cleanly to the right of the Category Bar, clear of status bar battery!
+        // Sleek low-profile Settings button aligned cleanly beside the top bar
         cornerOrbNormX = landscape ? 0.955f : 0.946f;
         cornerOrbNormY = catBarNormY;
-        cornerOrbNormR = landscape ? 0.020f : 0.028f;
+        cornerOrbNormR = landscape ? 0.018f : 0.023f;
 
-        gridTopNorm = catBarNormY + catBarHalfH + (landscape ? 0.040f : 0.028f);
-        gridBotNorm = 1.0f - bottomInsetNorm - (landscape ? 0.055f : 0.038f);
-        gridLeftNorm = landscape ? 0.08f : 0.064f;
-        // Ergonomic lower-middle thumb sweet spot for the right 3D glass bar (zero top-bezel thumb strain!)
-        azRailLeftNorm = landscape ? 0.928f : 0.916f;
+        gridTopNorm = catBarNormY + catBarHalfH + (landscape ? 0.036f : 0.024f);
+        // Generous bottom breathing room so bottom icons & 3D labels never touch the nav bar!
+        gridBotNorm = 1.0f - bottomInsetNorm - (landscape ? 0.072f : 0.095f);
+        gridLeftNorm = landscape ? 0.075f : 0.058f;
+        // Larger, comfortable Niagara-style right sidebar running full grid height
+        azRailLeftNorm = landscape ? 0.916f : 0.892f;
         azRailCenterNormX = 0.5f * (azRailLeftNorm + 0.992f);
-        azRailTopNorm = landscape ? (gridTopNorm + 0.030f) : Math.max(gridTopNorm + 0.145f, 0.305f);
-        azRailBotNorm = landscape ? (gridBotNorm - 0.030f) : Math.min(gridBotNorm - 0.055f, 0.855f);
+        azRailTopNorm = gridTopNorm + 0.018f;
+        azRailBotNorm = gridBotNorm - 0.016f;
 
-        float availW = (azRailLeftNorm - 0.025f) - gridLeftNorm;
+        float availW = (azRailLeftNorm - 0.024f) - gridLeftNorm;
         float availH = gridBotNorm - gridTopNorm;
         float maxRByWidth = availW * 0.125f;
-        float maxRByHeight = (availH / 8.8f) / Math.max(0.35f, aspect);
-        baseOrbNormR = clamp(Math.min(maxRByWidth, maxRByHeight), landscape ? 0.030f : 0.048f, 0.096f);
+        float maxRByHeight = (availH / 8.9f) / Math.max(0.35f, aspect);
+        baseOrbNormR = clamp(Math.min(maxRByWidth, maxRByHeight), landscape ? 0.028f : 0.046f, 0.092f);
 
         if (orbitOpen) {
             computeOrbitTargets();
@@ -371,9 +381,11 @@ public final class LauncherWorld {
     public void setCategory(int newIndex) {
         int wrapped = ((newIndex % CATEGORY_COUNT) + CATEGORY_COUNT) % CATEGORY_COUNT;
         boolean clearingTube = tubeFilterActive;
+        boolean closingDrawer = allAppsDrawerOpen;
         tubeFilterActive = false;
         tubeFilterLetterIdx = 0;
-        if (!clearingTube && wrapped == categoryIndex && Math.abs(categoryVisualPos - categoryIndex) < 0.01f) return;
+        allAppsDrawerOpen = false;
+        if (!clearingTube && !closingDrawer && wrapped == categoryIndex && Math.abs(categoryVisualPos - categoryIndex) < 0.01f) return;
         closeOrbit();
         closeScrubber();
         closeSettings();
@@ -387,15 +399,57 @@ public final class LauncherWorld {
         settledTimerSec = 0f;
     }
 
-    public void returnToHomeRoot() {
+    public void openAllAppsDrawer() {
+        if (allAppsDrawerOpen) return;
         closeOrbit();
         closeScrubber();
         closeSettings();
         tubeFilterActive = false;
         tubeFilterLetterIdx = 0;
+        allAppsDrawerOpen = true;
+        pageIndex = 0;
+        pageVisualPos = 0f;
+        pageVel = 0f;
+        rebuildFilteredCategory();
+        popVisibleOrbsCascade();
+        rebuildVisibleOrbs();
+        settledTimerSec = 0f;
+    }
+
+    public void closeAllAppsDrawer() {
+        if (!allAppsDrawerOpen) return;
+        allAppsDrawerOpen = false;
+        pageIndex = 0;
+        pageVisualPos = 0f;
+        pageVel = 0f;
+        rebuildFilteredCategory();
+        popVisibleOrbsCascade();
+        rebuildVisibleOrbs();
+        settledTimerSec = 0f;
+    }
+
+    public void showFavoriteToast(int appIdx, boolean favorited) {
+        int slot = findVisibleSlotForApp(appIdx);
+        if (slot >= 0 && slot < ORBS_PER_PAGE) {
+            slotScaleVel[slot] += 4.2f;
+            slotVelZ[slot] += 2.4f;
+        }
+        toastMessage = favorited ? "Added to Home" : "Removed from Home";
+        toastTimerSec = 1.65f;
+        settledTimerSec = 0f;
+    }
+
+    public void returnToHomeRoot() {
+        closeOrbit();
+        closeScrubber();
+        closeSettings();
+        allAppsDrawerOpen = false;
+        tubeFilterActive = false;
+        tubeFilterLetterIdx = 0;
         poolActive = false;
         pinchTarget = 0f;
         pullSearchProgress = 0f;
+        swipeUpDrawerProgress = 0f;
         setCategory(0);
     }
 
@@ -412,12 +466,16 @@ public final class LauncherWorld {
         settledTimerSec = 0f;
     }
 
-    /** Returns SET_NONE (-1) if tapped outside 3D Settings deck, or 0..SET_TOTAL-1 for a 3D button hit. */
+    public boolean isInsideSettingsPanel(float normX, float normY) {
+        return normX >= 0.075f && normX <= 0.925f && normY >= 0.195f && normY <= 0.805f;
+    }
+
+    /** Returns SET_NONE (-1) if no 3D button hit, or 0..SET_TOTAL-1 for a 3D button hit. */
     public int hitTestSettingsDeck(float normX, float normY) {
         if (!settingsOpen) return SET_NONE;
         for (int i = 0; i < SET_TOTAL; i++) {
-            if (Math.abs(normX - SET_CX[i]) <= SET_HW[i] * 1.08f
-                    && Math.abs(normY - SET_CY[i]) <= SET_HH[i] * 1.25f) {
+            if (Math.abs(normX - SET_CX[i]) <= SET_HW[i] * 1.12f
+                    && Math.abs(normY - SET_CY[i]) <= SET_HH[i] * 1.32f) {
                 settingsPressedId = i;
                 settingsPressAnim = 1.0f;
                 settledTimerSec = 0f;
@@ -465,12 +523,12 @@ public final class LauncherWorld {
     }
 
     private void popVisibleOrbsCascade() {
+        // Silky velvety stagger instead of abrupt pop-in!
         for (int i = 0; i < ORBS_PER_PAGE; i++) {
-            slotOffZ[i] = -0.35f - (i % 4) * 0.08f;
-            slotVelZ[i] = 2.8f + (i % 3) * 0.6f;
-            slotScale[i] = 0.84f;
-            slotScaleVel[i] = 2.6f;
-            slotRotVelY[i] += ((i % 2 == 0) ? 1f : -1f) * 3.8f;
+            slotOffZ[i] = -0.16f - (i % 3) * 0.045f;
+            slotVelZ[i] = 1.35f + (i % 3) * 0.25f;
+            slotScale[i] = 0.90f;
+            slotScaleVel[i] = 1.40f;
         }
     }
 
@@ -515,10 +573,16 @@ public final class LauncherWorld {
         vertDragging = true;
         scrollPitchDrive = clamp(scrollPitchDrive + deltaNormY * 5.2f, -0.62f, 0.62f);
         if (pageIndex == 0 && pageVisualPos <= 0.02f && deltaNormY > 0f) {
-            // Pulling down past Page 1 -> Pull-Down Search Island
+            // Pulling down past Page 1: closes 3D All-Apps Drawer if open, else pulls down Search
             pullSearchProgress = clamp(pullSearchProgress + deltaNormY * 1.8f, 0f, 1.5f);
+            swipeUpDrawerProgress = 0f;
+        } else if (!allAppsDrawerOpen && pageCount <= 1 && deltaNormY < 0f) {
+            // Swiping UP from single-page/empty Home smoothly lifts the 100% 3D All-Apps Drawer!
+            swipeUpDrawerProgress = clamp(swipeUpDrawerProgress - deltaNormY * 1.9f, 0f, 1.5f);
+            pullSearchProgress = 0f;
         } else {
             pullSearchProgress = 0f;
+            swipeUpDrawerProgress = 0f;
             pageVisualPos -= deltaNormY * 1.25f;
         }
         settledTimerSec = 0f;
@@ -529,6 +593,21 @@ public final class LauncherWorld {
         if (!vertDragging) return false;
         vertDragging = false;
         settledTimerSec = 0f;
+
+        // Swiping UP from Home opens the 100% 3D All-Apps Drawer directly inside OpenGL!
+        if (!allAppsDrawerOpen && (swipeUpDrawerProgress >= 0.24f || (pageCount <= 1 && swipeUpDrawerProgress > 0.06f && velocityNormY < -0.75f))) {
+            swipeUpDrawerProgress = 0f;
+            openAllAppsDrawer();
+            return false;
+        }
+        swipeUpDrawerProgress = 0f;
+
+        // Pulling DOWN at Page 0 of 3D All-Apps Drawer glides cleanly back to Home!
+        if (allAppsDrawerOpen && (pullSearchProgress >= 0.22f || (pageIndex == 0 && pullSearchProgress > 0.06f && velocityNormY > 0.75f))) {
+            pullSearchProgress = 0f;
+            closeAllAppsDrawer();
+            return false;
+        }
 
         if (pullSearchProgress >= 0.30f || (pageIndex == 0 && pullSearchProgress > 0.08f && velocityNormY > 0.9f)) {
             pullSearchProgress = 0f;
@@ -716,9 +795,10 @@ public final class LauncherWorld {
     // --- Right-Edge Niagara A-Z Rail (Two-Zone + Lift-to-Keep-Open) ---
 
     public boolean isInsideAzRail(float normX, float normY) {
-        return normX >= (azRailLeftNorm - 0.020f)
-                && normY >= (azRailTopNorm - 0.025f)
-                && normY <= (azRailBotNorm + 0.025f);
+        // Generous Niagara-style touch corridor along right edge so thumb sliding is effortless
+        return normX >= (azRailLeftNorm - 0.036f)
+                && normY >= (azRailTopNorm - 0.030f)
+                && normY <= (azRailBotNorm + 0.030f);
     }
 
     public float getAzTickNormY(int tickIdx) {
@@ -740,7 +820,8 @@ public final class LauncherWorld {
         scrubberKeepOpen = false;
         settledTimerSec = 0f;
 
-        float lockThresholdX = azRailLeftNorm - 0.075f;
+        // Wider Niagara-style sliding band so small horizontal thumb wobble stays smoothly sliding along A-Z!
+        float lockThresholdX = azRailLeftNorm - 0.135f;
         if (wasActive) {
             float dySlide = normY - lastAzTouchY;
             // Sliding downwards (+dy) pitches 3D app logos DOWN; sliding upwards (-dy) pitches them UP!
@@ -748,12 +829,12 @@ public final class LauncherWorld {
                 if (dySlide * scrollPitchDrive < 0f) {
                     scrollPitchDrive = 0f; // Instant crisp reversal when switching scroll direction!
                 }
-                scrollPitchDrive = clamp(scrollPitchDrive + dySlide * 11.5f, -0.68f, 0.68f);
+                scrollPitchDrive = clamp(scrollPitchDrive + dySlide * 13.5f, -0.68f, 0.68f);
                 for (int i = 0; i < ORBS_PER_PAGE; i++) {
                     if (dySlide * slotRotVelX[i] < 0f) {
-                        slotRotVelX[i] *= 0.2f;
+                        slotRotVelX[i] *= 0.15f;
                     }
-                    slotRotVelX[i] += clamp(dySlide * 48.0f, -5.5f, 5.5f);
+                    slotRotVelX[i] += clamp(dySlide * 56.0f, -6.5f, 6.5f);
                 }
             }
         }
@@ -828,8 +909,8 @@ public final class LauncherWorld {
             }
         }
 
-        // Lift directly on rail -> keep scrollable 3D fan open if this letter has apps!
-        if (normX >= azRailLeftNorm - 0.06f && scrubberFanCount > 0) {
+        // Lift directly on rail: if >10 apps overflow the 3D grid keep scrollable fan open, else immediately unlock grid!
+        if (normX >= azRailLeftNorm - 0.06f && scrubberLetterTotalApps > ORBS_PER_PAGE && scrubberFanCount > 0) {
             scrubberKeepOpen = true;
             scrubberLetterLocked = true;
             return -1;
@@ -1055,10 +1136,10 @@ public final class LauncherWorld {
         swayX += (targetSwayX - swayX) * swayAlpha;
         swayY += (targetSwayY - swayY) * swayAlpha;
 
-        // 2. Category horizontal spring (M3E spring/firm: damping=0.86, omega=22)
+        // 2. Category horizontal spring (fluid liquid-smooth M3E curve: k=300, c=28)
         if (!horizDragging) {
             float diff = wrappedDistance(categoryIndex, categoryVisualPos, CATEGORY_COUNT);
-            float acc = diff * 484.0f - categoryVel * 37.8f;
+            float acc = diff * 300.0f - categoryVel * 28.0f;
             categoryVel += acc * dt;
             categoryVisualPos += categoryVel * dt;
             if (Math.abs(diff) < 0.0015f && Math.abs(categoryVel) < 0.005f) {
@@ -1073,10 +1154,10 @@ public final class LauncherWorld {
         categoryMergeStrength = clamp(catFrac * 2.5f, 0f, 1f);
         waveParallaxX = categoryVisualPos * 0.55f;
 
-        // 3. Vertical page spring
+        // 3. Vertical page spring + 3D All-Apps Drawer spring
         if (!vertDragging) {
             float pDiff = pageIndex - pageVisualPos;
-            float pAcc = pDiff * 484.0f - pageVel * 37.8f;
+            float pAcc = pDiff * 300.0f - pageVel * 28.0f;
             pageVel += pAcc * dt;
             pageVisualPos += pageVel * dt;
             if (Math.abs(pDiff) < 0.0015f && Math.abs(pageVel) < 0.005f) {
@@ -1086,6 +1167,20 @@ public final class LauncherWorld {
             if (pullSearchProgress > 0f) {
                 pullSearchProgress = Math.max(0f, pullSearchProgress - dt * 5.0f);
             }
+            if (swipeUpDrawerProgress > 0f) {
+                swipeUpDrawerProgress = Math.max(0f, swipeUpDrawerProgress - dt * 5.5f);
+            }
+        }
+        float targetDrawer = allAppsDrawerOpen ? 1.0f : 0.0f;
+        float drAcc = (targetDrawer - drawerAnimProgress) * 280f - drawerAnimVel * 26f;
+        drawerAnimVel += drAcc * dt;
+        drawerAnimProgress = clamp(drawerAnimProgress + drawerAnimVel * dt, 0f, 1.04f);
+        if (Math.abs(targetDrawer - drawerAnimProgress) < 0.002f && Math.abs(drawerAnimVel) < 0.006f) {
+            drawerAnimProgress = targetDrawer;
+            drawerAnimVel = 0f;
+        }
+        if (toastTimerSec > 0f) {
+            toastTimerSec = Math.max(0f, toastTimerSec - dt);
         }
 
         // 4. Per-slot free-floating reactive 3D spring tethers + individual gravity/inertia + scroll-direction 3D pitching!
@@ -1146,9 +1241,9 @@ public final class LauncherWorld {
         // Soft elastic orb-on-orb neighbor bumping so moving orbs physically knock neighbors aside!
         resolveVisibleOrbRepulsion();
 
-        // 5. 3D LiveArea Orbit & 40ms-staggered gooey budding springs
+        // 5. 3D LiveArea Orbit & 40ms-staggered fluid budding springs
         float targetOrbit = orbitOpen ? 1.0f : 0.0f;
-        float oAcc = (targetOrbit - orbitProgress) * 484f - orbitVel * 37.8f;
+        float oAcc = (targetOrbit - orbitProgress) * 320f - orbitVel * 28f;
         orbitVel += oAcc * dt;
         orbitProgress = clamp(orbitProgress + orbitVel * dt, 0f, 1.08f);
         if (Math.abs(targetOrbit - orbitProgress) < 0.002f && Math.abs(orbitVel) < 0.008f) {
@@ -1202,9 +1297,9 @@ public final class LauncherWorld {
         float targetGlow = (scrubberActive || tubeFilterActive) ? 1.0f : 0.35f;
         tubeGlow += (targetGlow - tubeGlow) * Math.min(1f, dt * 10f);
 
-        // 6B. 3D Floating Settings Deck spring
+        // 6B. 3D Floating Settings Hub fluid spring
         float targetSet = settingsOpen ? 1.0f : 0.0f;
-        float setAcc = (targetSet - settingsProgress) * 420f - settingsVel * 32f;
+        float setAcc = (targetSet - settingsProgress) * 310f - settingsVel * 27f;
         settingsVel += setAcc * dt;
         settingsProgress = clamp(settingsProgress + settingsVel * dt, 0f, 1.06f);
         if (Math.abs(targetSet - settingsProgress) < 0.002f && Math.abs(settingsVel) < 0.008f) {
@@ -1235,8 +1330,11 @@ public final class LauncherWorld {
                 || Math.abs(settingsVel) > 0.008f || settingsPressAnim > 0.01f
                 || Math.abs(scrubberDropletVel) > 0.008f || Math.abs(tubeBallVelY) > 0.008f
                 || Math.abs(scrollPitchDrive) > 0.008f
+                || Math.abs(drawerAnimVel) > 0.008f
+                || toastTimerSec > 0.001f
                 || (scrubberActive && !scrubberKeepOpen)
                 || pullSearchProgress > 0.002f
+                || swipeUpDrawerProgress > 0.002f
                 || (pinchProgress > 0.002f && pinchProgress < 0.998f);
 
         if (activeMotion) {
@@ -1256,12 +1354,29 @@ public final class LauncherWorld {
                 || orbitProgress > 0.02f;
     }
 
+    public int getTotalAppCount() {
+        return totalApps;
+    }
+
+    public int getAppAtlasSlot(int appIdx) {
+        if (appIdx < 0 || appIdx >= totalApps) return 0;
+        return appAtlasSlot[appIdx];
+    }
+
     public int getCurrentPageAppsForPool(int[] outAtlasSlots, int maxCount) {
         int n = Math.min(visibleOrbCount, maxCount);
-        for (int i = 0; i < n; i++) {
-            outAtlasSlots[i] = orbAtlasSlot[i];
+        if (n > 0) {
+            for (int i = 0; i < n; i++) {
+                outAtlasSlots[i] = orbAtlasSlot[i];
+            }
+            return n;
         }
-        return n;
+        // When Home is clean/empty, rack real installed app icons cleanly!
+        int fallback = Math.min(totalApps, maxCount);
+        for (int i = 0; i < fallback; i++) {
+            outAtlasSlots[i] = appAtlasSlot[i];
+        }
+        return fallback;
     }
 
     private void rebuildFilteredCategory() {
@@ -1273,14 +1388,15 @@ public final class LauncherWorld {
                     filteredApps[filteredCount++] = i;
                 }
             }
+        } else if (allAppsDrawerOpen) {
+            // 100% 3D Swipe-Up All-Apps Drawer: all installed apps in 3D Vita honeycomb!
+            for (int i = 0; i < totalApps; i++) {
+                filteredApps[filteredCount++] = i;
+            }
         } else if (categoryIndex == 0) {
-            // ★ Home (User's hand-picked favorite apps — boots straight here on startup!)
+            // Home: ONLY the user's favorited apps — stays genuinely empty when cleared!
             for (int i = 0; i < pinnedCount; i++) {
                 filteredApps[filteredCount++] = pinnedIndices[i];
-            }
-            if (filteredCount == 0) {
-                int fallback = Math.min(ORBS_PER_PAGE, totalApps);
-                for (int i = 0; i < fallback; i++) filteredApps[filteredCount++] = i;
             }
         } else {
             // Smart Sections: Social (1), Media (2), Games (3), Tools (4)
@@ -1330,13 +1446,13 @@ public final class LauncherWorld {
         int count = Math.min(ORBS_PER_PAGE, Math.max(0, filteredCount - start));
         visibleOrbCount = count;
 
-        float gridW = (azRailLeftNorm - 0.032f) - gridLeftNorm;
+        float gridW = (azRailLeftNorm - 0.030f) - gridLeftNorm;
         float rPadY = baseOrbNormR * aspect;
-        float topCenterY = gridTopNorm + rPadY + 0.026f;
-        float botCenterY = gridBotNorm - rPadY - 0.030f;
+        float topCenterY = gridTopNorm + rPadY + 0.022f;
+        float botCenterY = gridBotNorm - rPadY - 0.032f;
         float rowStepY = (botCenterY - topCenterY) / 3.0f;
 
-        float pageShiftY = (pageIndex - pageVisualPos) * 0.72f + pullSearchProgress * 0.14f;
+        float pageShiftY = (pageIndex - pageVisualPos) * 0.72f + pullSearchProgress * 0.14f - swipeUpDrawerProgress * 0.12f;
         float catShiftX = wrappedDistance(categoryIndex, categoryVisualPos, CATEGORY_COUNT) * 0.85f;
         float dimFactor = Math.max(orbitProgress * 0.68f, settingsProgress * 0.76f);
         float swipeArcDepth = -0.65f * Math.min(1f, Math.abs(catShiftX) * 1.4f + Math.abs(pageShiftY) * 0.8f);

@@ -532,9 +532,9 @@ public final class ShaderProgram {
             "  int id = int(aInstanceId + 0.5);\n" +
             "  vec4 pr = uOrbPosR[id];\n" +
             "  vec4 q = uOrbQuat[id];\n" +
-            // Authentic PS Vita LiveArea slightly-oval convex pebble-dome (NOT bloated circular beach ball!)
-            "  vec3 shapedPos = (uUseQuatUv < 0.5) ? vec3(aNormal.x * 1.07, aNormal.y * 0.94, aNormal.z * 0.56) : aNormal;\n" +
-            "  vec3 shapedN = (uUseQuatUv < 0.5) ? normalize(vec3(aNormal.x * 0.93, aNormal.y * 1.06, aNormal.z * 1.65)) : aNormal;\n" +
+            // Perfectly circular 3D convex Vita button (1.0 x 1.0 circle, NOT oval!) with sculpted 3D disc depth
+            "  vec3 shapedPos = (uUseQuatUv < 0.5) ? vec3(aNormal.x, aNormal.y, aNormal.z * 0.62) : aNormal;\n" +
+            "  vec3 shapedN = (uUseQuatUv < 0.5) ? normalize(vec3(aNormal.x, aNormal.y, aNormal.z * 1.48)) : aNormal;\n" +
             "  vec3 wOff = qrot(q, shapedPos) * pr.w;\n" +
             "  vec3 wNorm = normalize(qrot(q, shapedN));\n" +
             "  vec3 wPos = pr.xyz + wOff;\n" +
@@ -578,11 +578,11 @@ public final class ShaderProgram {
             "  if (vUvRect.z > 0.0) {\n" +
             "    vec3 ln = normalize(vLocalNormal);\n" +
             "    if (uUseQuatUv < 0.5) {\n" +
-            "      vec2 domeUv = vec2(ln.x, -ln.y) * 0.54 + vec2(0.5) - uTilt * 0.022;\n" +
-            "      vec2 uv = vUvRect.xy + clamp(domeUv, 0.015, 0.985) * vUvRect.zw;\n" +
+            "      vec2 domeUv = vec2(ln.x, -ln.y) * 0.49 + vec2(0.5);\n" +
+            "      vec2 uv = vUvRect.xy + clamp(domeUv, 0.012, 0.988) * vUvRect.zw;\n" +
             "      vec3 texCol = texture2D(uAtlasTex, uv).rgb;\n" +
-            "      float faceMask = smoothstep(0.16, 0.48, max(ln.z, 0.0));\n" +
-            "      baseCol = mix(mix(accent, uEnvMid, 0.30) * 0.80, texCol, faceMask);\n" +
+            "      float faceMask = smoothstep(0.08, 0.34, max(ln.z, 0.0));\n" +
+            "      baseCol = mix(mix(accent, uEnvMid, 0.28) * 0.84, texCol, faceMask);\n" +
             "    } else {\n" +
             "      float pole = abs(ln.z);\n" +
             "      float medMask = smoothstep(0.58, 0.68, pole);\n" +
@@ -602,20 +602,20 @@ public final class ShaderProgram {
             "      baseCol = accent * jewelCore;\n" +
             "    }\n" +
             "  }\n" +
-            "  vec3 Lkey = normalize(vec3(-0.32 + uTilt.x * 0.22, 0.78 - uTilt.y * 0.16, 0.68));\n" +
+            // Glare-free crisp satin-glass Vita lighting: vibrant unwashed icon face + subtle edge environment reflection!
+            "  vec3 Lkey = normalize(vec3(-0.30 + uTilt.x * 0.20, 0.76 - uTilt.y * 0.14, 0.72));\n" +
             "  vec3 Hkey = normalize(Lkey + V);\n" +
-            "  float diff = max(dot(N, Lkey), 0.0) * 0.36 + 0.66;\n" +
-            "  float specSharp = pow(max(dot(N, Hkey), 0.0), 64.0);\n" +
-            "  float specBroad = pow(max(dot(N, Hkey), 0.0), 14.0) * 0.22;\n" +
-            "  float topCrescent = smoothstep(0.24, 0.72, N.y + uTilt.y * 0.10) * smoothstep(0.28, 0.86, ndv) * (1.0 - smoothstep(0.68, 0.94, length(vec2(N.x * 0.85, (N.y - 0.54) * 1.75))));\n" +
-            "  float botCaustic = smoothstep(0.14, 0.88, -N.y) * smoothstep(0.12, 0.74, 1.0 - ndv);\n" +
-            "  vec3 envAmbient = mix(vec3(1.0), uEnvMid * 0.65 + vec3(0.55), 0.34);\n" +
+            "  float diff = max(dot(N, Lkey), 0.0) * 0.22 + 0.80;\n" +
+            "  float edgeOnly = 1.0 - smoothstep(0.32, 0.82, ndv);\n" +
+            "  float specRim = pow(max(dot(N, Hkey), 0.0), 72.0) * edgeOnly * 0.36;\n" +
+            "  float botBounce = smoothstep(0.18, 0.88, -N.y) * edgeOnly;\n" +
+            "  vec3 envAmbient = mix(vec3(1.0), uEnvMid * 0.55 + vec3(0.58), 0.24);\n" +
             "  vec3 col = baseCol * diff * envAmbient;\n" +
-            "  col = mix(col, envRefl, fresnel * 0.52);\n" +
-            "  col += vec3(0.96, 0.99, 1.0) * (specSharp * 0.86 + specBroad + topCrescent * 0.44);\n" +
-            "  col += mix(accent, uEnvBot, 0.50) * botCaustic * 0.52;\n" +
-            "  vec3 rimTint = mix(mix(envRefl, vec3(0.84, 0.96, 1.0), 0.45), vec3(0.75, 0.98, 1.0), focusBoost);\n" +
-            "  col += rimTint * fresnel * (0.48 + 0.62 * focusBoost);\n" +
+            "  col = mix(col, envRefl, fresnel * 0.34);\n" +
+            "  col += vec3(0.95, 0.98, 1.0) * specRim;\n" +
+            "  col += mix(accent, uEnvBot, 0.48) * botBounce * 0.32;\n" +
+            "  vec3 rimTint = mix(mix(envRefl, vec3(0.86, 0.96, 1.0), 0.42), vec3(0.75, 0.98, 1.0), focusBoost);\n" +
+            "  col += rimTint * fresnel * (0.34 + 0.56 * focusBoost);\n" +
             "  vec3 mutedAmbient = mix(uEnvMid * 0.42, vec3(0.05, 0.10, 0.22), 0.55);\n" +
             "  col = mix(mutedAmbient, col, dimMask);\n" +
             "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);\n" +

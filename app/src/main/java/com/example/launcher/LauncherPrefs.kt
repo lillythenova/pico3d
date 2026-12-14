@@ -18,6 +18,17 @@ class LauncherPrefs(context: Context) {
         prefs.edit().putBoolean(KEY_SEEDED, true).apply()
     }
 
+    /** One-time clean Home reset so previously auto-seeded apps clear cleanly on startup. */
+    fun ensureCleanDefaultHomeV2() {
+        if (!prefs.getBoolean(KEY_CLEAN_HOME_V2, false)) {
+            prefs.edit()
+                .putString(KEY_PINNED_LIST, "")
+                .putBoolean(KEY_SEEDED, true)
+                .putBoolean(KEY_CLEAN_HOME_V2, true)
+                .apply()
+        }
+    }
+
     fun getPinnedKeys(): List<String> {
         val raw = prefs.getString(KEY_PINNED_LIST, "") ?: ""
         if (raw.isBlank()) return emptyList()
@@ -105,6 +116,7 @@ class LauncherPrefs(context: Context) {
     companion object {
         private const val PREFS_NAME = "vita3d_launcher_prefs"
         private const val KEY_SEEDED = "seeded_favorites_v1"
+        private const val KEY_CLEAN_HOME_V2 = "clean_home_v2"
         private const val KEY_PINNED_LIST = "pinned_keys_v1"
         private const val KEY_CAT_PREFIX = "cat_override_"
         private const val KEY_WAVE_THEME_MODE = "wave_theme_mode"

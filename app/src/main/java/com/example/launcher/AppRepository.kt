@@ -8,6 +8,8 @@ import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
@@ -167,12 +169,9 @@ class AppRepository(
             prefs.pruneMissingKeys(validKeys)
         }
 
-        var pinnedKeys = prefs.getPinnedKeys()
-        if (!prefs.hasSeededFavorites() && apps.isNotEmpty()) {
-            pinnedKeys = AppClassifier.seedDefaultFavorites(apps, 10)
-            prefs.setPinnedKeys(pinnedKeys)
-            prefs.markFavoritesSeeded()
-        }
+        // Home starts clean & empty by default; only apps the user explicitly favorites appear on Home!
+        prefs.ensureCleanDefaultHomeV2()
+        val pinnedKeys = prefs.getPinnedKeys()
 
         val byKey = HashMap<String, LauncherApp>(apps.size * 2)
         for (a in apps) byKey[a.key] = a
@@ -186,14 +185,32 @@ class AppRepository(
 
     fun loadAppIconDrawable(key: String): Drawable? {
         val info = activityCache[key] ?: return null
+        val dpi = appContext.resources.displayMetrics.densityDpi
         return try {
-            info.getIcon(0)
+            info.getIcon(dpi)
         } catch (_: Throwable) {
             try {
-                appContext.packageManager.getApplicationIcon(info.componentName.packageName)
+                info.getIcon(0)
             } catch (_: Throwable) {
-                null
+                try {
+                    appContext.packageManager.getApplicationIcon(info.componentName.packageName)
+                } catch (_: Throwable) {
+                    null
+                }
             }
+        }
+    }
+
+    fun loadAppIconBitmap(key: String, sizePx: Int = 96): Bitmap? {
+        val drawable = loadAppIconDrawable(key) ?: return null
+        return try {
+            val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            drawable.setBounds(0, 0, sizePx, sizePx)
+            drawable.draw(canvas)
+            bmp
+        } catch (_: Throwable) {
+            null
         }
     }
 
@@ -214,7 +231,8 @@ class AppRepository(
                     .setPackage(packageName)
                     .setQueryFlags(
                         LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
-                            LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
+                            LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                            LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
                     )
                 val list = la.getShortcuts(query, userHandle).orEmpty()
                 shortcutCache[packageName] = list

@@ -1,5 +1,10 @@
 package com.example.ui
 
+import android.graphics.Bitmap
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,13 +55,20 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.engine.VitaWaveTheme
 import com.example.launcher.AppClassifier
 import com.example.launcher.AppShortcutInfo
@@ -79,8 +92,53 @@ private val VitaNavyInk = Color(0xFF0A1D42)
 private val VitaRimBorder = Color(0x5588D8FF)
 
 @Composable
+private fun AppLogoBubble(
+    app: LauncherApp,
+    loadIcon: (String) -> Bitmap?
+) {
+    val bmp by produceState<ImageBitmap?>(initialValue = null, key1 = app.key) {
+        value = withContext(Dispatchers.IO) {
+            loadIcon(app.key)?.asImageBitmap()
+        }
+    }
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(
+                Brush.radialGradient(
+                    listOf(
+                        Color(app.category.pillArgb).copy(alpha = 0.90f),
+                        Color(0xFF0C2250)
+                    )
+                )
+            )
+            .border(1.dp, VitaCyan.copy(alpha = 0.45f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        val img = bmp
+        if (img != null) {
+            Image(
+                bitmap = img,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().clip(CircleShape)
+            )
+        } else {
+            Text(
+                text = app.sortLetter.toString(),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp
+            )
+        }
+    }
+}
+
+@Composable
 fun SearchIslandOverlay(
     allApps: List<LauncherApp>,
+    loadIcon: (String) -> Bitmap?,
     queryShortcuts: (String) -> List<AppShortcutInfo>,
     onLaunchApp: (LauncherApp) -> Unit,
     onLaunchShortcut: (AppShortcutInfo) -> Unit,
@@ -90,7 +148,15 @@ fun SearchIslandOverlay(
 ) {
     var query by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
+    val enterAnim = remember { Animatable(0f) }
+    val density = LocalDensity.current.density
 
+    LaunchedEffect(Unit) {
+        enterAnim.animateTo(
+            1f,
+            spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow)
+        )
+    }
     LaunchedEffect(Unit) {
         try {
             focusRequester.requestFocus()
@@ -129,6 +195,15 @@ fun SearchIslandOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
+                .graphicsLayer {
+                    val t = enterAnim.value
+                    alpha = t.coerceIn(0f, 1f)
+                    scaleX = 0.90f + 0.10f * t
+                    scaleY = 0.90f + 0.10f * t
+                    rotationX = (1f - t) * -14f
+                    translationY = (1f - t) * -42f
+                    cameraDistance = 14f * density
+                }
                 .clip(RoundedCornerShape(28.dp))
                 .background(VitaSapphireSurface)
                 .border(1.dp, VitaRimBorder, RoundedCornerShape(28.dp))
@@ -254,28 +329,7 @@ fun SearchIslandOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        Brush.radialGradient(
-                                            listOf(
-                                                Color(app.category.pillArgb).copy(alpha = 0.95f),
-                                                Color(0xFF0C2250)
-                                            )
-                                        )
-                                    )
-                                    .border(1.dp, VitaCyan.copy(alpha = 0.55f), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = app.sortLetter.toString(),
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
-                            }
+                            AppLogoBubble(app = app, loadIcon = loadIcon)
                             Spacer(Modifier.width(12.dp))
                             Text(
                                 text = app.label,
@@ -804,10 +858,16 @@ fun CategoryPickerSheet(
 fun HomeAppsPickerOverlay(
     allApps: List<LauncherApp>,
     pinnedKeys: Set<String>,
+    loadIcon: (String) -> Bitmap?,
     onTogglePin: (String) -> Unit,
     onDone: () -> Unit
 ) {
     var filter by remember { mutableStateOf("") }
+    val enterAnim = remember { Animatable(0f) }
+    val density = LocalDensity.current.density
+    LaunchedEffect(Unit) {
+        enterAnim.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow))
+    }
     val shown = remember(filter, allApps) {
         val q = filter.trim()
         if (q.isEmpty()) allApps else AppClassifier.fuzzyFilter(allApps, q)
@@ -831,6 +891,15 @@ fun HomeAppsPickerOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.Center)
+                .graphicsLayer {
+                    val t = enterAnim.value
+                    alpha = t.coerceIn(0f, 1f)
+                    scaleX = 0.90f + 0.10f * t
+                    scaleY = 0.90f + 0.10f * t
+                    rotationX = (1f - t) * 14f
+                    translationY = (1f - t) * 48f
+                    cameraDistance = 14f * density
+                }
                 .clip(RoundedCornerShape(28.dp))
                 .background(VitaSapphireSurface)
                 .border(1.2.dp, VitaRimBorder, RoundedCornerShape(28.dp))
@@ -849,7 +918,7 @@ fun HomeAppsPickerOverlay(
             ) {
                 Column {
                     Text(
-                        text = "★ Pick Home Apps",
+                        text = "Home Apps",
                         color = Color.White,
                         fontSize = 19.sp,
                         fontWeight = FontWeight.Bold
@@ -919,12 +988,7 @@ fun HomeAppsPickerOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                imageVector = PicoIcons.Star,
-                                contentDescription = null,
-                                tint = if (pinned) Color(0xFFE6A214) else Color(0x66A8C8F0),
-                                modifier = Modifier.size(18.dp)
-                            )
+                            AppLogoBubble(app = app, loadIcon = loadIcon)
                             Spacer(Modifier.width(10.dp))
                             Text(
                                 text = app.label,

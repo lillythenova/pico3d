@@ -56,6 +56,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     public static final int WALLPAPER_CUSTOM_PHOTO = 2;
 
     private volatile int engineMode = MODE_LAUNCHER;
+    private volatile float modeTrans = 1.0f; // Smooth 0..1 3D camera transition between modes!
     private volatile int waveThemeLock = -1; // -1 = auto per category, 0..7 = locked preset
     private volatile int wallpaperMode = WALLPAPER_VITA_WAVE;
     private volatile boolean showSparkles = true;
@@ -269,6 +270,9 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     }
 
     public void setEngineMode(int mode) {
+        if (this.engineMode != mode) {
+            this.modeTrans = 0.0f;
+        }
         this.engineMode = mode;
         if (mode == MODE_POOL) {
             launcherWorld.poolActive = true;
@@ -280,7 +284,10 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             if (mode == MODE_SANDBOX) {
                 // Compact, nimble 3D App Icon Orbs tumbling inside the 3D glass physics box!
                 world.setSandboxRadiusScale(0.58f);
-                int appCount = Math.max(5, Math.min(10, launcherWorld.visibleOrbCount));
+                int availApps = launcherWorld.visibleOrbCount > 0
+                        ? launcherWorld.visibleOrbCount
+                        : launcherWorld.getTotalAppCount();
+                int appCount = Math.max(5, Math.min(10, availApps));
                 world.resetSandbox(appCount);
             }
         }
@@ -1095,15 +1102,23 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             frameDrawCalls++;
         }
 
+        // Smooth cubic ease-out 3D camera transition when entering/returning to Launcher
+        if (modeTrans < 1.0f) {
+            modeTrans = Math.min(1.0f, modeTrans + dt * 3.4f);
+        }
+        float invT = 1.0f - modeTrans;
+        float ease = 1.0f - invT * invT * invT;
+        float camZoomZ = cameraZ * (1.14f - 0.14f * ease);
+
         // Live 3D perspective camera orbit from gyro tilt (subtle & crisp so 3D depth pops while hitboxes stay dead-on!)
         float eyeX = Math.max(-0.38f, Math.min(0.38f, waveTiltX * 0.44f));
         float eyeY = Math.max(-0.24f, Math.min(0.24f, -waveTiltY * 0.26f));
         Matrix.setLookAtM(liveViewMatrix, 0,
-                eyeX, eyeY, cameraZ,
+                eyeX, eyeY, camZoomZ,
                 0f, 0f, -0.35f,
                 0f, 1f, 0f);
         Matrix.multiplyMM(liveVpMatrix, 0, projMatrix, 0, liveViewMatrix, 0);
-        vitaLauncherRenderer.updateLiveCamera(liveVpMatrix, eyeX, eyeY, cameraZ);
+        vitaLauncherRenderer.updateLiveCamera(liveVpMatrix, eyeX, eyeY, camZoomZ);
 
         // Pass 1 (Opaque Early-Z): 3D PS Vita jewel app orbs + Settings orb + Glass Tube marble + Orbit/Theme jewels
         frameDrawCalls += vitaLauncherRenderer.drawLauncherOrbsPass(launcherWorld, waveTiltX, waveTiltY, curTheme, waveTimeSec);
@@ -1126,6 +1141,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         boolean active = !launcherWorld.isIdleSettled()
                 || iconAtlas.hasPendingUploads()
                 || uploaded > 0
+                || modeTrans < 0.999f
                 || isThemeTransitioning();
         if (frameListener != null) {
             frameListener.onFrameRendered(active, active, null);
@@ -1186,13 +1202,18 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             frameDrawCalls++;
         }
 
-        // Authentic 3D elevated tournament pool-table perspective (~13 deg angle) so rails, skirt & ball height pop!
+        // Fluid 3D camera swoop into elevated tournament pool-table perspective!
+        if (modeTrans < 1.0f) {
+            modeTrans = Math.min(1.0f, modeTrans + dt * 3.1f);
+        }
+        float pInv = 1.0f - modeTrans;
+        float pEase = 1.0f - pInv * pInv * pInv;
         float poolEyeX = Math.max(-0.35f, Math.min(0.35f, waveTiltX * 0.28f));
-        float poolEyeY = -1.48f;
-        float poolEyeZ = cameraZ * 0.96f;
+        float poolEyeY = -1.48f * pEase;
+        float poolEyeZ = cameraZ * (1.16f - 0.20f * pEase);
         Matrix.setLookAtM(liveViewMatrix, 0,
                 poolEyeX, poolEyeY, poolEyeZ,
-                0f, 0.08f, 0f,
+                0f, 0.08f * pEase, 0f,
                 0f, 1f, 0f);
         Matrix.multiplyMM(liveVpMatrix, 0, projMatrix, 0, liveViewMatrix, 0);
         vitaLauncherRenderer.updateLiveCamera(liveVpMatrix, poolEyeX, poolEyeY, poolEyeZ);
@@ -1222,7 +1243,8 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
         boolean ballsMoving = !poolPhysics.areAllBallsStopped() || poolPhysics.cueStrikeAnim > 0.02f;
         boolean aiming = (gestureController != null && gestureController.isPoolAiming());
-        boolean active = ballsMoving || aiming || poolPhysics.powerPull > 0.01f || uploaded > 0 || isThemeTransitioning();
+        boolean active = ballsMoving || aiming || poolPhysics.powerPull > 0.01f
+                || uploaded > 0 || modeTrans < 0.999f || isThemeTransitioning();
         if (frameListener != null) {
             frameListener.onFrameRendered(active, ballsMoving, null);
         }
@@ -1516,14 +1538,17 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
      * theme-harmonized studio IBL + soft sphere-on-sphere shadows!
      */
     private void drawHeroSpheresOpaque(int count, int heroOccCount) {
-        // When apps are loaded, render the 3D Physics Box spheres as REAL rolling 3D App Icon Orbs!
-        if (launcherWorld.visibleOrbCount > 0 && count <= ShaderProgram.VITA_ORB_BATCH_MAX) {
+        // Always render 3D Physics Box spheres as REAL rolling 3D App Icon Orbs (even when Home is empty!)
+        int totalInstalled = launcherWorld.getTotalAppCount();
+        if ((launcherWorld.visibleOrbCount > 0 || totalInstalled > 0) && count <= ShaderProgram.VITA_ORB_BATCH_MAX) {
             vitaLauncherRenderer.updateLiveCamera(vpMatrix, 0f, 0f, cameraZ);
             int n = Math.min(count, ShaderProgram.VITA_ORB_BATCH_MAX);
             for (int i = 0; i < n; i++) {
                 int bodyIdx = sortedIndices[i];
                 Body3D b = world.getBody(bodyIdx);
-                int slot = launcherWorld.orbAtlasSlot[bodyIdx % launcherWorld.visibleOrbCount];
+                int slot = (launcherWorld.visibleOrbCount > 0)
+                        ? launcherWorld.orbAtlasSlot[bodyIdx % launcherWorld.visibleOrbCount]
+                        : launcherWorld.getAppAtlasSlot(bodyIdx % totalInstalled);
                 int argb = iconAtlas.getDominantColorArgb(slot);
                 int p = i * 4;
                 sandboxOrbPosR[p] = b.x; sandboxOrbPosR[p + 1] = b.y; sandboxOrbPosR[p + 2] = b.z; sandboxOrbPosR[p + 3] = b.radius;

@@ -72,6 +72,7 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
 
     private boolean isPinchingUi = false;
     private float cumulativePinchScale = 1.0f;
+    private volatile boolean blockSurfaceTouches = false;
 
     // Exact VSync-aligned Choreographer callback for silky zero-jitter 30Hz idle wave!
     private final Choreographer.FrameCallback idleChoreographerCb = new Choreographer.FrameCallback() {
@@ -422,6 +423,15 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         if (isResumed) requestRender();
     }
 
+    public void setBlockSurfaceTouches(boolean block) {
+        this.blockSurfaceTouches = block;
+    }
+
+    public void showFavoriteToast(int appIdx, boolean favorited) {
+        queueEvent(() -> launcherWorld.showFavoriteToast(appIdx, favorited));
+        wakeEngine(false);
+    }
+
     public void enqueueAppIcon(String key, Drawable icon, boolean highPriority) {
         iconAtlas.enqueueIconRasterize(key, icon, highPriority);
         if (isResumed) {
@@ -466,6 +476,11 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         }
         if (launcherWorld.tubeFilterActive) {
             queueEvent(() -> launcherWorld.setCategory(launcherWorld.categoryIndex));
+            wakeEngine(false);
+            return true;
+        }
+        if (launcherWorld.allAppsDrawerOpen) {
+            queueEvent(launcherWorld::closeAllAppsDrawer);
             wakeEngine(false);
             return true;
         }
@@ -714,6 +729,10 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     @SuppressLint("ClickableViewAccessibility")
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        // Never allow background 3D clicks when a modal overlay is active!
+        if (blockSurfaceTouches) {
+            return false;
+        }
         int vw = Math.max(1, getWidth());
         int vh = Math.max(1, getHeight());
         final float normX = event.getX() / vw;

@@ -221,11 +221,11 @@ class LauncherWorldTest {
     }
 
     @Test
-    fun glassTubeScroll_pitches3DOrbsInScrollDirection_andSitsInThumbZone() {
+    fun glassTubeScroll_pitches3DOrbsInScrollDirection_andHasGenerousNiagaraSizeAndBottomPadding() {
         val w = buildWorldWithApps(10)
-        // Ergonomic portrait thumb zone (no top-bezel strain!)
-        assertTrue("Glass tube top should start in comfortable lower-mid zone (was ${w.azRailTopNorm})", w.azRailTopNorm >= 0.28f)
-        assertTrue("Glass tube bottom should sit clear of bottom gesture bar (was ${w.azRailBotNorm})", w.azRailBotNorm <= 0.88f)
+        // Tall Niagara sidebar + proper Home bottom padding above gesture bar
+        assertTrue("Sidebar should be tall and easy to reach (span=${w.azRailBotNorm - w.azRailTopNorm})", (w.azRailBotNorm - w.azRailTopNorm) >= 0.55f)
+        assertTrue("Home grid should leave clean bottom padding above nav bar (gridBotNorm=${w.gridBotNorm})", w.gridBotNorm <= 0.89f)
 
         // Slide DOWN along the right glass bar -> front of 3D orbs pitches DOWN (+qx -> -Y face normal)
         val railX = w.azRailCenterNormX
@@ -240,5 +240,32 @@ class LauncherWorldTest {
         repeat(6) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
         val qxUp = w.orbQuat[0]
         assertTrue("Sliding up must pitch 3D logos upward (qxUp=$qxUp)", qxUp < -0.04f)
+    }
+
+    @Test
+    fun emptyHome_staysEmpty_andSwipeUpOpens3DAllAppsDrawer() {
+        val w = LauncherWorld()
+        w.setViewport(1080f, 2400f, 140f, 80f)
+        val n = 12
+        val cats = IntArray(n) { 1 + (it % 4) }
+        val letters = CharArray(n) { ('A'.code + it).toChar() }
+        val atlas = IntArray(n) { it }
+        w.setCatalog(n, cats, letters, IntArray(0), atlas)
+        w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+
+        assertEquals("Empty Home must stay empty and never refill automatically", 0, w.visibleOrbCount)
+
+        // Swipe up from empty Home -> opens 100% 3D All-Apps Drawer!
+        w.onVerticalDrag(-0.22f)
+        val openedSearch = w.onVerticalRelease(-1.1f)
+        assertFalse("Swiping up must open 3D drawer, not Search", openedSearch)
+        assertTrue("Swiping up on Home must open 3D All-Apps Drawer", w.allAppsDrawerOpen)
+        assertEquals("3D All-Apps Drawer should display first 10 installed apps", 10, w.visibleOrbCount)
+
+        // Pull down at page 0 of 3D All-Apps Drawer -> returns cleanly to empty Home!
+        w.onVerticalDrag(0.22f)
+        w.onVerticalRelease(1.1f)
+        assertFalse("Pulling down at top of 3D drawer must return to Home", w.allAppsDrawerOpen)
+        assertEquals("Home should still stay empty after closing 3D drawer", 0, w.visibleOrbCount)
     }
 }

@@ -140,11 +140,14 @@ public final class LauncherGestureController {
         }
 
         gestureMode = MODE_PENDING;
-        int hit = world.hitTestOrb(normX, normY);
-        if (hit >= 0) {
-            pressedOrbAppIdx = hit;
-            world.pressOrbRipple(hit);
-            if (listener != null) listener.onHaptic(false);
+        // Top bar buttons & Settings orb take priority over orbs underneath (zero click-through!)
+        if (!world.hitTestCornerOrb(normX, normY) && world.hitTestCategoryBar(normX, normY) < 0) {
+            int hit = world.hitTestOrb(normX, normY);
+            if (hit >= 0) {
+                pressedOrbAppIdx = hit;
+                world.pressOrbRipple(hit);
+                if (listener != null) listener.onHaptic(false);
+            }
         }
     }
 
@@ -224,7 +227,7 @@ public final class LauncherGestureController {
         if (gestureMode == MODE_PENDING && (nowMs - downTimeMs) >= LONG_PRESS_MS) {
             longPressFired = true;
             if (pressedOrbAppIdx >= 0) {
-                world.openOrbit(pressedOrbAppIdx, true, LauncherWorld.MAX_ORBIT_SUBS);
+                // Hold down on an app icon -> directly favorites/unfavorites it for Home!
                 if (listener != null) {
                     listener.onHaptic(true);
                     listener.onOrbLongPress(pressedOrbAppIdx);
@@ -272,8 +275,11 @@ public final class LauncherGestureController {
         if (mode == MODE_SETTINGS_TAP) {
             int hit = world.hitTestSettingsDeck(normX, normY);
             if (hit == LauncherWorld.SET_NONE) {
-                world.closeSettings();
-                if (listener != null) listener.onHaptic(false);
+                // Consume taps inside the Settings backplate so gaps between buttons don't dismiss or click background!
+                if (!world.isInsideSettingsPanel(normX, normY)) {
+                    world.closeSettings();
+                    if (listener != null) listener.onHaptic(false);
+                }
             } else if (listener != null) {
                 listener.onHaptic(false);
                 listener.onSettingsAction(hit);

@@ -195,9 +195,11 @@ class MainActivity : ComponentActivity() {
 
             override fun onOrbLongPress(appIdx: Int) {
                 val app = currentAppsSnapshot.getOrNull(appIdx) ?: return
-                val pinLabel = if (prefs.isPinned(app.key)) "Unpin" else "Pin"
-                val fourthLabel = if (app.isSystemApp) "Settings" else "Uninstall"
-                surfaceView.setOrbitSubLabels(arrayOf(pinLabel, "Category", "App Info", fourthLabel))
+                // Hold down on any app icon -> directly favorites/unfavorites it for Home!
+                val added = prefs.togglePin(app.key)
+                pinnedKeysState = prefs.getPinnedKeys().toSet()
+                surfaceView.showFavoriteToast(appIdx, added)
+                appRepo.reloadAsync()
             }
 
             override fun onLaunchApp(appIdx: Int) {
@@ -314,6 +316,7 @@ class MainActivity : ComponentActivity() {
                                     LauncherModal.NONE -> Unit
                                     LauncherModal.SEARCH -> SearchIslandOverlay(
                                         allApps = allAppsState,
+                                        loadIcon = { key -> appRepo.loadAppIconBitmap(key, 96) },
                                         queryShortcuts = { pkg -> appRepo.queryShortcutsSafely(pkg) },
                                         onLaunchApp = { app ->
                                             setModal(LauncherModal.NONE)
@@ -403,6 +406,7 @@ class MainActivity : ComponentActivity() {
                                     LauncherModal.PICK_HOME_APPS -> HomeAppsPickerOverlay(
                                         allApps = allAppsState,
                                         pinnedKeys = pinnedKeysState,
+                                        loadIcon = { key -> appRepo.loadAppIconBitmap(key, 96) },
                                         onTogglePin = { key ->
                                             prefs.togglePin(key)
                                             pinnedKeysState = prefs.getPinnedKeys().toSet()
@@ -498,6 +502,7 @@ class MainActivity : ComponentActivity() {
 
     private fun setModal(modal: LauncherModal) {
         activeModal = modal
+        glSurfaceView?.setBlockSurfaceTouches(modal != LauncherModal.NONE)
         updateComposeOverlayVisibility()
     }
 

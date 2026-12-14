@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,8 +82,13 @@ fun TopStudioBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Live Engine Power & FPS Pill
+        // Live Engine Power & FPS Pill (consumes touches so taps never pass through to 3D canvas!)
         Surface(
+            modifier = Modifier.clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            ),
             color = CharcoalGlass,
             shape = RoundedCornerShape(24.dp),
             border = BorderStroke(
@@ -430,6 +437,11 @@ fun EngineDebugOverlay(
     Surface(
         modifier = modifier
             .widthIn(max = 380.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
             .testTag("engine_debug_overlay"),
         color = CharcoalGlass,
         shape = RoundedCornerShape(16.dp),
@@ -595,6 +607,11 @@ fun VirtualTiltGimbalCard(
     Surface(
         modifier = modifier
             .widthIn(max = 280.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
             .testTag("virtual_tilt_panel"),
         color = CharcoalGlass,
         shape = RoundedCornerShape(22.dp),
@@ -749,6 +766,11 @@ fun PhysicsTuningPanel(
         modifier = modifier
             .widthIn(max = 460.dp)
             .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
             .testTag("physics_tuning_panel"),
         color = CharcoalGlass,
         shape = RoundedCornerShape(22.dp),
@@ -1043,7 +1065,13 @@ fun BottomActionDock(
     compact: Boolean = false
 ) {
     Surface(
-        modifier = modifier.widthIn(max = if (compact) 360.dp else 460.dp),
+        modifier = modifier
+            .widthIn(max = if (compact) 360.dp else 460.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            ),
         color = CharcoalGlass,
         shape = RoundedCornerShape(28.dp),
         border = BorderStroke(1.dp, HairlineSteel)

@@ -74,7 +74,7 @@ class LauncherGestureControllerTest {
     }
 
     @Test
-    fun longPressOnOrb_opensSystemOrbitAndNotifies() {
+    fun longPressOnOrb_favoritesAppDirectlyWithoutSystemOrbit() {
         val x = world.orbNormX[2]
         val y = world.orbNormY[2]
         val expected = world.orbAppIdx[2]
@@ -84,9 +84,7 @@ class LauncherGestureControllerTest {
         ctl.onFrame(460L)
         ctl.onUp(x, y, 520L)
         assertEquals(listOf(expected), listener.orbLongPresses)
-        assertTrue(world.orbitOpen)
-        assertTrue(world.orbitIsSystemMode)
-        assertEquals(LauncherWorld.MAX_ORBIT_SUBS, world.orbitSubCount)
+        assertFalse("Long-press should directly favorite without opening system orbit", world.orbitOpen)
         assertTrue("Long-press release must not also count as a tap", listener.orbTaps.isEmpty())
     }
 
@@ -230,6 +228,11 @@ class LauncherGestureControllerTest {
         ctl.onDown(px, py, 100L)
         ctl.onUp(px, py, 140L)
         assertEquals(listOf(LauncherWorld.SET_POOL), listener.settingsActions)
+
+        // Tapping gap INSIDE settings panel must consume touch (not close or click background!)
+        ctl.onDown(0.50f, 0.355f, 160L)
+        ctl.onUp(0.50f, 0.355f, 180L)
+        assertTrue("Tapping inside Settings panel gap must not dismiss or click through", world.settingsOpen)
 
         ctl.onDown(0.02f, 0.96f, 200L)
         ctl.onUp(0.02f, 0.96f, 240L)
