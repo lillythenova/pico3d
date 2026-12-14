@@ -60,6 +60,12 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     private volatile int wallpaperMode = WALLPAPER_VITA_WAVE;
     private volatile boolean showSparkles = true;
     private volatile Bitmap pendingCustomWallpaper = null;
+    private volatile float[] externalEnv9 = null;
+    private final float[] activeEnv9 = new float[]{
+            0.16f, 0.36f, 0.78f,
+            0.24f, 0.56f, 0.92f,
+            0.08f, 0.16f, 0.42f
+    };
     private float topInsetPx = 110f;
     private float bottomInsetPx = 56f;
     private float worldHalfWAtZ0 = 1.2f;
@@ -272,7 +278,8 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             // Always reset pinchTarget & poolActive cleanly (fixes Back from pinch-entered Pool!)
             launcherWorld.exitPoolMode();
             if (mode == MODE_SANDBOX) {
-                // Spawn matching count of bouncing 3D App Icon Orbs inside the 3D glass physics box!
+                // Compact, nimble 3D App Icon Orbs tumbling inside the 3D glass physics box!
+                world.setSandboxRadiusScale(0.58f);
                 int appCount = Math.max(5, Math.min(10, launcherWorld.visibleOrbCount));
                 world.resetSandbox(appCount);
             }
@@ -291,6 +298,30 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
     public void setCustomWallpaperBitmap(Bitmap bmp) {
         this.pendingCustomWallpaper = bmp;
+    }
+
+    public void setExternalEnvColors(float[] env9) {
+        if (env9 != null && env9.length >= 9) {
+            float[] copy = new float[9];
+            System.arraycopy(env9, 0, copy, 0, 9);
+            this.externalEnv9 = copy;
+        }
+    }
+
+    private void syncActiveEnvironmentToLauncher() {
+        int wpMode = this.wallpaperMode;
+        float[] ext = this.externalEnv9;
+        if ((wpMode == WALLPAPER_SYSTEM || wpMode == WALLPAPER_CUSTOM_PHOTO) && ext != null) {
+            System.arraycopy(ext, 0, activeEnv9, 0, 9);
+        } else {
+            // Live PS Vita silk-wave sky/ribbon/floor palette for true environment reflections!
+            activeEnv9[0] = curTheme[6]; activeEnv9[1] = curTheme[7]; activeEnv9[2] = curTheme[8];
+            activeEnv9[3] = curTheme[15] * 0.55f + curTheme[18] * 0.45f;
+            activeEnv9[4] = curTheme[16] * 0.55f + curTheme[19] * 0.45f;
+            activeEnv9[5] = curTheme[17] * 0.55f + curTheme[20] * 0.45f;
+            activeEnv9[6] = curTheme[0]; activeEnv9[7] = curTheme[1]; activeEnv9[8] = curTheme[2];
+        }
+        vitaLauncherRenderer.setEnvironmentColors(activeEnv9);
     }
 
     public void rackPoolFromCurrentPage() {
@@ -826,6 +857,18 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
         ensureSandboxResources();
         updateThemeColorsSmooth(dt);
+        syncActiveEnvironmentToLauncher();
+
+        Bitmap pendingWpSb = this.pendingCustomWallpaper;
+        if (pendingWpSb != null) {
+            this.pendingCustomWallpaper = null;
+            vitaLauncherRenderer.uploadCustomWallpaperBitmap(pendingWpSb);
+            pendingWpSb.recycle();
+            recomputeGpuVramKb();
+        }
+        int sbWpMode = this.wallpaperMode;
+        boolean sbUseSystemWp = (sbWpMode == WALLPAPER_SYSTEM);
+        boolean sbUseCustomWp = (sbWpMode == WALLPAPER_CUSTOM_PHOTO && vitaLauncherRenderer.hasCustomWallpaper());
 
         // 1. Step 3D rigid-body physics
         world.step(dt);
@@ -858,6 +901,12 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         int drawnShadowQuads = 0;
         frameDrawCalls = 0;
 
+        if (sbUseSystemWp) {
+            GLES20.glClearColor(0f, 0f, 0f, 0f);
+        } else {
+            GLES20.glClearColor(0.042f, 0.030f, 0.155f, 1.0f);
+        }
+
         if (!wireframeMode) {
             GLES20.glEnable(GLES20.GL_DEPTH_TEST);
             GLES20.glDepthMask(true);
@@ -867,7 +916,13 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             // Start CPU submit timer after glClear() so ANGLE/Vulkan VSync acquire wait isn't miscounted as CPU work
             long renderWorkStartNs = System.nanoTime();
 
-            // PASS 1: Front-to-back OPAQUE 3D Spheres
+            // Draw real Custom Photo wallpaper first when active (0-zoom full screen behind the 3D glass chamber!)
+            if (sbUseCustomWp) {
+                vitaLauncherRenderer.drawCustomWallpaperBackdrop(waveTiltX, waveTiltY);
+                frameDrawCalls++;
+            }
+
+            // PASS 1: Front-to-back OPAQUE 3D App Icon Spheres (reflecting real active wallpaper environment!)
             sortBodiesFrontToBackCoherent(count);
             if (isSwarm) {
                 drawSwarmSpheresOpaque(count);
@@ -875,8 +930,18 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
                 drawHeroSpheresOpaque(count, heroOccCount);
             }
 
-            // PASS 2: Direct native-res FP16 PS3 XMB Silk Wave behind spheres (Early-Z skips sphere pixels!)
-            drawVitaBackground();
+            // PASS 2: Real active background (PS Vita silk wave ONLY when wallpaper mode is Vita Wave!)
+            if (!sbUseSystemWp && !sbUseCustomWp) {
+                drawVitaBackground();
+            } else {
+                GLES20.glEnable(GLES20.GL_DEPTH_TEST);
+                GLES20.glDepthMask(false);
+                GLES20.glEnable(GLES20.GL_BLEND);
+                GLES20.glBlendFuncSeparate(
+                        GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA,
+                        GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA
+                );
+            }
 
             // PASS 3: Translucent Architectural Glass Chamber + Depth-Tested Soft Shadows + Frame
             GLES20.glEnable(GLES20.GL_CULL_FACE);
@@ -899,8 +964,14 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             GLES20.glDisable(GLES20.GL_BLEND);
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
             long renderWorkStartNs = System.nanoTime();
+            if (sbUseCustomWp) {
+                vitaLauncherRenderer.drawCustomWallpaperBackdrop(waveTiltX, waveTiltY);
+                frameDrawCalls++;
+            }
             drawSpheresWireframe(ensureWireMesh(isSwarm), count);
-            drawVitaBackground();
+            if (!sbUseSystemWp && !sbUseCustomWp) {
+                drawVitaBackground();
+            }
             drawChamberFrameEdges();
             GLES20.glDisable(GLES20.GL_BLEND);
             GLES20.glDepthMask(true);
@@ -991,6 +1062,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
                 : CATEGORY_WAVE_THEMES[launcherWorld.categoryIndex % CATEGORY_WAVE_THEMES.length];
         targetWaveThemeId = desiredTheme;
         updateThemeColorsSmooth(dt);
+        syncActiveEnvironmentToLauncher();
 
         launcherWorld.step(dt, curGx, curGy, curGz, curIx, curIy);
 
@@ -1023,9 +1095,9 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             frameDrawCalls++;
         }
 
-        // Live 3D perspective camera orbit from gyro tilt so EVERY orb, bevel, glass tube & shadow shifts in 3D!
-        float eyeX = Math.max(-0.78f, Math.min(0.78f, waveTiltX * 0.72f));
-        float eyeY = Math.max(-0.56f, Math.min(0.56f, -waveTiltY * 0.50f));
+        // Live 3D perspective camera orbit from gyro tilt (subtle & crisp so 3D depth pops while hitboxes stay dead-on!)
+        float eyeX = Math.max(-0.38f, Math.min(0.38f, waveTiltX * 0.44f));
+        float eyeY = Math.max(-0.24f, Math.min(0.24f, -waveTiltY * 0.26f));
         Matrix.setLookAtM(liveViewMatrix, 0,
                 eyeX, eyeY, cameraZ,
                 0f, 0f, -0.35f,
@@ -1067,6 +1139,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         }
         int uploaded = iconAtlas.uploadPendingBatchOnGlThread(4);
         updateThemeColorsSmooth(dt);
+        syncActiveEnvironmentToLauncher();
 
         poolPhysics.step(dt);
 

@@ -23,21 +23,22 @@ import java.util.Random;
 public final class VitaLauncherRenderer {
 
     private static final int SPARKLE_COUNT = 24;
-    private static final int MAX_QUADS = 128;
+    private static final int MAX_QUADS = 256;
     private static final int QUAD_FLOATS_PER_VERT = 8; // ndcX, ndcY, u, v, r, g, b, a
 
-    // Category pill colors when inactive: Home=Electric Vita Sapphire, Social=Indigo, Media=Violet, Games=Emerald, Tools=Cobalt
-    private static final float[] CAT_R = new float[]{0.12f, 0.25f, 0.49f, 0.12f, 0.14f};
-    private static final float[] CAT_G = new float[]{0.44f, 0.30f, 0.24f, 0.62f, 0.40f};
-    private static final float[] CAT_B = new float[]{0.88f, 0.82f, 0.80f, 0.36f, 0.78f};
+    // Category hardware tile colors (sleek deep Sony Vita enamel when inactive, luminous ice-cyan when active)
+    private static final float[] CAT_R = new float[]{0.08f, 0.14f, 0.28f, 0.08f, 0.10f};
+    private static final float[] CAT_G = new float[]{0.28f, 0.20f, 0.16f, 0.40f, 0.26f};
+    private static final float[] CAT_B = new float[]{0.64f, 0.58f, 0.56f, 0.28f, 0.56f};
 
     private static final String[] SETTINGS_LABELS = new String[]{
-            "3D Pool", "Physics Box",
-            "Vita Wave", "Phone Wall", "Pick Photo",
+            "Pool Table", "Physics Box",
+            "Vita Wave", "System", "Photo",
             "Auto", "", "", "", "", "", "", "", "",
             "Sparkles", "Labels", "Tilt",
             "Haptics", "Pool SFX",
-            "Set Home", "Pick Home"
+            "Set Home", "Home Apps",
+            ""
     };
 
     private ShaderProgram sparkleShader;
@@ -52,8 +53,16 @@ public final class VitaLauncherRenderer {
 
     // Vita Orb locations
     private int uOrbVp, uOrbCam, uOrbAtlas, uOrbTilt, uOrbUseQuat, uOrbThemeGlow;
+    private int uOrbEnvTop, uOrbEnvMid, uOrbEnvBot;
     private int uOrbPosR, uOrbUvRect, uOrbAccentAlpha, uOrbQuat;
     private int aOrbNormal, aOrbUv, aOrbInst;
+
+    // Live 3-band background environment reflection colors (Top RGB, Mid RGB, Bot RGB)
+    private final float[] env9 = new float[]{
+            0.16f, 0.36f, 0.78f,
+            0.24f, 0.56f, 0.92f,
+            0.08f, 0.16f, 0.42f
+    };
 
     // Batched 2D/3D-projected GL Quad locations & zero-GC client buffers
     private int uQuadTex, aQuadPos, aQuadUv, aQuadCol;
@@ -135,6 +144,12 @@ public final class VitaLauncherRenderer {
 
     public void setShowHomeLabels(boolean show) { this.showHomeLabels = show; }
 
+    public void setEnvironmentColors(float[] src9) {
+        if (src9 != null && src9.length >= 9) {
+            System.arraycopy(src9, 0, this.env9, 0, 9);
+        }
+    }
+
     public void syncSettingsVisuals(
             int wallpaperMode,
             int waveThemeLock,
@@ -192,6 +207,9 @@ public final class VitaLauncherRenderer {
         uOrbTilt = orbShader.getUniform("uTilt");
         uOrbUseQuat = orbShader.getUniform("uUseQuatUv");
         uOrbThemeGlow = orbShader.getUniform("uThemeGlow");
+        uOrbEnvTop = orbShader.getUniform("uEnvTop");
+        uOrbEnvMid = orbShader.getUniform("uEnvMid");
+        uOrbEnvBot = orbShader.getUniform("uEnvBot");
         uOrbPosR = orbShader.getUniformArray("uOrbPosR");
         uOrbUvRect = orbShader.getUniformArray("uOrbUvRect");
         uOrbAccentAlpha = orbShader.getUniformArray("uOrbAccentAlpha");
@@ -265,23 +283,10 @@ public final class VitaLauncherRenderer {
         GLES20.glDisable(GLES20.GL_CULL_FACE);
         GLES20.glDisable(GLES20.GL_BLEND);
 
-        float viewAspect = (float) viewportW / Math.max(1f, (float) viewportH);
-        float uSpan = 1f, vSpan = 1f;
-        if (customWallpaperAspect > viewAspect) {
-            uSpan = viewAspect / customWallpaperAspect;
-        } else {
-            vSpan = customWallpaperAspect / viewAspect;
-        }
-        uSpan *= 0.94f;
-        vSpan *= 0.94f;
-        float panX = Math.max(-0.025f, Math.min(0.025f, tiltX * 0.022f));
-        float panY = Math.max(-0.025f, Math.min(0.025f, tiltY * 0.022f));
-        float u0 = Math.max(0f, Math.min(1f - uSpan, 0.5f - uSpan * 0.5f + panX));
-        float v0 = Math.max(0f, Math.min(1f - vSpan, 0.5f - vSpan * 0.5f + panY));
-
+        // Zero-zoom full-screen stretched fill [0..1, 0..1] (no crop or parallax zoom-in!)
         quadCount = 0;
-        uvTmp[0] = u0; uvTmp[1] = v0; uvTmp[2] = uSpan; uvTmp[3] = vSpan;
-        emitQuad(0.5f, 0.5f, 1.0f, 1.0f, uvTmp, 0.92f, 0.93f, 0.96f, 1.0f);
+        uvTmp[0] = 0f; uvTmp[1] = 0f; uvTmp[2] = 1f; uvTmp[3] = 1f;
+        emitQuad(0.5f, 0.5f, 1.0f, 1.0f, uvTmp, 1.0f, 1.0f, 1.0f, 1.0f);
         flushQuadBatchWithTexture(customWallpaperTexId);
     }
 
@@ -347,6 +352,9 @@ public final class VitaLauncherRenderer {
                 curTheme[16] * 0.48f + curTheme[19] * 0.52f,
                 curTheme[17] * 0.48f + curTheme[20] * 0.52f
         );
+        GLES20.glUniform3f(uOrbEnvTop, env9[0], env9[1], env9[2]);
+        GLES20.glUniform3f(uOrbEnvMid, env9[3], env9[4], env9[5]);
+        GLES20.glUniform3f(uOrbEnvBot, env9[6], env9[7], env9[8]);
 
         int drawCalls = 0;
         orbBatch.bind(aOrbNormal, aOrbUv, aOrbInst);
@@ -404,10 +412,10 @@ public final class VitaLauncherRenderer {
             );
         }
 
-        // 3. Real 3D Luminous Rolling Marble INSIDE the Right-Edge 3D Crystal Glass Tube!
+        // 3. Real 3D Luminous Rolling Marble INSIDE the Ergonomic Crystal Glass Tube!
         if (uiFade > 0.05f && world.settingsProgress < 0.5f && batchCount < ShaderProgram.VITA_ORB_BATCH_MAX) {
             float halfSpin = world.tubeBallSpinRad * 0.5f;
-            float ballR = 0.024f * (1.0f + 0.18f * world.tubeGlow);
+            float ballR = 0.017f * (1.0f + 0.16f * world.tubeGlow);
             packNormOrbQuat(
                     batchCount++,
                     world.azRailCenterNormX, world.tubeBallNormY, 0.28f,
@@ -469,9 +477,9 @@ public final class VitaLauncherRenderer {
         float uiFade = 1.0f - Math.min(1.0f, world.pinchProgress * 1.4f);
         if (uiFade <= 0.01f) return 0;
 
-        chromeMesh.beginFrame(vpMatrix, camX, camY, cameraZ, curTheme);
+        chromeMesh.beginFrame(vpMatrix, camX, camY, cameraZ, curTheme, env9);
 
-        // A. Floating 3D Soft Drop Shadows behind Home orbs (z = -0.35 -> immediately shows 3D floating depth!)
+        // A. Floating 3D Soft Drop Shadows behind Home pebbles (z = -0.35 -> grounds real 3D height!)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(false);
         GLES20.glDisable(GLES20.GL_CULL_FACE);
@@ -481,12 +489,12 @@ public final class VitaLauncherRenderer {
             float a = world.orbAlpha[i] * uiFade;
             if (a < 0.08f) continue;
             normToWorld(world.orbNormX[i], world.orbNormY[i], -0.35f, worldTmp);
-            float wr = normRadiusToWorld(world.orbNormR[i] * 1.28f, -0.35f);
-            chromeMesh.drawDropShadow(worldTmp[0] + 0.03f, worldTmp[1] - 0.05f, -0.35f, wr, wr, 0.34f * a);
+            float wr = normRadiusToWorld(world.orbNormR[i] * 1.24f, -0.35f);
+            chromeMesh.drawDropShadow(worldTmp[0] + 0.03f, worldTmp[1] - 0.05f, -0.35f, wr * 1.07f, wr * 0.94f, 0.34f * a);
         }
         calls++;
 
-        // B. Solid 3D Beveled M3E Category Capsules (popping forward in +Z with 3D pitch on swipe!)
+        // B. Sleek Chamfered 3D Sony Vita Category Hardware Tiles (flat specular face + gleaming 45-deg bevel!)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(true);
         GLES20.glEnable(GLES20.GL_CULL_FACE);
@@ -499,21 +507,21 @@ public final class VitaLauncherRenderer {
             float d = Math.abs(world.categoryVisualPos - i);
             if (d > LauncherWorld.CATEGORY_COUNT * 0.5f) d = LauncherWorld.CATEGORY_COUNT - d;
             float active = Math.max(0f, Math.min(1f, 1.0f - d));
-            float r = CAT_R[i] * (1f - active) + 0.86f * active;
-            float g = CAT_G[i] * (1f - active) + 0.96f * active;
+            float r = CAT_R[i] * (1f - active) + 0.88f * active;
+            float g = CAT_G[i] * (1f - active) + 0.97f * active;
             float b = CAT_B[i] * (1f - active) + 1.00f * active;
-            float z = 0.20f + 0.24f * active;
+            float z = 0.20f + 0.22f * active;
             normToWorld(centersX[i], world.catBarNormY, z, worldTmp);
-            float hw = normRadiusToWorld(halfWs[i] * 0.96f, z);
-            float hh = normRadiusToWorld(world.catBarHalfH * (viewportH / (float) viewportW) * 0.94f, z);
-            float hd = hh * (0.72f + 0.35f * active);
-            float rotY = (centersX[i] - 0.46f) * -14f + (world.categoryVisualPos - world.categoryIndex) * 18f;
+            float hw = normRadiusToWorld(halfWs[i] * 0.95f, z);
+            float hh = normRadiusToWorld(world.catBarHalfH * (viewportH / (float) viewportW) * 0.88f, z);
+            float hd = hh * (0.46f + 0.22f * active);
+            float rotY = (centersX[i] - 0.46f) * -11f + (world.categoryVisualPos - world.categoryIndex) * 15f;
             chromeMesh.draw3DCapsule(
                     worldTmp[0], worldTmp[1], z,
                     hw, hh, hd,
-                    -6f * active, rotY,
+                    -4f * active, rotY,
                     r, g, b, 1.0f,
-                    0.95f, 0.45f + 0.55f * active
+                    0.92f, 0.45f + 0.55f * active
             );
             calls++;
         }
@@ -551,9 +559,9 @@ public final class VitaLauncherRenderer {
             float sh = normRadiusToWorld(world.orbitStartNormHalfH * (viewportH / (float) viewportW) * op * 1.15f, 0.98f * op);
             chromeMesh.draw3DCapsule(
                     worldTmp[0], worldTmp[1], 0.98f * op,
-                    sw, sh, sh * 0.82f,
-                    -8f, (float) Math.sin(waveTimeSec * 1.4f) * 6f,
-                    0.86f, 0.96f, 1.00f, 1.0f, 1.0f, 0.95f
+                    sw, sh, sh * 0.48f,
+                    -5f, (float) Math.sin(waveTimeSec * 1.4f) * 6f,
+                    0.86f, 0.96f, 1.00f, 1.0f, 0.95f, 0.95f
             );
             calls++;
 
@@ -579,44 +587,44 @@ public final class VitaLauncherRenderer {
             calls += draw3DSettingsDeckMeshes(world, waveTimeSec);
         }
 
-        // F. Real 3D Crystal Glass Cylinder Tube on Right Edge (drawn OVER the 3D marble inside it!)
+        // F. Sleek Ergonomic Crystal-Clear Optical 3D Glass Tube on Right Edge (zero milky haze!)
         if (world.settingsProgress < 0.5f) {
             float tubeCenterY = 0.5f * (world.azRailTopNorm + world.azRailBotNorm);
-            float tubeHalfHNorm = 0.5f * (world.azRailBotNorm - world.azRailTopNorm) + 0.024f;
+            float tubeHalfHNorm = 0.5f * (world.azRailBotNorm - world.azRailTopNorm) + 0.018f;
             float tubeZ = 0.28f;
             normToWorld(world.azRailCenterNormX, tubeCenterY, tubeZ, worldTmp);
-            float tubeRadW = normRadiusToWorld(0.036f, tubeZ);
+            float tubeRadW = normRadiusToWorld(0.022f, tubeZ);
             float tubeHalfHWorld = tubeHalfHNorm * 2.0f * worldHalfHAtZ0 * ((cameraZ - tubeZ) / Math.max(1f, cameraZ));
 
-            // Back inner wall then front specular Fresnel glass wall so reflections visibly glint OVER the inner marble!
+            // Ultra-clear smoked optical glass: crystal-transparent center + razor specular rim over the rolling marble!
             chromeMesh.drawGlassTubePass(
                     worldTmp[0], worldTmp[1], tubeZ,
                     tubeRadW, tubeHalfHWorld, tubeRadW,
-                    false, 0.14f, 0.36f, 0.72f, 0.55f * uiFade
+                    false, 0.05f, 0.14f, 0.28f, 0.26f * uiFade
             );
             chromeMesh.drawGlassTubePass(
                     worldTmp[0], worldTmp[1], tubeZ,
                     tubeRadW, tubeHalfHWorld, tubeRadW,
-                    true, 0.42f, 0.82f, 1.00f, 0.88f * uiFade
+                    true, 0.25f, 0.65f, 0.95f, 0.58f * uiFade
             );
             calls += 2;
 
-            // Floating 3D Beveled Letter Badge popping left of the glass tube while scrubbing or filtering!
+            // Sleek Chamfered 3D Letter Tile popping left of the glass tube while scrubbing or filtering!
             if (world.scrubberDropletSwell > 0.05f || world.tubeFilterActive) {
                 float sw = world.tubeFilterActive ? Math.max(0.88f, world.scrubberDropletSwell) : world.scrubberDropletSwell;
-                float badgeX = world.azRailCenterNormX - 0.088f * sw;
+                float badgeX = world.azRailCenterNormX - 0.082f * sw;
                 float badgeY = world.tubeBallNormY;
                 float badgeZ = 0.58f * sw;
                 normToWorld(badgeX, badgeY, badgeZ, worldTmp);
-                float br = normRadiusToWorld(0.040f * sw, badgeZ);
+                float br = normRadiusToWorld(0.036f * sw, badgeZ);
                 GLES20.glEnable(GLES20.GL_DEPTH_TEST);
                 GLES20.glDepthMask(true);
                 GLES20.glDisable(GLES20.GL_BLEND);
                 chromeMesh.draw3DCapsule(
                         worldTmp[0], worldTmp[1], badgeZ,
-                        br, br, br * 0.72f,
-                        0f, -18f,
-                        0.84f, 0.96f, 1.00f, 1.0f, 1.0f, 0.95f
+                        br, br, br * 0.48f,
+                        0f, -14f,
+                        0.88f, 0.97f, 1.00f, 1.0f, 0.95f, 0.95f
                 );
                 calls++;
             }
@@ -631,7 +639,7 @@ public final class VitaLauncherRenderer {
         int calls = 0;
         float sp = world.settingsProgress;
 
-        // Translucent 3D beveled sapphire glass backplate framing the 3D Settings Deck (z = 0.42)
+        // Sleek smoked-crystal chamfered 3D backplate framing the redesigned Settings Hub (z = 0.40)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(false);
         GLES20.glEnable(GLES20.GL_BLEND);
@@ -641,18 +649,18 @@ public final class VitaLauncherRenderer {
         );
         GLES20.glEnable(GLES20.GL_CULL_FACE);
         GLES20.glCullFace(GLES20.GL_BACK);
-        normToWorld(0.50f, 0.525f, 0.42f * sp, worldTmp);
-        float bw = normRadiusToWorld(0.455f * sp, 0.42f * sp);
-        float bh = 0.345f * 2f * worldHalfHAtZ0 * ((cameraZ - 0.42f * sp) / Math.max(1f, cameraZ)) * sp;
+        normToWorld(0.50f, 0.502f, 0.40f * sp, worldTmp);
+        float bw = normRadiusToWorld(0.425f * sp, 0.40f * sp);
+        float bh = 0.305f * 2f * worldHalfHAtZ0 * ((cameraZ - 0.40f * sp) / Math.max(1f, cameraZ)) * sp;
         chromeMesh.draw3DCapsule(
-                worldTmp[0], worldTmp[1], 0.42f * sp,
-                bw, bh, 0.08f,
+                worldTmp[0], worldTmp[1], 0.40f * sp,
+                bw, bh, 0.055f,
                 0f, 0f,
-                0.05f, 0.13f, 0.32f, 0.84f * sp, 0.55f, 0.75f
+                0.03f, 0.07f, 0.16f, 0.88f * sp, 0.70f, 0.85f
         );
         calls++;
 
-        // Solid 3D beveled capsules for every Settings action & toggle!
+        // Precision chamfered 3D Sony Vita hardware tiles (flat specular front + sharp beveled edges!)
         GLES20.glDepthMask(true);
         GLES20.glDisable(GLES20.GL_BLEND);
 
@@ -663,31 +671,33 @@ public final class VitaLauncherRenderer {
             }
             boolean active = isSettingControlActive(id);
             float r, g, b;
-            if (id == LauncherWorld.SET_POOL) {
-                r = 0.09f; g = 0.54f; b = 0.38f;
+            if (id == LauncherWorld.SET_CLOSE) {
+                r = 0.18f; g = 0.22f; b = 0.34f;
+            } else if (id == LauncherWorld.SET_POOL) {
+                r = 0.06f; g = 0.42f; b = 0.30f;
             } else if (id == LauncherWorld.SET_SANDBOX) {
-                r = 0.18f; g = 0.44f; b = 0.88f;
+                r = 0.10f; g = 0.32f; b = 0.68f;
             } else if (id == LauncherWorld.SET_PICK_HOME) {
-                r = 0.18f; g = 0.50f; b = 0.90f;
+                r = 0.10f; g = 0.34f; b = 0.66f;
             } else if (id == LauncherWorld.SET_DEFAULT_HOME && isDefaultHome) {
-                r = 0.12f; g = 0.62f; b = 0.36f;
+                r = 0.08f; g = 0.46f; b = 0.28f;
             } else if (active) {
-                r = 0.84f; g = 0.96f; b = 1.00f;
+                r = 0.84f; g = 0.95f; b = 1.00f;
             } else {
-                r = 0.11f; g = 0.24f; b = 0.52f;
+                r = 0.07f; g = 0.12f; b = 0.24f;
             }
 
-            float pressOff = (world.settingsPressedId == id) ? (-0.22f * world.settingsPressAnim) : 0f;
-            float z = (active ? 0.82f : 0.70f) * sp + pressOff;
+            float pressOff = (world.settingsPressedId == id) ? (-0.20f * world.settingsPressAnim) : 0f;
+            float z = (active ? 0.78f : 0.66f) * sp + pressOff;
             normToWorld(LauncherWorld.SET_CX[id], LauncherWorld.SET_CY[id], z, worldTmp);
-            float hw = normRadiusToWorld(LauncherWorld.SET_HW[id] * 0.96f * sp, z);
-            float hh = normRadiusToWorld(LauncherWorld.SET_HH[id] * (viewportH / (float) viewportW) * 0.94f * sp, z);
-            float rotY = (LauncherWorld.SET_CX[id] - 0.5f) * -10f;
+            float hw = normRadiusToWorld(LauncherWorld.SET_HW[id] * 0.95f * sp, z);
+            float hh = normRadiusToWorld(LauncherWorld.SET_HH[id] * (viewportH / (float) viewportW) * 0.88f * sp, z);
+            float rotY = (LauncherWorld.SET_CX[id] - 0.5f) * -7f;
             chromeMesh.draw3DCapsule(
                     worldTmp[0], worldTmp[1], z,
-                    hw, hh, hh * 0.72f,
-                    -4f, rotY,
-                    r, g, b, 1.0f, 0.95f, active ? 0.95f : 0.45f
+                    hw, hh, hh * 0.46f,
+                    -2.5f, rotY,
+                    r, g, b, 1.0f, 0.92f, active ? 0.95f : 0.42f
             );
             calls++;
         }
@@ -733,8 +743,8 @@ public final class VitaLauncherRenderer {
         packNormOrbQuat(0, sliderX, knobY, zHud, 0.032f, -1, knobArgb, ballsMoving ? 0.55f : 1.95f, 0f, 0f, 0f, 1f);
         drawVitaOrbBatch(1, orbPosR, orbUvRect, orbAccentAlpha, orbQuat, 0f, 0f, false, curTheme);
 
-        // 2. 3D beveled Home & SHOTS capsules + Cleared banner + 3D Crystal Glass Power Tube!
-        chromeMesh.beginFrame(vpMatrix, camX, camY, cameraZ, curTheme);
+        // 2. 3D chamfered Home & SHOTS tiles + Cleared banner + Crystal Glass Power Tube!
+        chromeMesh.beginFrame(vpMatrix, camX, camY, cameraZ, curTheme, env9);
         GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(true);
         GLES20.glEnable(GLES20.GL_CULL_FACE);
@@ -742,33 +752,33 @@ public final class VitaLauncherRenderer {
 
         normToWorld(0.17f, hudY, zHud, worldTmp);
         float hwHome = normRadiusToWorld(0.095f, zHud);
-        float hhHud = normRadiusToWorld(0.030f, zHud);
-        chromeMesh.draw3DCapsule(worldTmp[0], worldTmp[1], zHud, hwHome, hhHud, hhHud * 0.75f,
-                -5f, 8f, 0.14f, 0.34f, 0.68f, 1.0f, 0.95f, 0.75f);
+        float hhHud = normRadiusToWorld(0.028f, zHud);
+        chromeMesh.draw3DCapsule(worldTmp[0], worldTmp[1], zHud, hwHome, hhHud, hhHud * 0.48f,
+                -3f, 6f, 0.10f, 0.28f, 0.60f, 1.0f, 0.92f, 0.75f);
 
         normToWorld(0.80f, hudY, zHud, worldTmp);
         float hwShots = normRadiusToWorld(0.118f, zHud);
-        chromeMesh.draw3DCapsule(worldTmp[0], worldTmp[1], zHud, hwShots, hhHud, hhHud * 0.75f,
-                -5f, -8f, 0.28f, 0.14f, 0.08f, 1.0f, 0.90f, 0.65f);
+        chromeMesh.draw3DCapsule(worldTmp[0], worldTmp[1], zHud, hwShots, hhHud, hhHud * 0.48f,
+                -3f, -6f, 0.24f, 0.12f, 0.06f, 1.0f, 0.88f, 0.65f);
 
         if (cleared) {
             normToWorld(0.50f, 0.48f, 0.90f, worldTmp);
             float cw = normRadiusToWorld(0.24f, 0.90f);
-            float ch = normRadiusToWorld(0.052f, 0.90f);
-            chromeMesh.draw3DCapsule(worldTmp[0], worldTmp[1], 0.90f, cw, ch, ch * 0.72f,
-                    0f, 0f, 0.85f, 0.96f, 1.00f, 1.0f, 1.0f, 0.95f);
+            float ch = normRadiusToWorld(0.050f, 0.90f);
+            chromeMesh.draw3DCapsule(worldTmp[0], worldTmp[1], 0.90f, cw, ch, ch * 0.48f,
+                    0f, 0f, 0.86f, 0.96f, 1.00f, 1.0f, 1.0f, 0.95f);
         }
 
-        // Translucent 3D Crystal Glass Power Tube around the plunger marble
+        // Sleek Crystal-Clear 3D Glass Power Tube around the plunger marble
         normToWorld(sliderX, sliderY, zHud, worldTmp);
-        float tubeR = normRadiusToWorld(0.042f, zHud);
-        float tubeH = (sliderHalfH + 0.025f) * 2f * worldHalfHAtZ0 * ((cameraZ - zHud) / Math.max(1f, cameraZ));
+        float tubeR = normRadiusToWorld(0.032f, zHud);
+        float tubeH = (sliderHalfH + 0.022f) * 2f * worldHalfHAtZ0 * ((cameraZ - zHud) / Math.max(1f, cameraZ));
         chromeMesh.drawGlassTubePass(worldTmp[0], worldTmp[1], zHud, tubeR, tubeH, tubeR, false,
-                0.10f, 0.24f, 0.42f, ballsMoving ? 0.30f : 0.62f);
+                0.06f, 0.16f, 0.30f, ballsMoving ? 0.22f : 0.34f);
         chromeMesh.drawGlassTubePass(worldTmp[0], worldTmp[1], zHud, tubeR, tubeH, tubeR, true,
-                0.45f, 0.88f, 1.00f, ballsMoving ? 0.42f : 0.90f);
+                0.35f, 0.80f, 1.00f, ballsMoving ? 0.34f : 0.62f);
 
-        // 3. Perspective-locked 3D HUD Labels
+        // 3. True 3D Extruded Perspective-Locked HUD Labels
         GLES20.glDisable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(false);
         GLES20.glDisable(GLES20.GL_CULL_FACE);
@@ -778,24 +788,19 @@ public final class VitaLauncherRenderer {
                 GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA
         );
         quadCount = 0;
-        projectNormPoint(0.17f, hudY, zHud + hhHud * 0.8f, projNormTmp);
-        emitFixedLabel(GlLabelAtlas.FIXED_CAT_BASE, projNormTmp[0], projNormTmp[1], 0.022f, 0.92f, 0.98f, 1.0f, 0.98f);
-        projectNormPoint(0.765f, hudY, zHud + hhHud * 0.8f, projNormTmp);
-        emitFixedLabel(GlLabelAtlas.FIXED_SHOTS, projNormTmp[0], projNormTmp[1], 0.022f, 0.98f, 0.94f, 0.86f, 0.98f);
+        float textZ = zHud + hhHud * 0.55f;
+        emit3DExtrudedFixedLabel(GlLabelAtlas.FIXED_CAT_BASE, 0.17f, hudY, textZ, 0.021f, 0.94f, 0.99f, 1.0f, 0.98f);
+        emit3DExtrudedFixedLabel(GlLabelAtlas.FIXED_SHOTS, 0.765f, hudY, textZ, 0.021f, 0.98f, 0.94f, 0.86f, 0.98f);
         int tens = (shots / 10) % 10;
         int ones = shots % 10;
         if (shots >= 10) {
-            projectNormPoint(0.842f, hudY, zHud + hhHud * 0.8f, projNormTmp);
-            emitFixedLabel(GlLabelAtlas.FIXED_DIGIT_BASE + tens, projNormTmp[0], projNormTmp[1], 0.024f, 1f, 0.92f, 0.65f, 1f);
-            projectNormPoint(0.866f, hudY, zHud + hhHud * 0.8f, projNormTmp);
-            emitFixedLabel(GlLabelAtlas.FIXED_DIGIT_BASE + ones, projNormTmp[0], projNormTmp[1], 0.024f, 1f, 0.92f, 0.65f, 1f);
+            emit3DExtrudedFixedLabel(GlLabelAtlas.FIXED_DIGIT_BASE + tens, 0.842f, hudY, textZ, 0.023f, 1f, 0.92f, 0.65f, 1f);
+            emit3DExtrudedFixedLabel(GlLabelAtlas.FIXED_DIGIT_BASE + ones, 0.866f, hudY, textZ, 0.023f, 1f, 0.92f, 0.65f, 1f);
         } else {
-            projectNormPoint(0.852f, hudY, zHud + hhHud * 0.8f, projNormTmp);
-            emitFixedLabel(GlLabelAtlas.FIXED_DIGIT_BASE + ones, projNormTmp[0], projNormTmp[1], 0.024f, 1f, 0.92f, 0.65f, 1f);
+            emit3DExtrudedFixedLabel(GlLabelAtlas.FIXED_DIGIT_BASE + ones, 0.852f, hudY, textZ, 0.023f, 1f, 0.92f, 0.65f, 1f);
         }
         if (cleared) {
-            projectNormPoint(0.50f, 0.48f, 0.98f, projNormTmp);
-            emitFixedLabel(GlLabelAtlas.FIXED_CLEARED, projNormTmp[0], projNormTmp[1], 0.034f, 0.07f, 0.15f, 0.36f, 1f);
+            emit3DExtrudedFixedLabel(GlLabelAtlas.FIXED_CLEARED, 0.50f, 0.48f, 0.98f, 0.034f, 0.07f, 0.15f, 0.36f, 1f);
         }
         flushQuadBatch();
     }
@@ -813,73 +818,64 @@ public final class VitaLauncherRenderer {
         quadCount = 0;
         String[] labels = this.appLabels;
 
-        // 1. Category Bar titles projected onto the curved front face of each 3D capsule!
+        // 1. True 3D Extruded Category Bar titles floating cleanly on each chamfered tile!
         float[] centersX = world.getCategoryPillCentersX();
         for (int i = 0; i < LauncherWorld.CATEGORY_COUNT; i++) {
             float d = Math.abs(world.categoryVisualPos - i);
             if (d > LauncherWorld.CATEGORY_COUNT * 0.5f) d = LauncherWorld.CATEGORY_COUNT - d;
             float active = Math.max(0f, Math.min(1f, 1.0f - d));
-            float z = 0.28f + 0.26f * active;
-            projectNormPoint(centersX[i], world.catBarNormY, z, projNormTmp);
+            float z = 0.28f + 0.24f * active;
             float tr = 1.0f * (1f - active) + 0.06f * active;
             float tg = 1.0f * (1f - active) + 0.14f * active;
-            float tb = 1.0f * (1f - active) + 0.34f * active;
-            emitFixedLabel(GlLabelAtlas.FIXED_CAT_BASE + i, projNormTmp[0], projNormTmp[1], 0.021f, tr, tg, tb, fade);
+            float tb = 1.0f * (1f - active) + 0.32f * active;
+            emit3DExtrudedFixedLabel(GlLabelAtlas.FIXED_CAT_BASE + i, centersX[i], world.catBarNormY, z, 0.020f, tr, tg, tb, fade);
         }
 
         // Gear icon centered on top-right 3D Cyan Settings Orb
-        projectNormPoint(world.cornerOrbNormX, world.cornerOrbNormY, 0.44f, projNormTmp);
-        emitFixedLabel(GlLabelAtlas.FIXED_SYM_GEAR, projNormTmp[0], projNormTmp[1], 0.022f, 0.06f, 0.16f, 0.38f, fade);
+        emit3DExtrudedFixedLabel(GlLabelAtlas.FIXED_SYM_GEAR, world.cornerOrbNormX, world.cornerOrbNormY, 0.44f, 0.022f, 0.06f, 0.16f, 0.38f, fade);
 
-        // 2. Single-line PS Vita app labels projected cleanly beneath each 3D orb!
+        // 2. True 3D Extruded PS Vita app labels beneath each 3D pebble orb!
         if (showHomeLabels && world.pinchProgress < 0.25f && world.settingsProgress < 0.4f) {
             for (int i = 0; i < world.visibleOrbCount; i++) {
                 int appIdx = world.orbAppIdx[i];
                 if (appIdx < 0 || appIdx >= labels.length) continue;
                 float a = world.orbAlpha[i] * fade;
                 if (a < 0.08f) continue;
-                float labelY = world.orbNormY[i] + world.orbNormR[i] * world.aspect + 0.017f;
-                projectNormPoint(world.orbNormX[i], labelY, world.orbDepthZ[i] + 0.08f, projNormTmp);
-                emitDynamicLabel(labels[appIdx], projNormTmp[0], projNormTmp[1], 0.021f, 1f, 1f, 1f, a);
+                float labelY = world.orbNormY[i] + world.orbNormR[i] * world.aspect * 0.94f + 0.018f;
+                emit3DExtrudedDynamicLabel(labels[appIdx], world.orbNormX[i], labelY, world.orbDepthZ[i] + 0.14f, 0.021f, 1f, 1f, 1f, a);
             }
         }
 
-        // 3. Faint etched A-Z graduations along the 3D Glass Tube + bold active letter on the 3D badge!
+        // 3. Crisp 3D-extruded A-Z graduations along the ergonomic Glass Tube + bold active letter on the 3D tile!
         if (world.settingsProgress < 0.5f) {
-            float tickH = Math.min(0.019f, (world.azRailBotNorm - world.azRailTopNorm) / (LauncherWorld.AZ_TICK_COUNT * 0.96f));
+            float tickH = Math.min(0.016f, (world.azRailBotNorm - world.azRailTopNorm) / (LauncherWorld.AZ_TICK_COUNT * 0.94f));
             for (int t = 0; t < LauncherWorld.AZ_TICK_COUNT; t++) {
                 boolean isActiveTick = (world.scrubberActive && t == world.scrubberLetterIdx)
                         || (world.tubeFilterActive && t == world.tubeFilterLetterIdx);
                 float ty = world.getAzTickNormY(t);
-                projectNormPoint(world.azRailCenterNormX, ty, 0.36f, projNormTmp);
-                emitFixedLabel(
-                        GlLabelAtlas.FIXED_AZ_BASE + t,
-                        projNormTmp[0], projNormTmp[1], tickH,
-                        isActiveTick ? 0.06f : 0.82f,
-                        isActiveTick ? 0.16f : 0.92f,
-                        isActiveTick ? 0.38f : 1.0f,
-                        (isActiveTick ? 1.0f : 0.62f) * fade
-                );
+                if (isActiveTick) {
+                    emit3DExtrudedFixedLabel(GlLabelAtlas.FIXED_AZ_BASE + t, world.azRailCenterNormX, ty, 0.40f, tickH * 1.25f, 0.05f, 0.14f, 0.34f, fade);
+                } else {
+                    // Subtle dark backing + crisp bright etched tick so letters read over bright & dark wallpapers!
+                    projectNormPoint(world.azRailCenterNormX, ty + 0.0012f, 0.33f, projNormTmp);
+                    emitFixedLabel(GlLabelAtlas.FIXED_AZ_BASE + t, projNormTmp[0], projNormTmp[1], tickH, 0.02f, 0.05f, 0.12f, 0.52f * fade);
+                    projectNormPoint(world.azRailCenterNormX, ty, 0.36f, projNormTmp);
+                    emitFixedLabel(GlLabelAtlas.FIXED_AZ_BASE + t, projNormTmp[0], projNormTmp[1], tickH, 0.95f, 0.98f, 1.0f, 0.86f * fade);
+                }
             }
             if (world.scrubberDropletSwell > 0.15f || world.tubeFilterActive) {
                 float sw = world.tubeFilterActive ? Math.max(0.88f, world.scrubberDropletSwell) : world.scrubberDropletSwell;
                 int activeIdx = world.tubeFilterActive ? world.tubeFilterLetterIdx : world.scrubberLetterIdx;
-                float badgeX = world.azRailCenterNormX - 0.088f * sw;
-                projectNormPoint(badgeX, world.tubeBallNormY, 0.68f * sw, projNormTmp);
-                emitFixedLabel(
-                        GlLabelAtlas.FIXED_AZ_BASE + activeIdx,
-                        projNormTmp[0], projNormTmp[1], 0.032f * sw,
-                        0.06f, 0.14f, 0.34f, sw * fade
-                );
+                float badgeX = world.azRailCenterNormX - 0.082f * sw;
+                emit3DExtrudedFixedLabel(GlLabelAtlas.FIXED_AZ_BASE + activeIdx, badgeX, world.tubeBallNormY, 0.68f * sw, 0.030f * sw, 0.06f, 0.14f, 0.34f, sw * fade);
             }
         }
 
-        // 4. 3D LiveArea Orbit: embossed centered icon glyph on each 3D sub-orb + crisp label underneath + ▶ START!
+        // 4. 3D LiveArea Orbit: 3D extruded icon glyph on each sub-orb + crisp 3D label underneath + ▶ START!
         if (world.orbitProgress > 0.15f) {
             float op = world.orbitProgress;
-            projectNormPoint(world.orbitStartNormX, world.orbitStartNormY, 1.08f * op, projNormTmp);
-            emitFixedLabel(GlLabelAtlas.FIXED_START, projNormTmp[0], projNormTmp[1],
-                    0.023f * op, 0.06f, 0.14f, 0.34f, op);
+            emit3DExtrudedFixedLabel(GlLabelAtlas.FIXED_START, world.orbitStartNormX, world.orbitStartNormY, 1.08f * op,
+                    0.022f * op, 0.06f, 0.14f, 0.34f, op);
 
             int[] sysSyms = new int[]{
                     GlLabelAtlas.FIXED_SYM_STAR,
@@ -891,25 +887,30 @@ public final class VitaLauncherRenderer {
             for (int s = 0; s < world.orbitSubCount; s++) {
                 float sp = world.orbitSubProgress[s];
                 if (sp < 0.25f) continue;
-                // Bold icon centered right on the front dome of the 3D jewel sub-orb!
-                projectNormPoint(world.orbitSubNormX[s], world.orbitSubNormY[s], 1.12f, projNormTmp);
                 int sym = world.orbitIsSystemMode ? sysSyms[s % sysSyms.length] : GlLabelAtlas.FIXED_SYM_STAR;
-                emitFixedLabel(sym, projNormTmp[0], projNormTmp[1], 0.028f * Math.min(1f, sp), 1f, 1f, 1f, op * Math.min(1f, sp));
+                emit3DExtrudedFixedLabel(sym, world.orbitSubNormX[s], world.orbitSubNormY[s], 1.12f, 0.026f * Math.min(1f, sp), 1f, 1f, 1f, op * Math.min(1f, sp));
 
                 String txt = (subLabels != null && s < subLabels.length) ? subLabels[s] : null;
                 if (txt != null && !txt.isEmpty()) {
                     float ly = world.orbitSubNormY[s] + world.orbitSubNormR[s] * world.aspect + 0.017f;
-                    projectNormPoint(world.orbitSubNormX[s], ly, 1.02f, projNormTmp);
-                    emitDynamicLabel(txt, projNormTmp[0], projNormTmp[1], 0.019f, 1f, 1f, 1f, op * Math.min(1f, sp));
+                    emit3DExtrudedDynamicLabel(txt, world.orbitSubNormX[s], ly, 1.04f, 0.019f, 1f, 1f, 1f, op * Math.min(1f, sp));
                 }
             }
         }
 
-        // 5. 3D Floating Settings Deck Labels (projected cleanly onto the front face of every 3D capsule!)
+        // 5. Redesigned 3D Settings Hub Extruded Labels + Close Icon
         if (world.settingsProgress > 0.20f) {
             float sp = world.settingsProgress;
-            projectNormPoint(0.50f, 0.21f, 0.65f * sp, projNormTmp);
-            emitDynamicLabel("Vita3D 3D Settings", projNormTmp[0], projNormTmp[1], 0.026f * sp, 0.78f, 0.96f, 1.0f, sp);
+            emit3DExtrudedDynamicLabel("VITA3D SETTINGS", 0.44f, 0.238f, 0.72f * sp, 0.024f * sp, 0.86f, 0.97f, 1.0f, sp);
+
+            // Top-right 3D Close button glyph
+            float closePress = (world.settingsPressedId == LauncherWorld.SET_CLOSE) ? (-0.20f * world.settingsPressAnim) : 0f;
+            emit3DExtrudedFixedLabel(
+                    GlLabelAtlas.FIXED_SYM_DEL,
+                    LauncherWorld.SET_CX[LauncherWorld.SET_CLOSE],
+                    LauncherWorld.SET_CY[LauncherWorld.SET_CLOSE],
+                    0.78f * sp + closePress, 0.021f * sp, 0.94f, 0.98f, 1.0f, sp
+            );
 
             for (int id = 0; id < LauncherWorld.SET_TOTAL; id++) {
                 String txt = SETTINGS_LABELS[id];
@@ -917,25 +918,78 @@ public final class VitaLauncherRenderer {
                 boolean active = isSettingControlActive(id);
                 boolean darkInk = active && id != LauncherWorld.SET_POOL
                         && id != LauncherWorld.SET_SANDBOX
+                        && id != LauncherWorld.SET_PICK_HOME
                         && id != LauncherWorld.SET_DEFAULT_HOME;
                 if (id == LauncherWorld.SET_DEFAULT_HOME && isDefaultHome) {
                     txt = "Default Home";
                 }
-                float pressOff = (world.settingsPressedId == id) ? (-0.22f * world.settingsPressAnim) : 0f;
-                float z = (active ? 0.94f : 0.82f) * sp + pressOff;
-                projectNormPoint(LauncherWorld.SET_CX[id], LauncherWorld.SET_CY[id], z, projNormTmp);
-                float h = (id == LauncherWorld.SET_THEME_AUTO) ? 0.017f : 0.020f;
-                emitDynamicLabel(
-                        txt, projNormTmp[0], projNormTmp[1], h * sp,
-                        darkInk ? 0.06f : 1.0f,
-                        darkInk ? 0.14f : 1.0f,
-                        darkInk ? 0.34f : 1.0f,
+                float pressOff = (world.settingsPressedId == id) ? (-0.20f * world.settingsPressAnim) : 0f;
+                float z = (active ? 0.88f : 0.76f) * sp + pressOff;
+                float h = (id == LauncherWorld.SET_THEME_AUTO) ? 0.016f : 0.019f;
+                emit3DExtrudedDynamicLabel(
+                        txt, LauncherWorld.SET_CX[id], LauncherWorld.SET_CY[id], z, h * sp,
+                        darkInk ? 0.05f : 0.96f,
+                        darkInk ? 0.13f : 0.98f,
+                        darkInk ? 0.30f : 1.00f,
                         sp
                 );
             }
         }
 
         return flushQuadBatch();
+    }
+
+    /** True 3D extruded perspective-projected fixed label: deep back extrusion + mid bevel + crisp front face. */
+    private void emit3DExtrudedFixedLabel(
+            int fixedId, float normX, float normY, float wz,
+            float heightNorm, float r, float g, float b, float a
+    ) {
+        if (quadCount + 3 > MAX_QUADS) return;
+        labelAtlas.getFixedUv(fixedId, uvTmp, aspectTmp);
+        float wNorm = heightNorm * aspectTmp[0] * ((float) viewportH / (float) viewportW);
+        boolean darkInk = (r + g + b) < 1.1f;
+        // Layer 0: deep 3D extruded shadow wall behind the letters
+        projectNormPoint(normX, normY + 0.0018f, wz - 0.080f, projNormTmp);
+        if (darkInk) {
+            emitQuad(projNormTmp[0], projNormTmp[1], wNorm, heightNorm, uvTmp, 0.52f, 0.76f, 0.96f, a * 0.65f);
+        } else {
+            emitQuad(projNormTmp[0], projNormTmp[1], wNorm, heightNorm, uvTmp, 0.02f, 0.05f, 0.14f, a * 0.82f);
+        }
+        // Layer 1: mid 3D bevel extrusion slice
+        projectNormPoint(normX, normY + 0.0009f, wz - 0.040f, projNormTmp);
+        if (darkInk) {
+            emitQuad(projNormTmp[0], projNormTmp[1], wNorm, heightNorm, uvTmp, 0.24f, 0.42f, 0.68f, a * 0.78f);
+        } else {
+            emitQuad(projNormTmp[0], projNormTmp[1], wNorm, heightNorm, uvTmp, r * 0.30f, g * 0.40f, b * 0.56f, a * 0.88f);
+        }
+        // Layer 2: bright lit 3D front face
+        projectNormPoint(normX, normY, wz, projNormTmp);
+        emitQuad(projNormTmp[0], projNormTmp[1], wNorm, heightNorm, uvTmp, r, g, b, a);
+    }
+
+    /** True 3D extruded perspective-projected dynamic label: deep back extrusion + mid bevel + crisp front face. */
+    private void emit3DExtrudedDynamicLabel(
+            String text, float normX, float normY, float wz,
+            float heightNorm, float r, float g, float b, float a
+    ) {
+        if (quadCount + 3 > MAX_QUADS) return;
+        labelAtlas.getDynamicLabelUv(text, uvTmp, aspectTmp);
+        float wNorm = heightNorm * aspectTmp[0] * ((float) viewportH / (float) viewportW);
+        boolean darkInk = (r + g + b) < 1.1f;
+        projectNormPoint(normX, normY + 0.0018f, wz - 0.080f, projNormTmp);
+        if (darkInk) {
+            emitQuad(projNormTmp[0], projNormTmp[1], wNorm, heightNorm, uvTmp, 0.52f, 0.76f, 0.96f, a * 0.65f);
+        } else {
+            emitQuad(projNormTmp[0], projNormTmp[1], wNorm, heightNorm, uvTmp, 0.02f, 0.05f, 0.14f, a * 0.84f);
+        }
+        projectNormPoint(normX, normY + 0.0009f, wz - 0.040f, projNormTmp);
+        if (darkInk) {
+            emitQuad(projNormTmp[0], projNormTmp[1], wNorm, heightNorm, uvTmp, 0.24f, 0.42f, 0.68f, a * 0.78f);
+        } else {
+            emitQuad(projNormTmp[0], projNormTmp[1], wNorm, heightNorm, uvTmp, r * 0.30f, g * 0.40f, b * 0.56f, a * 0.88f);
+        }
+        projectNormPoint(normX, normY, wz, projNormTmp);
+        emitQuad(projNormTmp[0], projNormTmp[1], wNorm, heightNorm, uvTmp, r, g, b, a);
     }
 
     private void emitFixedLabel(int fixedId, float cx, float cy, float heightNorm, float r, float g, float b, float a) {

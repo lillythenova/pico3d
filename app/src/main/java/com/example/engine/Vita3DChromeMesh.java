@@ -21,6 +21,7 @@ public final class Vita3DChromeMesh {
 
     private ShaderProgram chromeShader;
     private int uVp, uModel, uCam, uBaseCol, uParams, uThemeGlow;
+    private int uEnvTop, uEnvMid, uEnvBot;
     private int aPos, aNormal;
 
     // 1. Unit 3D beveled pill/capsule (built around a stretched superellipsoid/stadium with real Z thickness!)
@@ -46,6 +47,9 @@ public final class Vita3DChromeMesh {
         uBaseCol = chromeShader.getUniform("uBaseColor");
         uParams = chromeShader.getUniform("uChromeParams");
         uThemeGlow = chromeShader.getUniform("uThemeGlow");
+        uEnvTop = chromeShader.getUniform("uEnvTop");
+        uEnvMid = chromeShader.getUniform("uEnvMid");
+        uEnvBot = chromeShader.getUniform("uEnvBot");
         aPos = chromeShader.getAttrib("aPos");
         aNormal = chromeShader.getAttrib("aNormal");
 
@@ -60,7 +64,7 @@ public final class Vita3DChromeMesh {
         return totalGpuBytes;
     }
 
-    public void beginFrame(float[] vpMatrix, float camX, float camY, float camZ, float[] curTheme) {
+    public void beginFrame(float[] vpMatrix, float camX, float camY, float camZ, float[] curTheme, float[] env9) {
         chromeShader.use();
         GLES20.glUniformMatrix4fv(uVp, 1, false, vpMatrix, 0);
         GLES20.glUniform3f(uCam, camX, camY, camZ);
@@ -69,6 +73,15 @@ public final class Vita3DChromeMesh {
                 curTheme[16] * 0.45f + curTheme[19] * 0.55f,
                 curTheme[17] * 0.45f + curTheme[20] * 0.55f
         );
+        if (env9 != null && env9.length >= 9) {
+            GLES20.glUniform3f(uEnvTop, env9[0], env9[1], env9[2]);
+            GLES20.glUniform3f(uEnvMid, env9[3], env9[4], env9[5]);
+            GLES20.glUniform3f(uEnvBot, env9[6], env9[7], env9[8]);
+        } else {
+            GLES20.glUniform3f(uEnvTop, curTheme[6], curTheme[7], curTheme[8]);
+            GLES20.glUniform3f(uEnvMid, curTheme[15], curTheme[16], curTheme[17]);
+            GLES20.glUniform3f(uEnvBot, curTheme[0], curTheme[1], curTheme[2]);
+        }
     }
 
     /**
@@ -194,48 +207,51 @@ public final class Vita3DChromeMesh {
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
     }
 
-    // Superellipsoid (pillowy beveled 3D capsule: flat front/back face with rich curved 3D bevel walls!)
+    // Crisp chamfered 3D Sony Vita hardware button: flat front/back face + gleaming 45-deg beveled rim + sleek side walls!
     private void buildPillMesh() {
-        int stacks = 12;
-        int slices = 24;
-        float e1 = 0.58f; // crisp rounded bevel along Z thickness
-        float e2 = 0.78f; // smooth stadium pill contour in XY
-        int vCount = (stacks + 1) * (slices + 1);
+        int segs = 32;
+        // 6 cross-section rings from back center -> back chamfer -> back rim -> front rim -> front chamfer -> front center
+        float[] ringScale = new float[]{ 0.0f, 0.86f, 1.00f, 1.00f, 0.86f, 0.0f };
+        float[] ringZ     = new float[]{ -1.00f, -1.00f, -0.58f, 0.58f, 1.00f, 1.00f };
+        float[] ringNz    = new float[]{ -1.00f, -0.92f, -0.25f, 0.25f, 0.92f, 1.00f };
+        float[] ringNr    = new float[]{  0.00f,  0.39f,  0.97f, 0.97f, 0.39f, 0.00f };
+
+        int rings = ringScale.length;
+        int vCount = rings * (segs + 1);
         float[] verts = new float[vCount * FLOATS_PER_VERT];
-        short[] idx = new short[stacks * slices * 6];
+        short[] idx = new short[(rings - 1) * segs * 6];
 
+        // Rounded-rectangle squircle contour (e = 0.42 gives sleek rounded-rect hardware tiles, NOT puffy eggs!)
+        float exp = 0.42f;
         int p = 0;
-        for (int i = 0; i <= stacks; i++) {
-            double phi = -Math.PI * 0.5 + Math.PI * i / stacks;
-            double cPhi = Math.cos(phi);
-            double sPhi = Math.sin(phi);
-            float z = signedPow(sPhi, e1);
-            float rXY = signedPow(cPhi, e1);
-            float nzBase = signedPow(sPhi, 2.0 - e1);
-            float nrBase = signedPow(cPhi, 2.0 - e1);
+        for (int r = 0; r < rings; r++) {
+            float sc = ringScale[r];
+            float z = ringZ[r];
+            float nz = ringNz[r];
+            float nr = ringNr[r];
+            for (int j = 0; j <= segs; j++) {
+                double th = 2.0 * Math.PI * j / segs;
+                double ct = Math.cos(th), st = Math.sin(th);
+                float sx = signedPow(ct, exp);
+                float sy = signedPow(st, exp);
+                float gLen = Math.max(1e-5f, (float) Math.hypot(sx, sy));
+                float gx = (sx / gLen) * nr;
+                float gy = (sy / gLen) * nr;
+                float nLen = Math.max(1e-5f, (float) Math.sqrt(gx * gx + gy * gy + nz * nz));
 
-            for (int j = 0; j <= slices; j++) {
-                double theta = 2.0 * Math.PI * j / slices;
-                double cTh = Math.cos(theta);
-                double sTh = Math.sin(theta);
-                float x = rXY * signedPow(cTh, e2);
-                float y = rXY * signedPow(sTh, e2);
-
-                float nx = nrBase * signedPow(cTh, 2.0 - e2);
-                float ny = nrBase * signedPow(sTh, 2.0 - e2);
-                float nz = nzBase;
-                float nLen = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
-                if (nLen < 1e-5f) { nx = 0f; ny = 0f; nz = (z >= 0 ? 1f : -1f); nLen = 1f; }
-
-                verts[p++] = x; verts[p++] = y; verts[p++] = z;
-                verts[p++] = nx / nLen; verts[p++] = ny / nLen; verts[p++] = nz / nLen;
+                verts[p++] = sx * sc;
+                verts[p++] = sy * sc;
+                verts[p++] = z;
+                verts[p++] = gx / nLen;
+                verts[p++] = gy / nLen;
+                verts[p++] = nz / nLen;
             }
         }
         int ix = 0;
-        for (int i = 0; i < stacks; i++) {
-            for (int j = 0; j < slices; j++) {
-                short a = (short) (i * (slices + 1) + j);
-                short b = (short) (a + slices + 1);
+        for (int r = 0; r < rings - 1; r++) {
+            for (int j = 0; j < segs; j++) {
+                short a = (short) (r * (segs + 1) + j);
+                short b = (short) (a + segs + 1);
                 short c = (short) (b + 1);
                 short d = (short) (a + 1);
                 idx[ix++] = a; idx[ix++] = d; idx[ix++] = c;

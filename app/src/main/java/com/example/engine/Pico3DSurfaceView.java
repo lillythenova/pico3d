@@ -417,6 +417,11 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         wakeEngine(false);
     }
 
+    public void setExternalEnvColors(float[] env9) {
+        renderer.setExternalEnvColors(env9);
+        if (isResumed) requestRender();
+    }
+
     public void enqueueAppIcon(String key, Drawable icon, boolean highPriority) {
         iconAtlas.enqueueIconRasterize(key, icon, highPriority);
         if (isResumed) {

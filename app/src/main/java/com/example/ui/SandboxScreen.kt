@@ -202,26 +202,6 @@ fun SandboxScreen(
             }
             TopStudioBar(
                 state = state,
-                onToggleBenchmark100 = {
-                    surfaceViewRef?.playUiClick(true)
-                    if (state.benchmarkMode && state.benchmarkTargetCount == com.example.engine.PhysicsWorld.BENCHMARK_SPHERE_COUNT) {
-                        viewModel.onExitBenchmark()
-                        surfaceViewRef?.exitBenchmark()
-                    } else {
-                        viewModel.onStartBenchmark100()
-                        surfaceViewRef?.startBenchmark100()
-                    }
-                },
-                onToggleBenchmark200 = {
-                    surfaceViewRef?.playUiClick(true)
-                    if (state.benchmarkMode && state.benchmarkTargetCount == com.example.engine.PhysicsWorld.BENCHMARK_200_COUNT) {
-                        viewModel.onExitBenchmark()
-                        surfaceViewRef?.exitBenchmark()
-                    } else {
-                        viewModel.onStartBenchmark200()
-                        surfaceViewRef?.startBenchmark200()
-                    }
-                },
                 onToggleWireframe = {
                     surfaceViewRef?.playUiClick(false)
                     val enabled = viewModel.toggleWireframe()
@@ -229,33 +209,9 @@ fun SandboxScreen(
                 }
             )
 
-            AnimatedVisibility(
-                visible = state.benchmarkMode,
-                enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
-                    slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { -it / 3 },
-                exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
-                    slideOutVertically(spring(stiffness = Spring.StiffnessMedium)) { -it / 3 }
-            ) {
-                BenchmarkTelemetryCard(
-                    state = state,
-                    onRunAgain = {
-                        surfaceViewRef?.playUiClick(true)
-                        val count = state.benchmarkTargetCount
-                        viewModel.onStartBenchmark(count)
-                        surfaceViewRef?.startBenchmark(count)
-                    },
-                    onExitBenchmark = {
-                        surfaceViewRef?.playUiClick(false)
-                        viewModel.onExitBenchmark()
-                        surfaceViewRef?.exitBenchmark()
-                    },
-                    modifier = Modifier.heightIn(max = panelMaxHeight)
-                )
-            }
-
             if (!isCompactLandscape) {
                 AnimatedVisibility(
-                    visible = state.isDebugVisible && !state.benchmarkMode,
+                    visible = state.isDebugVisible,
                     enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
                         slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { -it / 3 },
                     exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
@@ -269,7 +225,7 @@ fun SandboxScreen(
         // In horizontal compact landscape, dock Debug neatly at bottom-left so center viewport stays unobstructed
         if (isCompactLandscape) {
             AnimatedVisibility(
-                visible = state.isDebugVisible && !state.benchmarkMode,
+                visible = state.isDebugVisible,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .navigationBarsPadding()

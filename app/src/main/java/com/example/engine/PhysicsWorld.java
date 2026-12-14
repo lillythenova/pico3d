@@ -93,6 +93,7 @@ public final class PhysicsWorld {
     public float gravityScale = 1.0f;
     public float restitution = 0.76f;
     public float airDamping = 0.996f;
+    private float sandboxRadiusScale = 1.0f;
 
     // Physical spring-damper touch grab state (with off-center local grab lever arm)
     private int grabbedIndex = -1;
@@ -201,6 +202,10 @@ public final class PhysicsWorld {
     public void setRestitution(float bounce) {
         restitution = Math.max(0.15f, Math.min(0.98f, bounce));
         wake();
+    }
+
+    public void setSandboxRadiusScale(float scale) {
+        this.sandboxRadiusScale = Math.max(0.45f, Math.min(1.2f, scale));
     }
 
     public void resetSandbox(int count) {
@@ -314,7 +319,7 @@ public final class PhysicsWorld {
 
     private void addSandboxSphereInternal(int slot) {
         float[] radii = new float[]{0.42f, 0.39f, 0.37f, 0.43f, 0.40f};
-        float r = radii[slot % radii.length];
+        float r = radii[slot % radii.length] * sandboxRadiusScale;
         int material = slot % TextureManager.MATERIAL_COUNT;
 
         float angle = slot * 1.256637f + 0.35f;

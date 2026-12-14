@@ -1,11 +1,13 @@
 package com.example
 
+import android.app.WallpaperManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -464,10 +466,19 @@ class MainActivity : ComponentActivity() {
         glSurfaceView?.returnToHomeRoot()
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        applyZeroWallpaperZoom()
+    }
+
     override fun onResume() {
         super.onResume()
         isDefaultHomeState = appRepo.isDefaultHome()
         sync3DSettingsVisuals()
+        applyZeroWallpaperZoom()
+        if (wallpaperModeState == LauncherPrefs.WALLPAPER_SYSTEM) {
+            syncSystemWallpaperEnvColors()
+        }
         glSurfaceView?.resumeEngine()
         syncSensorOwner()
     }
@@ -535,11 +546,87 @@ class MainActivity : ComponentActivity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
             window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             rootLayout?.setBackgroundColor(Color.TRANSPARENT)
+            applyZeroWallpaperZoom()
+            syncSystemWallpaperEnvColors()
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
             window.setBackgroundDrawable(ColorDrawable(0xFF0A1438.toInt()))
             rootLayout?.setBackgroundColor(0xFF0A1438.toInt())
         }
+    }
+
+    /** Sets exact 1:1 screen wallpaper hints & zero parallax offset steps so system wallpaper doesn't zoom in. */
+    private fun applyZeroWallpaperZoom() {
+        val decor = window?.decorView ?: return
+        decor.post {
+            try {
+                val token = decor.windowToken ?: return@post
+                val wm = WallpaperManager.getInstance(this)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val b = windowManager.currentWindowMetrics.bounds
+                    if (b.width() > 0 && b.height() > 0) {
+                        wm.suggestDesiredDimensions(b.width(), b.height())
+                    }
+                } else {
+                    val dm = resources.displayMetrics
+                    if (dm.widthPixels > 0 && dm.heightPixels > 0) {
+                        wm.suggestDesiredDimensions(dm.widthPixels, dm.heightPixels)
+                    }
+                }
+                wm.setWallpaperOffsetSteps(0f, 0f)
+                wm.setWallpaperOffsets(token, 0.5f, 0.5f)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    /** Samples real Android system wallpaper palette (API 27+, zero permission) for live 3D orb reflections! */
+    private fun syncSystemWallpaperEnvColors() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return
+        try {
+            val wm = WallpaperManager.getInstance(this)
+            val cols = wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM) ?: return
+            val primary = cols.primaryColor
+            val secondary = cols.secondaryColor ?: primary
+            val tertiary = cols.tertiaryColor ?: secondary
+            val env9 = floatArrayOf(
+                primary.red(), primary.green(), primary.blue(),
+                secondary.red(), secondary.green(), secondary.blue(),
+                tertiary.red(), tertiary.green(), tertiary.blue()
+            )
+            glSurfaceView?.setExternalEnvColors(env9)
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** Samples top / mid / bottom average RGB strips from a custom photo for true 3D orb environment reflections. */
+    private fun sampleBitmapEnvColors(bmp: Bitmap): FloatArray {
+        val w = bmp.width.coerceAtLeast(1)
+        val h = bmp.height.coerceAtLeast(1)
+        val out = FloatArray(9)
+        val bandY = intArrayOf((h * 0.15f).toInt(), (h * 0.50f).toInt(), (h * 0.85f).toInt())
+        val stepX = (w / 16).coerceAtLeast(1)
+        for (band in 0 until 3) {
+            val y = bandY[band].coerceIn(0, h - 1)
+            var rs = 0f
+            var gs = 0f
+            var bs = 0f
+            var n = 0
+            var x = 0
+            while (x < w) {
+                val px = bmp.getPixel(x, y)
+                rs += Color.red(px) / 255f
+                gs += Color.green(px) / 255f
+                bs += Color.blue(px) / 255f
+                n++
+                x += stepX
+            }
+            val inv = 1f / n.coerceAtLeast(1)
+            out[band * 3] = rs * inv
+            out[band * 3 + 1] = gs * inv
+            out[band * 3 + 2] = bs * inv
+        }
+        return out
     }
 
     private fun customWallpaperFile(): File = File(filesDir, "vita_custom_wallpaper.jpg")
@@ -561,6 +648,8 @@ class MainActivity : ComponentActivity() {
                     BitmapFactory.decodeStream(it, null, opts)
                 } ?: return@execute
 
+                // Sample live 3-band environment reflection colors BEFORE handing bitmap to GL thread!
+                val env9 = sampleBitmapEnvColors(bmp)
                 // Persist compressed copy to filesDir so wallpaper survives reboots without URI grants
                 FileOutputStream(customWallpaperFile()).use { fos ->
                     bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
@@ -569,6 +658,7 @@ class MainActivity : ComponentActivity() {
                     wallpaperModeState = LauncherPrefs.WALLPAPER_CUSTOM_PHOTO
                     prefs.wallpaperMode = LauncherPrefs.WALLPAPER_CUSTOM_PHOTO
                     applyWallpaperWindowMode(LauncherPrefs.WALLPAPER_CUSTOM_PHOTO)
+                    glSurfaceView?.setExternalEnvColors(env9)
                     glSurfaceView?.setCustomWallpaperBitmap(bmp)
                     glSurfaceView?.setWallpaperMode(LauncherPrefs.WALLPAPER_CUSTOM_PHOTO)
                     sync3DSettingsVisuals()
@@ -668,6 +758,9 @@ class MainActivity : ComponentActivity() {
                 pinnedKeysState = prefs.getPinnedKeys().toSet()
                 setModal(LauncherModal.PICK_HOME_APPS)
             }
+            LauncherWorld.SET_CLOSE -> {
+                sv.close3DSettings()
+            }
         }
         sync3DSettingsVisuals()
     }
@@ -679,7 +772,9 @@ class MainActivity : ComponentActivity() {
                 if (!f.exists()) return@execute
                 val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
                 val bmp = BitmapFactory.decodeFile(f.absolutePath, opts) ?: return@execute
+                val env9 = sampleBitmapEnvColors(bmp)
                 runOnUiThread {
+                    glSurfaceView?.setExternalEnvColors(env9)
                     glSurfaceView?.setCustomWallpaperBitmap(bmp)
                 }
             } catch (_: Throwable) {

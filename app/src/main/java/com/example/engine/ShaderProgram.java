@@ -507,7 +507,7 @@ public final class ShaderProgram {
             "}\n";
 
     // =========================================================================
-    // 6. 3D PS VITA JEWEL APP ORBS & ROLLING BILLIARD BALLS (UP TO 16/CALL)
+    // 6. 3D PS VITA JEWEL PEBBLE ORBS & ROLLING BILLIARD BALLS (ENV REFLECTIONS!)
     // =========================================================================
     public static final String VITA_ORB_VERTEX_SHADER =
             "uniform mat4 uVpMatrix;\n" +
@@ -532,8 +532,12 @@ public final class ShaderProgram {
             "  int id = int(aInstanceId + 0.5);\n" +
             "  vec4 pr = uOrbPosR[id];\n" +
             "  vec4 q = uOrbQuat[id];\n" +
-            "  vec3 wNorm = normalize(qrot(q, aNormal));\n" +
-            "  vec3 wPos = pr.xyz + wNorm * pr.w;\n" +
+            // Authentic PS Vita LiveArea slightly-oval convex pebble-dome (NOT bloated circular beach ball!)
+            "  vec3 shapedPos = (uUseQuatUv < 0.5) ? vec3(aNormal.x * 1.07, aNormal.y * 0.94, aNormal.z * 0.56) : aNormal;\n" +
+            "  vec3 shapedN = (uUseQuatUv < 0.5) ? normalize(vec3(aNormal.x * 0.93, aNormal.y * 1.06, aNormal.z * 1.65)) : aNormal;\n" +
+            "  vec3 wOff = qrot(q, shapedPos) * pr.w;\n" +
+            "  vec3 wNorm = normalize(qrot(q, shapedN));\n" +
+            "  vec3 wPos = pr.xyz + wOff;\n" +
             "  gl_Position = uVpMatrix * vec4(wPos, 1.0);\n" +
             "  vWorldPos = wPos;\n" +
             "  vWorldNormal = wNorm;\n" +
@@ -549,6 +553,9 @@ public final class ShaderProgram {
             "uniform vec2 uTilt;\n" +
             "uniform mediump float uUseQuatUv;\n" +
             "uniform vec3 uThemeGlow;\n" +
+            "uniform vec3 uEnvTop;\n" +
+            "uniform vec3 uEnvMid;\n" +
+            "uniform vec3 uEnvBot;\n" +
             "varying mediump vec3 vWorldPos;\n" +
             "varying mediump vec3 vWorldNormal;\n" +
             "varying mediump vec3 vLocalNormal;\n" +
@@ -558,45 +565,58 @@ public final class ShaderProgram {
             "  vec3 N = normalize(vWorldNormal);\n" +
             "  vec3 V = normalize(uCameraPos - vWorldPos);\n" +
             "  float ndv = clamp(dot(N, V), 0.0, 1.0);\n" +
-            "  float fresnel = pow(1.0 - ndv, 2.7);\n" +
+            "  float fresnel = pow(1.0 - ndv, 2.5);\n" +
+            "  vec3 R = reflect(-V, N);\n" +
+            "  vec3 envRefl = (R.y >= 0.0) ? mix(uEnvMid, uEnvTop, clamp(R.y * 1.25, 0.0, 1.0)) : mix(uEnvMid, uEnvBot, clamp(-R.y * 1.25, 0.0, 1.0));\n" +
+            "  float envBand = exp(-pow((R.y - 0.12) * 3.8, 2.0));\n" +
+            "  envRefl += uThemeGlow * envBand * 0.42;\n" +
             "  vec3 accent = vAccentAlpha.rgb;\n" +
             "  float alphaFlag = vAccentAlpha.a;\n" +
             "  float focusBoost = smoothstep(1.3, 1.9, alphaFlag);\n" +
             "  float dimMask = clamp(alphaFlag, 0.25, 1.0);\n" +
             "  vec3 baseCol = accent;\n" +
-  "  if (vUvRect.z > 0.0) {\n" +
+            "  if (vUvRect.z > 0.0) {\n" +
             "    vec3 ln = normalize(vLocalNormal);\n" +
             "    if (uUseQuatUv < 0.5) {\n" +
-            "      vec2 domeUv = vec2(ln.x, -ln.y) * 0.55 + vec2(0.5) - uTilt * 0.025;\n" +
+            "      vec2 domeUv = vec2(ln.x, -ln.y) * 0.54 + vec2(0.5) - uTilt * 0.022;\n" +
             "      vec2 uv = vUvRect.xy + clamp(domeUv, 0.015, 0.985) * vUvRect.zw;\n" +
             "      vec3 texCol = texture2D(uAtlasTex, uv).rgb;\n" +
-            "      float faceMask = smoothstep(0.18, 0.54, max(ln.z, 0.0));\n" +
-            "      baseCol = mix(accent * 0.78, texCol, faceMask);\n" +
+            "      float faceMask = smoothstep(0.16, 0.48, max(ln.z, 0.0));\n" +
+            "      baseCol = mix(mix(accent, uEnvMid, 0.30) * 0.80, texCol, faceMask);\n" +
             "    } else {\n" +
             "      float pole = abs(ln.z);\n" +
-            "      float medMask = smoothstep(0.60, 0.70, pole);\n" +
-            "      vec2 medUv = vec2(ln.x * sign(ln.z + 0.0001), -ln.y) * 0.68 + vec2(0.5);\n" +
+            "      float medMask = smoothstep(0.58, 0.68, pole);\n" +
+            "      vec2 medUv = vec2(ln.x * sign(ln.z + 0.0001), -ln.y) * 0.66 + vec2(0.5);\n" +
             "      vec2 uv = vUvRect.xy + clamp(medUv, 0.02, 0.98) * vUvRect.zw;\n" +
             "      vec3 texCol = texture2D(uAtlasTex, uv).rgb;\n" +
-            "      float ring = smoothstep(0.56, 0.62, pole) * (1.0 - medMask);\n" +
-            "      baseCol = mix(accent * 0.88, texCol, medMask) + vec3(0.92, 0.96, 1.0) * ring * 0.55;\n" +
+            "      float ring = smoothstep(0.54, 0.60, pole) * (1.0 - medMask);\n" +
+            "      baseCol = mix(accent * 0.90, texCol, medMask) + vec3(0.95, 0.97, 1.0) * ring * 0.62;\n" +
             "    }\n" +
             "  } else {\n" +
-            "    float jewelCore = 0.65 + 0.45 * pow(ndv, 1.4);\n" +
-            "    baseCol = accent * jewelCore;\n" +
+            "    if (uUseQuatUv > 0.5 && accent.r > 0.90 && accent.g > 0.90) {\n" +
+            "      vec3 ln = abs(normalize(vLocalNormal));\n" +
+            "      float dotMask = smoothstep(0.965, 0.985, max(ln.x, max(ln.y, ln.z)));\n" +
+            "      baseCol = mix(accent, vec3(0.84, 0.12, 0.14), dotMask);\n" +
+            "    } else {\n" +
+            "      float jewelCore = 0.68 + 0.40 * pow(ndv, 1.3);\n" +
+            "      baseCol = accent * jewelCore;\n" +
+            "    }\n" +
             "  }\n" +
-            "  vec3 Lkey = normalize(vec3(-0.34 + uTilt.x * 0.25, 0.78 - uTilt.y * 0.18, 0.62));\n" +
+            "  vec3 Lkey = normalize(vec3(-0.32 + uTilt.x * 0.22, 0.78 - uTilt.y * 0.16, 0.68));\n" +
             "  vec3 Hkey = normalize(Lkey + V);\n" +
-            "  float diff = max(dot(N, Lkey), 0.0) * 0.42 + 0.62;\n" +
-            "  float specSharp = pow(max(dot(N, Hkey), 0.0), 42.0);\n" +
-            "  float topCrescent = smoothstep(0.22, 0.74, N.y + uTilt.y * 0.12) * smoothstep(0.32, 0.88, ndv) * (1.0 - smoothstep(0.72, 0.96, length(vec2(N.x * 0.9, (N.y - 0.52) * 1.65))));\n" +
-            "  float botCaustic = smoothstep(0.10, 0.88, -N.y) * smoothstep(0.10, 0.72, 1.0 - ndv);\n" +
-            "  vec3 col = baseCol * diff;\n" +
-            "  col += vec3(0.94, 0.98, 1.0) * (specSharp * 0.72 + topCrescent * 0.46);\n" +
-            "  col += mix(accent, uThemeGlow, 0.40) * botCaustic * 0.58;\n" +
-            "  vec3 rimTint = mix(mix(accent, vec3(0.62, 0.92, 1.0), 0.55), vec3(0.72, 0.97, 1.0), focusBoost);\n" +
-            "  col += rimTint * fresnel * (0.68 + 0.65 * focusBoost);\n" +
-            "  vec3 mutedAmbient = mix(uThemeGlow * 0.35, vec3(0.06, 0.14, 0.30), 0.55);\n" +
+            "  float diff = max(dot(N, Lkey), 0.0) * 0.36 + 0.66;\n" +
+            "  float specSharp = pow(max(dot(N, Hkey), 0.0), 64.0);\n" +
+            "  float specBroad = pow(max(dot(N, Hkey), 0.0), 14.0) * 0.22;\n" +
+            "  float topCrescent = smoothstep(0.24, 0.72, N.y + uTilt.y * 0.10) * smoothstep(0.28, 0.86, ndv) * (1.0 - smoothstep(0.68, 0.94, length(vec2(N.x * 0.85, (N.y - 0.54) * 1.75))));\n" +
+            "  float botCaustic = smoothstep(0.14, 0.88, -N.y) * smoothstep(0.12, 0.74, 1.0 - ndv);\n" +
+            "  vec3 envAmbient = mix(vec3(1.0), uEnvMid * 0.65 + vec3(0.55), 0.34);\n" +
+            "  vec3 col = baseCol * diff * envAmbient;\n" +
+            "  col = mix(col, envRefl, fresnel * 0.52);\n" +
+            "  col += vec3(0.96, 0.99, 1.0) * (specSharp * 0.86 + specBroad + topCrescent * 0.44);\n" +
+            "  col += mix(accent, uEnvBot, 0.50) * botCaustic * 0.52;\n" +
+            "  vec3 rimTint = mix(mix(envRefl, vec3(0.84, 0.96, 1.0), 0.45), vec3(0.75, 0.98, 1.0), focusBoost);\n" +
+            "  col += rimTint * fresnel * (0.48 + 0.62 * focusBoost);\n" +
+            "  vec3 mutedAmbient = mix(uEnvMid * 0.42, vec3(0.05, 0.10, 0.22), 0.55);\n" +
             "  col = mix(mutedAmbient, col, dimMask);\n" +
             "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);\n" +
             "}\n";
@@ -736,43 +756,42 @@ public final class ShaderProgram {
             "void main() {\n" +
             "  vec3 N = normalize(vWorldNormal);\n" +
             "  vec3 V = normalize(uCameraPos - vWorldPos);\n" +
-            "  vec3 L = normalize(vec3(-0.22, 0.28, 0.94));\n" +
+            "  vec3 L = normalize(vec3(-0.18, 0.22, 0.96));\n" +
             "  vec3 H = normalize(L + V);\n" +
             "  float ndl = max(dot(N, L), 0.0);\n" +
             "  float ndh = max(dot(N, H), 0.0);\n" +
             "  vec3 base = vColorMat.rgb;\n" +
             "  float matTag = vColorMat.a;\n" +
-            // Overhead warm billiard lamp spotlight + soft vignette
             "  vec2 pn = vWorldPos.xy / max(uPlayHalf, vec2(0.2));\n" +
-            "  float spot = 1.12 - 0.24 * clamp(dot(pn, pn) * 0.55, 0.0, 1.0);\n" +
+            "  float lampPool = exp(-(pn.x * pn.x * 1.15 + pn.y * pn.y * 0.55));\n" +
+            "  float spot = 0.78 + 0.44 * lampPool;\n" +
             "  float spec = 0.0;\n" +
             "  if (matTag < 0.20) {\n" +
-            // Woven teal-emerald billiard felt: cushion shadow AO + fine velvet nap
-            "    float edgeX = 1.0 - smoothstep(0.80, 1.02, abs(pn.x));\n" +
-            "    float edgeY = 1.0 - smoothstep(0.84, 1.02, abs(pn.y));\n" +
-            "    float ao = 0.68 + 0.32 * edgeX * edgeY;\n" +
-            "    float weave = 0.97 + 0.03 * sin(vWorldPos.x * 190.0) * sin(vWorldPos.y * 190.0);\n" +
-            "    base = base * ao * weave * spot;\n" +
-            "    spec = pow(ndh, 10.0) * 0.06;\n" +
+            "    float edgeX = 1.0 - smoothstep(0.76, 1.00, abs(pn.x));\n" +
+            "    float edgeY = 1.0 - smoothstep(0.80, 1.00, abs(pn.y));\n" +
+            "    float railAo = 0.56 + 0.44 * edgeX * edgeY;\n" +
+            "    float wool = 0.955 + 0.045 * sin(vWorldPos.x * 260.0 + vWorldPos.y * 85.0) * sin(vWorldPos.y * 230.0);\n" +
+            "    base = base * railAo * wool * spot;\n" +
+            "    spec = pow(ndh, 14.0) * 0.08 * lampPool;\n" +
             "  } else if (matTag < 0.55) {\n" +
-            // Hand-rubbed rosewood-mahogany rails & cue wood: subtle grain + satin lacquer
-            "    float grain = sin(vWorldPos.y * 26.0 + sin(vWorldPos.x * 18.0) * 2.4) * 0.5 + 0.5;\n" +
-            "    base = base * (0.86 + 0.22 * grain) * spot;\n" +
-            "    spec = pow(ndh, 34.0) * 0.42;\n" +
+            "    float g1 = sin(vWorldPos.y * 22.0 + sin(vWorldPos.x * 14.0) * 3.1);\n" +
+            "    float g2 = sin(vWorldPos.y * 58.0 + g1 * 2.2) * 0.5 + 0.5;\n" +
+            "    float grain = 0.72 + 0.34 * (g1 * 0.25 + 0.5) * (0.75 + 0.25 * g2);\n" +
+            "    base = base * grain * (0.85 + 0.28 * lampPool);\n" +
+            "    spec = pow(ndh, 52.0) * 0.62;\n" +
             "  } else if (matTag < 0.85) {\n" +
-            // Brushed warm brass pocket collars
-            "    base = base * (0.88 + 0.25 * ndl);\n" +
-            "    spec = pow(ndh, 48.0) * 0.85;\n" +
+            "    float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.5);\n" +
+            "    base = base * (0.82 + 0.36 * ndl + 0.28 * fres);\n" +
+            "    spec = pow(ndh, 64.0) * 0.96;\n" +
             "  } else {\n" +
-            // Pearl diamond sights & cue ferrule
-            "    spec = pow(ndh, 40.0) * 0.55;\n" +
+            "    spec = pow(ndh, 42.0) * 0.45;\n" +
             "  }\n" +
-            "  vec3 lit = base * (0.38 + 0.68 * ndl) + vec3(0.98, 0.96, 0.90) * spec;\n" +
+            "  vec3 lit = base * (0.34 + 0.74 * ndl) + vec3(1.0, 0.97, 0.90) * spec;\n" +
             "  gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);\n" +
             "}\n";
 
     // =========================================================================
-    // 10. TRUE 3D VITA CHROME (BEVELED 3D CAPSULES, GLASS TUBE, 3D ORBIT RINGS)
+    // 10. TRUE 3D VITA CHROME (CHAMFERED HARDWARE CAPSULES, OPTICAL GLASS TUBE, ORBIT RINGS)
     // =========================================================================
     public static final String VITA_3D_CHROME_VERTEX_SHADER =
             "uniform mat4 uVpMatrix;\n" +
@@ -794,57 +813,57 @@ public final class ShaderProgram {
             "precision mediump float;\n" +
             "uniform vec3 uCameraPos;\n" +
             "uniform vec4 uBaseColor;\n" +
-            "uniform vec4 uChromeParams;\n" + // x: 0=glossy acrylic pill, 1=clear glass tube, 2=glowing energy ring, 3=soft shadow; y=gloss; z=rimBoost; w=pulse
+            "uniform vec4 uChromeParams;\n" +
             "uniform vec3 uThemeGlow;\n" +
+            "uniform vec3 uEnvTop;\n" +
+            "uniform vec3 uEnvMid;\n" +
+            "uniform vec3 uEnvBot;\n" +
             "varying mediump vec3 vWorldPos;\n" +
             "varying mediump vec3 vWorldNormal;\n" +
             "varying mediump vec3 vLocalPos;\n" +
             "void main() {\n" +
             "  float mode = uChromeParams.x;\n" +
             "  if (mode > 2.5) {\n" +
-            // Soft 3D floating drop shadow disc behind orbs/pills
             "    float r2 = dot(vLocalPos.xy, vLocalPos.xy);\n" +
             "    if (r2 > 1.0) discard;\n" +
             "    float s = (1.0 - smoothstep(0.05, 1.0, r2));\n" +
-            "    gl_FragColor = vec4(0.01, 0.04, 0.14, s * s * uBaseColor.a);\n" +
+            "    gl_FragColor = vec4(0.01, 0.03, 0.10, s * s * uBaseColor.a);\n" +
             "    return;\n" +
             "  }\n" +
             "  vec3 N = normalize(vWorldNormal);\n" +
             "  vec3 V = normalize(uCameraPos - vWorldPos);\n" +
             "  float ndv = abs(dot(N, V));\n" +
-            "  float fresnel = pow(1.0 - clamp(ndv, 0.0, 1.0), 2.4);\n" +
-            "  vec3 L1 = normalize(vec3(-0.38, 0.78, 0.65));\n" +
-            "  vec3 L2 = normalize(vec3(0.55, -0.45, 0.70));\n" +
+            "  float fresnel = pow(1.0 - clamp(ndv, 0.0, 1.0), 2.8);\n" +
+            "  vec3 R = reflect(-V, N);\n" +
+            "  vec3 envRefl = (R.y >= 0.0) ? mix(uEnvMid, uEnvTop, clamp(R.y * 1.2, 0.0, 1.0)) : mix(uEnvMid, uEnvBot, clamp(-R.y * 1.2, 0.0, 1.0));\n" +
+            "  vec3 L1 = normalize(vec3(-0.34, 0.80, 0.66));\n" +
             "  vec3 H1 = normalize(L1 + V);\n" +
-            "  vec3 H2 = normalize(L2 + V);\n" +
-            "  float diff = max(dot(N, L1), 0.0) * 0.52 + 0.54;\n" +
-            "  float spec1 = pow(max(dot(N, H1), 0.0), 44.0);\n" +
-            "  float spec2 = pow(max(dot(N, H2), 0.0), 22.0);\n" +
+            "  float diff = max(dot(N, L1), 0.0) * 0.44 + 0.62;\n" +
+            "  float spec1 = pow(max(dot(N, H1), 0.0), 56.0);\n" +
             "  if (mode > 1.5) {\n" +
-            // Mode 2: 3D holographic glowing Orbit ring / energy strut
-            "    vec3 col = mix(uBaseColor.rgb, vec3(0.88, 0.98, 1.0), fresnel * 0.65 + spec1 * 0.5);\n" +
+            "    vec3 col = mix(uBaseColor.rgb, vec3(0.90, 0.99, 1.0), fresnel * 0.65 + spec1 * 0.5);\n" +
             "    float a = uBaseColor.a * (0.45 + 0.55 * fresnel + spec1 * 0.4);\n" +
             "    gl_FragColor = vec4(clamp(col, 0.0, 1.0), clamp(a, 0.0, 1.0));\n" +
             "    return;\n" +
             "  }\n" +
             "  if (mode > 0.5) {\n" +
-            // Mode 1: Real 3D Clear Crystal Glass Tube (transparent center so inner 3D marble shines through!)
-            "    float streakL = exp(-pow((N.x + 0.58) * 5.2, 2.0)) * 0.85;\n" +
-            "    float streakR = exp(-pow((N.x - 0.64) * 6.5, 2.0)) * 0.45;\n" +
-            "    float rim = fresnel * 0.92;\n" +
-            "    vec3 glassCol = mix(uBaseColor.rgb, vec3(0.82, 0.96, 1.0), clamp(rim * 0.65 + streakL * 0.85 + spec1 * 0.75, 0.0, 1.0));\n" +
-            "    glassCol += uThemeGlow * spec2 * 0.35;\n" +
-            "    float alpha = clamp(uBaseColor.a * (0.14 + rim * 0.72 + streakL * 0.55 + streakR * 0.30 + spec1 * 0.65), 0.0, 0.94);\n" +
+            // Ultra-clear optical smoked-crystal glass tube (crystal transparent center, thin sharp edge refraction, zero milky chalk!)
+            "    float edgeRim = pow(1.0 - clamp(ndv, 0.0, 1.0), 3.6);\n" +
+            "    float fineStreak = exp(-pow((N.x + 0.68) * 11.0, 2.0)) * 0.78;\n" +
+            "    vec3 tint = mix(vec3(0.03, 0.07, 0.16), envRefl * 0.45, 0.30);\n" +
+            "    vec3 glassCol = mix(tint, vec3(0.88, 0.97, 1.0), clamp(edgeRim * 0.82 + fineStreak + spec1 * 0.75, 0.0, 1.0));\n" +
+            "    float alpha = clamp(uBaseColor.a * (0.14 + edgeRim * 0.74 + fineStreak * 0.52 + spec1 * 0.52), 0.0, 0.78);\n" +
             "    gl_FragColor = vec4(clamp(glassCol, 0.0, 1.0), alpha);\n" +
             "    return;\n" +
             "  }\n" +
-            // Mode 0: Sculpted 3D glossy PS Vita × M3E beveled acrylic capsule / pill / bead
-            "  float topCrescent = smoothstep(0.18, 0.82, N.y) * smoothstep(0.20, 0.85, ndv) * uChromeParams.y;\n" +
-            "  float botCaustic = smoothstep(0.12, 0.88, -N.y) * 0.45;\n" +
+            // Crisp chamfered 3D Sony Vita hardware tile (flat specular front + bright angled bevels + live env reflection!)
+            "  float bevelMask = 1.0 - smoothstep(0.76, 0.97, abs(N.z));\n" +
+            "  float topBevel = smoothstep(0.25, 0.88, N.y) * bevelMask;\n" +
+            "  float botBevel = smoothstep(0.25, 0.88, -N.y) * bevelMask;\n" +
             "  vec3 col = uBaseColor.rgb * diff;\n" +
-            "  col += vec3(0.95, 0.99, 1.0) * (spec1 * 0.68 * uChromeParams.y + topCrescent * 0.36);\n" +
-            "  col += mix(uBaseColor.rgb, uThemeGlow, 0.45) * botCaustic * 0.48;\n" +
-            "  col += mix(uBaseColor.rgb, vec3(0.75, 0.97, 1.0), 0.65) * fresnel * (0.48 + 0.42 * uChromeParams.z);\n" +
+            "  col = mix(col, envRefl, (0.12 + fresnel * 0.42) * uChromeParams.y);\n" +
+            "  col += vec3(0.95, 0.99, 1.0) * (spec1 * 0.78 * uChromeParams.y + topBevel * 0.48);\n" +
+            "  col += mix(uBaseColor.rgb, uThemeGlow, 0.55) * botBevel * (0.35 + 0.55 * uChromeParams.z);\n" +
             "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), uBaseColor.a);\n" +
             "}\n";
 

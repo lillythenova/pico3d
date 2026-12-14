@@ -219,4 +219,26 @@ class LauncherWorldTest {
         assertEquals("Main grid should show exactly the 4 'M' apps", 4, w.visibleOrbCount)
         assertTrue("3D marble inside tube should physically roll", abs(w.tubeBallSpinRad) > 0.05f)
     }
+
+    @Test
+    fun glassTubeScroll_pitches3DOrbsInScrollDirection_andSitsInThumbZone() {
+        val w = buildWorldWithApps(10)
+        // Ergonomic portrait thumb zone (no top-bezel strain!)
+        assertTrue("Glass tube top should start in comfortable lower-mid zone (was ${w.azRailTopNorm})", w.azRailTopNorm >= 0.28f)
+        assertTrue("Glass tube bottom should sit clear of bottom gesture bar (was ${w.azRailBotNorm})", w.azRailBotNorm <= 0.88f)
+
+        // Slide DOWN along the right glass bar -> front of 3D orbs pitches DOWN (+qx -> -Y face normal)
+        val railX = w.azRailCenterNormX
+        w.onAzTouchMove(railX, w.azRailTopNorm + 0.05f)
+        w.onAzTouchMove(railX, w.azRailTopNorm + 0.25f)
+        repeat(6) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        val qxDown = w.orbQuat[0]
+        assertTrue("Sliding down must pitch 3D logos downward (qxDown=$qxDown)", qxDown > 0.06f)
+
+        // Slide UP along the right glass bar -> front of 3D orbs pitches UP (-qx -> +Y face normal)
+        w.onAzTouchMove(railX, w.azRailTopNorm + 0.04f)
+        repeat(6) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        val qxUp = w.orbQuat[0]
+        assertTrue("Sliding up must pitch 3D logos upward (qxUp=$qxUp)", qxUp < -0.04f)
+    }
 }

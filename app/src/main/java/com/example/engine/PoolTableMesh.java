@@ -7,22 +7,19 @@ import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 
 /**
- * Pure-Java 3D PS Vita Pool Table & Cue Stick Renderer.
- *
- * Builds an authentic 3D rosewood-mahogany billiard table with:
- * - Lit teal-emerald felt bed + crisp head-string & foot-spot markings
- * - Angled 3D vulcanized cushions broken cleanly at all 6 pocket jaws
- * - Beveled rosewood-mahogany outer rails + inlaid pearl diamond sights
- * - Brushed-brass pocket corner & side collars + deep recessed dark pocket wells
- * - Recessed rosewood potted-ball tray along the top rail
- * - 3D tapered maple-and-ebony cue stick (blue tip, ivory ferrule, maple shaft, ebony butt)
- * - Dashed cyan-white swept-circle ghost-ball aim guide
+ * Authentic Tournament-Grade 3D Pool Table Renderer (Pure-Java OpenGL ES 2.0):
+ * - Rich Simonis tournament emerald cloth with baulk head-string, kitchen "D" semicircle, spots & rack triangle
+ * - Tapered 45-deg / 15-deg angled vulcanized rubber cushions feeding cleanly into all 6 pocket jaws
+ * - Deep 3D recessed cylindrical pocket drop wells with dark stitched-leather collars & curved brass corner castings
+ * - Stepped rosewood-mahogany cabinet apron, crown molding rails, inlaid pearl diamond sights, & brass-trimmed ball-return rack
+ * - Grounded felt ball contact shadows + red pro-cup dots on rolling cue ball
+ * - 12-sided lathe-turned spliced maple-and-ebony 3D cue stick with cast felt shadow & dashed aim guide
  */
 public final class PoolTableMesh {
 
     private static final int FLOATS_PER_VERT = 10; // px, py, pz, nx, ny, nz, r, g, b, matTag
-    private static final int MAX_TABLE_TRIS = 1200;
-    private static final int MAX_CUE_TRIS = 96;
+    private static final int MAX_TABLE_TRIS = 2200;
+    private static final int MAX_CUE_TRIS = 180;
     private static final int MAX_AIM_VERTS = 160;
 
     private ShaderProgram tableShader;
@@ -44,7 +41,6 @@ public final class PoolTableMesh {
     private final FloatBuffer aimLineBuf;
     private final float[] aimGuideOut = new float[7];
 
-    // Scratch arrays for rendering rolling Pool app balls + cue ball + tray balls via VitaLauncherRenderer
     private final float[] ballPosR = new float[ShaderProgram.VITA_ORB_BATCH_MAX * 4];
     private final float[] ballUvRect = new float[ShaderProgram.VITA_ORB_BATCH_MAX * 4];
     private final float[] ballAccentAlpha = new float[ShaderProgram.VITA_ORB_BATCH_MAX * 4];
@@ -99,35 +95,39 @@ public final class PoolTableMesh {
         float hw = pool.playHalfW;
         float hh = pool.playHalfH;
         float r = pool.ballRadius;
-        float cushW = r * 0.72f;
-        float railW = r * 1.48f;
-        float cushH = r * 1.15f;
-        float railH = r * 1.45f;
-        float cornerGap = r * 2.05f;
-        float sideGap = r * 1.72f;
+        float cushW = r * 0.85f;
+        float railW = r * 1.65f;
+        float cushH = r * 1.18f;
+        float railH = r * 1.56f;
+        float cornerJaw = r * 2.10f;
+        float sideJaw = r * 1.75f;
+        float outW = hw + cushW + railW;
+        float outBot = -hh - cushW - railW;
+        float outTop = hh + cushW + railW * 2.15f;
+        float skirtZ = -r * 4.8f;
 
-        // 1. Main tournament emerald-green woven billiard felt bed (z = 0)
+        // 1. Tournament Simonis emerald-green slate bed (z = 0)
         addQuad(tableScratch,
-                -hw - cushW * 0.5f, -hh - cushW * 0.5f, 0f,
-                 hw + cushW * 0.5f, -hh - cushW * 0.5f, 0f,
-                 hw + cushW * 0.5f,  hh + cushW * 0.5f, 0f,
-                -hw - cushW * 0.5f,  hh + cushW * 0.5f, 0f,
-                0f, 0f, 1f, 0.04f, 0.42f, 0.25f, 0.05f);
+                -hw - cushW * 0.9f, -hh - cushW * 0.9f, 0f,
+                 hw + cushW * 0.9f, -hh - cushW * 0.9f, 0f,
+                 hw + cushW * 0.9f,  hh + cushW * 0.9f, 0f,
+                -hw - cushW * 0.9f,  hh + cushW * 0.9f, 0f,
+                0f, 0f, 1f, 0.04f, 0.44f, 0.25f, 0.05f);
 
-        // Tournament felt chalk markings: baulk head-string line, D-kitchen semicircle, center & foot spots!
+        // Crisp white felt markings: head-string baulk line, "D" kitchen arc, center/head/foot spots
         float hsY = pool.headSpotY;
         addQuad(tableScratch,
-                -hw + r * 0.15f, hsY - 0.006f, 0.002f,
-                 hw - r * 0.15f, hsY - 0.006f, 0.002f,
-                 hw - r * 0.15f, hsY + 0.006f, 0.002f,
-                -hw + r * 0.15f, hsY + 0.006f, 0.002f,
-                0f, 0f, 1f, 0.72f, 0.92f, 0.80f, 0.95f);
-        // "D" kitchen semicircle arc (16 segments behind head string)
+                -hw + r * 0.10f, hsY - 0.0055f, 0.002f,
+                 hw - r * 0.10f, hsY - 0.0055f, 0.002f,
+                 hw - r * 0.10f, hsY + 0.0055f, 0.002f,
+                -hw + r * 0.10f, hsY + 0.0055f, 0.002f,
+                0f, 0f, 1f, 0.78f, 0.94f, 0.84f, 0.95f);
+
         float dRad = hw * 0.34f;
-        float dThick = 0.008f;
-        for (int k = 0; k < 16; k++) {
-            float a0 = (float) (-Math.PI + (Math.PI * k / 16.0));
-            float a1 = (float) (-Math.PI + (Math.PI * (k + 1) / 16.0));
+        float dThick = 0.0065f;
+        for (int k = 0; k < 18; k++) {
+            float a0 = (float) (-Math.PI + (Math.PI * k / 18.0));
+            float a1 = (float) (-Math.PI + (Math.PI * (k + 1) / 18.0));
             float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
             float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
             addQuad(tableScratch,
@@ -135,96 +135,99 @@ public final class PoolTableMesh {
                     c0 * (dRad + dThick), hsY + s0 * (dRad + dThick), 0.002f,
                     c1 * (dRad + dThick), hsY + s1 * (dRad + dThick), 0.002f,
                     c1 * (dRad - dThick), hsY + s1 * (dRad - dThick), 0.002f,
-                    0f, 0f, 1f, 0.72f, 0.92f, 0.80f, 0.95f);
+                    0f, 0f, 1f, 0.78f, 0.94f, 0.84f, 0.95f);
         }
-        // Center spot, head spot & foot spot
-        addDisc(tableScratch, 0f, 0f, 0.003f, r * 0.14f, 10, 0.92f, 0.96f, 0.90f, 0.95f);
-        addDisc(tableScratch, 0f, hsY, 0.003f, r * 0.14f, 10, 0.92f, 0.96f, 0.90f, 0.95f);
-        addDisc(tableScratch, 0f, hh * 0.28f, 0.003f, r * 0.20f, 10, 0.92f, 0.96f, 0.90f, 0.95f);
+        addDisc(tableScratch, 0f, 0f, 0.003f, r * 0.13f, 10, 0.94f, 0.97f, 0.92f, 0.95f);
+        addDisc(tableScratch, 0f, hsY, 0.003f, r * 0.13f, 10, 0.94f, 0.97f, 0.92f, 0.95f);
+        addDisc(tableScratch, 0f, hh * 0.28f, 0.003f, r * 0.18f, 10, 0.94f, 0.97f, 0.92f, 0.95f);
 
-        // 2. Angled green vulcanized cushions (6 segments between pockets)
-        addCushionStrip(-hw - cushW, -hw, -hh + cornerGap, -sideGap, cushH, true);
-        addCushionStrip(-hw - cushW, -hw, sideGap, hh - cornerGap, cushH, true);
-        addCushionStrip(hw, hw + cushW, -hh + cornerGap, -sideGap, cushH, false);
-        addCushionStrip(hw, hw + cushW, sideGap, hh - cornerGap, cushH, false);
-        addHorizCushionStrip(-hw + cornerGap, hw - cornerGap, -hh - cushW, -hh, cushH, true);
-        addHorizCushionStrip(-hw + cornerGap, hw - cornerGap, hh, hh + cushW, cushH, false);
+        // 2. Real Tapered 3D Angled Cushion Bumpers with chamfered pocket jaw facings (6 cushions)
+        float jawTaper = r * 0.72f;
+        // Left cushions (bottom & top halves)
+        addTaperedVertCushion(-hw - cushW, -hw, -hh + cornerJaw, -sideJaw, cushH, jawTaper, r * 0.36f, true);
+        addTaperedVertCushion(-hw - cushW, -hw, sideJaw, hh - cornerJaw, cushH, r * 0.36f, jawTaper, true);
+        // Right cushions (bottom & top halves)
+        addTaperedVertCushion(hw, hw + cushW, -hh + cornerJaw, -sideJaw, cushH, jawTaper, r * 0.36f, false);
+        addTaperedVertCushion(hw, hw + cushW, sideJaw, hh - cornerJaw, cushH, r * 0.36f, jawTaper, false);
+        // Bottom & top cushions
+        addTaperedHorizCushion(-hw + cornerJaw, hw - cornerJaw, -hh - cushW, -hh, cushH, jawTaper, jawTaper, true);
+        addTaperedHorizCushion(-hw + cornerJaw, hw - cornerJaw, hh, hh + cushW, cushH, jawTaper, jawTaper, false);
 
-        // 3. Solid 3D Rosewood-Mahogany Table Cabinet Skirt & Beveled Rails + Top Ball Tray
-        float outW = hw + cushW + railW;
-        float outBot = -hh - cushW - railW;
-        float outTop = hh + cushW + railW * 2.05f;
-        float skirtZ = -r * 4.2f; // deep 3D wooden cabinet apron visible under 3D tilted camera!
+        // 3. Solid 3D Rosewood-Mahogany Table Cabinet Apron + Stepped Trim Lip
+        addQuad(tableScratch, -outW, outBot, skirtZ, outW, outBot, skirtZ, outW, outBot, 0f, -outW, outBot, 0f,
+                0f, -0.96f, 0.25f, 0.20f, 0.07f, 0.04f, 0.35f);
+        addQuad(tableScratch, -outW, outBot, skirtZ, -outW, outBot, 0f, -outW, outTop, 0f, -outW, outTop, skirtZ,
+                -0.96f, 0f, 0.25f, 0.18f, 0.06f, 0.04f, 0.35f);
+        addQuad(tableScratch, outW, outBot, 0f, outW, outBot, skirtZ, outW, outTop, skirtZ, outW, outTop, 0f,
+                0.96f, 0f, 0.25f, 0.22f, 0.08f, 0.05f, 0.35f);
+        addQuad(tableScratch, -outW, outTop, 0f, outW, outTop, 0f, outW, outTop, skirtZ, -outW, outTop, skirtZ,
+                0f, 0.96f, 0.25f, 0.22f, 0.08f, 0.05f, 0.35f);
+        // Brushed brass bottom cabinet molding band
+        addQuad(tableScratch, -outW - 0.01f, outBot - 0.01f, skirtZ, outW + 0.01f, outBot - 0.01f, skirtZ,
+                outW + 0.01f, outBot - 0.01f, skirtZ + r * 0.45f, -outW - 0.01f, outBot - 0.01f, skirtZ + r * 0.45f,
+                0f, -1f, 0.2f, 0.76f, 0.60f, 0.28f, 0.72f);
 
-        // Outer mahogany cabinet apron walls (bottom, left, right, top)
-        addQuad(tableScratch,
-                -outW, outBot, skirtZ, outW, outBot, skirtZ, outW, outBot, 0f, -outW, outBot, 0f,
-                0f, -0.95f, 0.30f, 0.22f, 0.08f, 0.05f, 0.35f);
-        addQuad(tableScratch,
-                -outW, outBot, skirtZ, -outW, outBot, 0f, -outW, outTop, 0f, -outW, outTop, skirtZ,
-                -0.95f, 0f, 0.30f, 0.20f, 0.07f, 0.05f, 0.35f);
-        addQuad(tableScratch,
-                outW, outBot, 0f, outW, outBot, skirtZ, outW, outTop, skirtZ, outW, outTop, 0f,
-                0.95f, 0f, 0.30f, 0.24f, 0.09f, 0.06f, 0.35f);
-        addQuad(tableScratch,
-                -outW, outTop, 0f, outW, outTop, 0f, outW, outTop, skirtZ, -outW, outTop, skirtZ,
-                0f, 0.95f, 0.30f, 0.24f, 0.09f, 0.06f, 0.35f);
+        // 4. Sculpted Multi-Bevel Rosewood Crown Rails (stopping cleanly at pocket openings!)
+        addCrownRail(-outW, -hw - cushW, outBot, outTop, railH, r * 0.20f);
+        addCrownRail(hw + cushW, outW, outBot, outTop, railH, r * 0.20f);
+        addCrownRail(-hw - cushW, hw + cushW, outBot, -hh - cushW, railH, r * 0.20f);
+        addCrownRail(-hw - cushW, hw + cushW, hh + cushW, outTop, railH, r * 0.20f);
 
-        // Left, right, bottom, top mahogany rails
-        addBeveledRail(-outW, -hw - cushW, outBot, outTop, railH);
-        addBeveledRail(hw + cushW, outW, outBot, outTop, railH);
-        addBeveledRail(-hw - cushW, hw + cushW, outBot, -hh - cushW, railH);
-        addBeveledRail(-hw - cushW, hw + cushW, hh + cushW, outTop, railH);
-
-        // 4. Recessed dark leather-lined potted-ball tray channel along top rail
-        float trayY0 = hh + cushW + railW * 0.52f;
-        float trayY1 = outTop - railW * 0.32f;
-        float trayX = hw - r * 0.55f;
+        // 5. Recessed Dark-Felt Ball-Return Channel along Top Apron with Brass Trim Lips
+        float trayY0 = hh + cushW + railW * 0.50f;
+        float trayY1 = outTop - railW * 0.34f;
+        float trayX = hw - r * 0.45f;
         addQuad(tableScratch,
-                -trayX, trayY0, railH + 0.005f,
-                 trayX, trayY0, railH + 0.005f,
-                 trayX, trayY1, railH + 0.005f,
-                -trayX, trayY1, railH + 0.005f,
-                0f, 0f, 1f, 0.07f, 0.03f, 0.02f, 0.35f);
-        // Brass trim lip around tray
+                -trayX, trayY0, railH + 0.006f,
+                 trayX, trayY0, railH + 0.006f,
+                 trayX, trayY1, railH + 0.006f,
+                -trayX, trayY1, railH + 0.006f,
+                0f, 0f, 1f, 0.05f, 0.03f, 0.02f, 0.35f);
         addQuad(tableScratch,
-                -trayX, trayY0 - 0.015f, railH + 0.009f,
-                 trayX, trayY0 - 0.015f, railH + 0.009f,
-                 trayX, trayY0, railH + 0.009f,
-                -trayX, trayY0, railH + 0.009f,
-                0f, 0f, 1f, 0.84f, 0.68f, 0.32f, 0.72f);
+                -trayX, trayY0 - 0.018f, railH + 0.012f,
+                 trayX, trayY0 - 0.018f, railH + 0.012f,
+                 trayX, trayY0, railH + 0.012f,
+                -trayX, trayY0, railH + 0.012f,
+                0f, 0f, 1f, 0.86f, 0.70f, 0.32f, 0.72f);
+        addQuad(tableScratch,
+                -trayX, trayY1, railH + 0.012f,
+                 trayX, trayY1, railH + 0.012f,
+                 trayX, trayY1 + 0.018f, railH + 0.012f,
+                -trayX, trayY1 + 0.018f, railH + 0.012f,
+                0f, 0f, 1f, 0.86f, 0.70f, 0.32f, 0.72f);
 
-        // 5. Inlaid mother-of-pearl diamond sights on all 4 rails
+        // 6. 18 Inlaid Mother-of-Pearl Tournament Diamond Sights
         float midRailX = hw + cushW + railW * 0.50f;
-        float dSz = r * 0.22f;
+        float dSz = r * 0.21f;
         for (int k = 1; k <= 3; k++) {
             float yPos = (hh * 0.25f) * k;
-            addDiamond(-midRailX,  yPos, railH + 0.010f, dSz);
-            addDiamond(-midRailX, -yPos, railH + 0.010f, dSz);
-            addDiamond( midRailX,  yPos, railH + 0.010f, dSz);
-            addDiamond( midRailX, -yPos, railH + 0.010f, dSz);
+            addDiamond(-midRailX,  yPos, railH + 0.012f, dSz);
+            addDiamond(-midRailX, -yPos, railH + 0.012f, dSz);
+            addDiamond( midRailX,  yPos, railH + 0.012f, dSz);
+            addDiamond( midRailX, -yPos, railH + 0.012f, dSz);
         }
         float midBotY = -hh - cushW - railW * 0.50f;
-        float midTopY =  hh + cushW + railW * 0.28f;
+        float midTopY =  hh + cushW + railW * 0.26f;
         for (int k = -1; k <= 1; k++) {
-            addDiamond(k * hw * 0.5f, midBotY, railH + 0.010f, dSz);
-            addDiamond(k * hw * 0.5f, midTopY, railH + 0.010f, dSz);
+            addDiamond(k * hw * 0.5f, midBotY, railH + 0.012f, dSz);
+            addDiamond(k * hw * 0.5f, midTopY, railH + 0.012f, dSz);
         }
 
-        // 6. Sculpted brushed-brass corner castings + dark leather pocket liners + recessed wells (6 pockets)
+        // 7. Real Deep 3D Recessed Cylindrical Pocket Wells + Stitched Leather Collars + Curved Brass Castings!
         for (int p = 0; p < PoolPhysics3D.POCKET_COUNT; p++) {
             float px = pool.pocketX[p];
             float py = pool.pocketY[p];
-            float pr = pool.pocketRadius[p];
-            // Outer brushed-brass casting collar
-            addRing(tableScratch, px, py, railH + 0.018f, pr * 0.86f, pr * 1.28f, 16,
-                    0.85f, 0.69f, 0.32f, 0.72f);
-            // Dark stitched-leather pocket liner lip
-            addRing(tableScratch, px, py, railH + 0.014f, pr * 0.72f, pr * 0.88f, 16,
-                    0.12f, 0.07f, 0.05f, 0.35f);
-            // Deep recessed shadow drop well
-            addDisc(tableScratch, px, py, 0.008f, pr * 0.84f, 16,
-                    0.01f, 0.02f, 0.03f, 0.05f);
+            float pr = pool.pocketRadius[p] * 0.90f;
+            // Deep recessed cylindrical drop shaft going down below the felt!
+            addPocketWellCylinder(px, py, pr * 0.92f, 0.010f, -r * 3.2f, 16);
+            // Pitch-black shadow bottom disc
+            addDisc(tableScratch, px, py, 0.008f, pr * 0.92f, 16, 0.01f, 0.01f, 0.02f, 0.05f);
+            // Raised stitched dark-leather pocket collar rim
+            addRing3D(px, py, railH + 0.015f, railH + 0.045f, pr * 0.88f, pr * 1.12f, 16,
+                    0.10f, 0.06f, 0.04f, 0.35f);
+            // Outer brushed-brass tournament pocket casting flange
+            addRing3D(px, py, railH + 0.016f, railH + 0.032f, pr * 1.10f, pr * 1.42f, 16,
+                    0.85f, 0.70f, 0.34f, 0.72f);
         }
 
         tableVertCount = buildCursor / FLOATS_PER_VERT;
@@ -236,10 +239,6 @@ public final class PoolTableMesh {
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
     }
 
-    /**
-     * Draws the complete 3D Pool scene: 3D table, rolling 3D Vita app billiard balls, cue ball,
-     * top-rail potted ball tray, 3D tapered cue stick, and dashed cyan-white aim guide.
-     */
     public int drawPoolScene(
             PoolPhysics3D pool,
             VitaLauncherRenderer launcherRenderer,
@@ -254,7 +253,7 @@ public final class PoolTableMesh {
         ensureGeometryBuilt(pool);
         int drawCalls = 0;
 
-        // 1. Draw 3D Rosewood + Brass + Tournament Felt Pool Table (Early-Z opaque)
+        // 1. Tournament 3D Pool Table (Early-Z opaque)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(true);
         GLES20.glDisable(GLES20.GL_CULL_FACE);
@@ -280,30 +279,30 @@ public final class PoolTableMesh {
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
         drawCalls++;
 
-        // 1B. Grounding soft ball contact shadows directly on the green felt (z = 0.006)
+        // 1B. Soft grounded contact shadows on the emerald felt beneath every ball
         if (chromeMesh != null) {
             GLES20.glEnable(GLES20.GL_BLEND);
             GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
             GLES20.glDepthMask(false);
-            chromeMesh.beginFrame(vpMatrix, camX, camY, cameraZ, curTheme);
-            float shR = pool.ballRadius * 1.18f;
+            chromeMesh.beginFrame(vpMatrix, camX, camY, cameraZ, curTheme, null);
+            float shR = pool.ballRadius * 1.24f;
             if (!pool.isCueBallScratched()) {
-                chromeMesh.drawDropShadow(pool.cueBall.x + 0.02f, pool.cueBall.y - 0.025f, 0.006f, shR, shR, 0.52f);
+                chromeMesh.drawDropShadow(pool.cueBall.x + 0.022f, pool.cueBall.y - 0.028f, 0.006f, shR, shR, 0.56f);
             }
             for (int i = 0; i < pool.getObjectBallCount(); i++) {
                 if (pool.isObjectBallPotted(i)) continue;
                 Body3D b = pool.getObjectBall(i);
-                chromeMesh.drawDropShadow(b.x + 0.02f, b.y - 0.025f, 0.006f, shR, shR, 0.52f);
+                chromeMesh.drawDropShadow(b.x + 0.022f, b.y - 0.028f, 0.006f, shR, shR, 0.56f);
             }
             GLES20.glDepthMask(true);
             GLES20.glDisable(GLES20.GL_BLEND);
             drawCalls++;
         }
 
-        // 2. Draw Cue Ball + Active Object Balls as rolling 3D Vita Billiard Spheres!
+        // 2. Cue Ball (with rolling red pro-cup dots!) + Active Object Balls
         int bCount = 0;
         if (!pool.isCueBallScratched()) {
-            packPoolBall(bCount++, pool.cueBall, -1, 0xFFF5F8FF, 1.0f);
+            packPoolBall(bCount++, pool.cueBall, -1, 0xFFF7F5EE, 1.0f);
         }
         int objN = pool.getObjectBallCount();
         for (int i = 0; i < objN && bCount < ShaderProgram.VITA_ORB_BATCH_MAX; i++) {
@@ -316,15 +315,15 @@ public final class PoolTableMesh {
                 bCount, ballPosR, ballUvRect, ballAccentAlpha, ballQuat, 0f, 0f, true, curTheme
         );
 
-        // 3. Draw Potted App Balls nestled neatly in the recessed top mahogany tray!
+        // 3. Potted App Balls lined neatly inside the top brass-trimmed mahogany ball-return rack
         int pottedN = pool.getPottedCount();
         if (pottedN > 0) {
             float r = pool.ballRadius;
-            float trayY = pool.playHalfH + r * 0.72f + r * 1.48f * 1.12f;
-            float trayZ = r * 1.45f + r * 0.42f;
-            float trayBallR = r * 0.72f;
-            float startX = -pool.playHalfW + r * 1.25f;
-            float stepX = trayBallR * 2.20f;
+            float trayY = pool.playHalfH + r * 0.85f + r * 1.65f * 1.15f;
+            float trayZ = r * 1.56f + r * 0.45f;
+            float trayBallR = r * 0.74f;
+            float startX = -pool.playHalfW + r * 1.15f;
+            float stepX = trayBallR * 2.18f;
             int pCount = 0;
             for (int i = 0; i < pottedN && pCount < ShaderProgram.VITA_ORB_BATCH_MAX; i++) {
                 int slot = pool.getPottedAtlasSlot(i);
@@ -349,12 +348,12 @@ public final class PoolTableMesh {
             );
         }
 
-        // 4. When ready to shoot (or mid strike lunge), draw dashed Aim Guide + 3D Tapered Cue Stick!
+        // 4. Aim guide + lathe-turned 12-sided spliced maple-and-ebony 3D Cue Stick!
         if (!pool.isCueBallScratched() && (pool.areAllBallsStopped() || pool.cueStrikeAnim > 0.05f)) {
             if (pool.areAllBallsStopped()) {
                 drawCalls += drawAimGuide(pool, vpMatrix);
             }
-            drawCalls += draw3DCueStick(pool, vpMatrix, cameraZ);
+            drawCalls += draw3DCueStick(pool, vpMatrix, camX, camY, cameraZ);
         }
 
         return drawCalls;
@@ -385,7 +384,6 @@ public final class PoolTableMesh {
         float z = pool.ballRadius * 0.55f;
 
         int v = 0;
-        // Dashed main sight line from cue ball to ghost ball
         float ox = pool.cueBall.x;
         float oy = pool.cueBall.y;
         float dx = gx - ox;
@@ -404,7 +402,6 @@ public final class PoolTableMesh {
             }
         }
 
-        // Ghost ball impact circle (16 segments)
         float gr = pool.ballRadius * 0.96f;
         for (int i = 0; i < 16 && v + 2 <= MAX_AIM_VERTS; i++) {
             float a0 = (float) (i * Math.PI * 2.0 / 16.0);
@@ -413,7 +410,6 @@ public final class PoolTableMesh {
             v = putAimVert(v, gx + (float) Math.cos(a1) * gr, gy + (float) Math.sin(a1) * gr, z);
         }
 
-        // Object ball deflection vector (or cushion reflection line)
         float defLen = hitBall ? (pool.ballRadius * 5.2f) : (pool.ballRadius * 3.0f);
         float startOff = hitBall ? (pool.ballRadius * 1.2f) : 0f;
         if (v + 2 <= MAX_AIM_VERTS) {
@@ -428,7 +424,7 @@ public final class PoolTableMesh {
 
         lineShader.use();
         GLES20.glUniformMatrix4fv(uLineMvp, 1, false, vpMatrix, 0);
-        GLES20.glUniform4f(uLineColor, hitBall ? 0.65f : 0.80f, 0.96f, 1.0f, 0.82f);
+        GLES20.glUniform4f(uLineColor, hitBall ? 0.80f : 0.92f, 0.98f, 1.0f, 0.84f);
 
         aimLineBuf.position(0);
         aimLineBuf.put(aimLineScratch, 0, v * 3);
@@ -448,11 +444,10 @@ public final class PoolTableMesh {
         return vIdx + 1;
     }
 
-    private int draw3DCueStick(PoolPhysics3D pool, float[] vpMatrix, float cameraZ) {
+    private int draw3DCueStick(PoolPhysics3D pool, float[] vpMatrix, float camX, float camY, float cameraZ) {
         buildCursor = 0;
         float dirX = (float) Math.cos(pool.cueAngle);
         float dirY = (float) Math.sin(pool.cueAngle);
-        // Side vector perpendicular to cue in XY plane
         float sideX = -dirY;
         float sideY = dirX;
 
@@ -460,25 +455,29 @@ public final class PoolTableMesh {
         float pullback = r * 1.45f + pool.powerPull * (r * 5.2f) - pool.cueStrikeAnim * (r * 0.95f);
         float tipDist = Math.max(r * 0.95f, pullback);
 
-        // 4 tapered segments: blue chalk tip -> ivory ferrule -> cream maple shaft -> dark ebony butt
+        // 6 authentic lathe-turned sections: chalked blue tip -> ivory ferrule -> maple shaft -> brass joint -> Irish linen grip -> ebony butt
         float[] dists = new float[]{
                 tipDist,
-                tipDist + r * 0.35f,
+                tipDist + r * 0.32f,
                 tipDist + r * 0.72f,
-                tipDist + r * 7.80f,
-                tipDist + r * 13.8f
+                tipDist + r * 6.80f,
+                tipDist + r * 7.25f,
+                tipDist + r * 11.4f,
+                tipDist + r * 14.5f
         };
-        float[] radii = new float[]{ r * 0.19f, r * 0.21f, r * 0.23f, r * 0.36f, r * 0.48f };
-        float[] zLift = new float[]{ r * 1.05f, r * 1.08f, r * 1.12f, r * 1.55f, r * 1.98f };
+        float[] radii = new float[]{ r * 0.18f, r * 0.20f, r * 0.22f, r * 0.34f, r * 0.35f, r * 0.44f, r * 0.49f };
+        float[] zLift = new float[]{ r * 1.05f, r * 1.08f, r * 1.12f, r * 1.48f, r * 1.51f, r * 1.82f, r * 2.08f };
         float[][] cols = new float[][]{
-                {0.18f, 0.56f, 0.88f, 0.95f}, // blue leather chalk tip
-                {0.94f, 0.92f, 0.86f, 0.95f}, // ivory ferrule
-                {0.92f, 0.80f, 0.58f, 0.35f}, // maple shaft
-                {0.16f, 0.08f, 0.07f, 0.35f}  // dark ebony handle
+                {0.15f, 0.48f, 0.82f, 0.95f}, // blue Master chalk tip
+                {0.96f, 0.94f, 0.88f, 0.95f}, // ivory ferrule
+                {0.93f, 0.82f, 0.62f, 0.35f}, // hard-rock maple shaft
+                {0.85f, 0.70f, 0.34f, 0.72f}, // brass joint collar
+                {0.10f, 0.09f, 0.10f, 0.05f}, // black Irish linen grip wrap
+                {0.24f, 0.09f, 0.06f, 0.35f}  // spliced rosewood/ebony butt
         };
 
-        int segs = 6;
-        for (int s = 0; s < 4; s++) {
+        int segs = 10;
+        for (int s = 0; s < 6; s++) {
             float d0 = dists[s], d1 = dists[s + 1];
             float r0 = radii[s], r1 = radii[s + 1];
             float z0 = zLift[s], z1 = zLift[s + 1];
@@ -516,7 +515,7 @@ public final class PoolTableMesh {
 
         tableShader.use();
         GLES20.glUniformMatrix4fv(uVp, 1, false, vpMatrix, 0);
-        GLES20.glUniform3f(uCam, 0f, 0f, cameraZ);
+        GLES20.glUniform3f(uCam, camX, camY, cameraZ);
         GLES20.glUniform2f(uPlayHalf, pool.playHalfW, pool.playHalfH);
 
         cueBuf.position(0);
@@ -540,50 +539,125 @@ public final class PoolTableMesh {
         return 1;
     }
 
-    // --- Geometry builders (zero GC, directly into static float scratch) ---
+    // --- Tournament 3D Geometry Builders ---
 
-    private void addCushionStrip(float x0, float x1, float y0, float y1, float h, boolean facesRight) {
-        // Top felt-wrapped cushion shelf
-        addQuad(tableScratch, x0, y0, h, x1, y0, h, x1, y1, h, x0, y1, h,
-                0f, 0f, 1f, 0.04f, 0.38f, 0.31f, 0.05f);
-        // Angled rubber nose face
-        float nx = facesRight ? 0.85f : -0.85f;
-        float edgeX = facesRight ? x1 : x0;
-        addQuad(tableScratch, edgeX, y0, 0f, edgeX, y0, h, edgeX, y1, h, edgeX, y1, 0f,
-                nx, 0f, 0.52f, 0.03f, 0.30f, 0.25f, 0.05f);
+    private void addTaperedVertCushion(float x0, float x1, float y0, float y1, float h,
+                                       float botTaper, float topTaper, boolean facesRight) {
+        float backX = facesRight ? x0 : x1;
+        float noseX = facesRight ? x1 : x0;
+        float ny0 = y0 + botTaper;
+        float ny1 = y1 - topTaper;
+        float nx = facesRight ? 0.88f : -0.88f;
+        // Top felt-wrapped cushion shelf (trapezoid tapering into pocket jaws!)
+        addQuad(tableScratch,
+                backX, y0, h, noseX, ny0, h, noseX, ny1, h, backX, y1, h,
+                0f, 0f, 1f, 0.04f, 0.39f, 0.22f, 0.05f);
+        // Angled rubber playing nose face
+        addQuad(tableScratch,
+                noseX, ny0, 0f, noseX, ny0, h, noseX, ny1, h, noseX, ny1, 0f,
+                nx, 0f, 0.48f, 0.03f, 0.31f, 0.17f, 0.05f);
+        // Bottom & top angled pocket-jaw facings!
+        addQuad(tableScratch,
+                backX, y0, 0f, noseX, ny0, 0f, noseX, ny0, h, backX, y0, h,
+                nx * 0.6f, -0.75f, 0.3f, 0.02f, 0.26f, 0.14f, 0.05f);
+        addQuad(tableScratch,
+                backX, y1, h, noseX, ny1, h, noseX, ny1, 0f, backX, y1, 0f,
+                nx * 0.6f, 0.75f, 0.3f, 0.02f, 0.26f, 0.14f, 0.05f);
     }
 
-    private void addHorizCushionStrip(float x0, float x1, float y0, float y1, float h, boolean facesUp) {
-        addQuad(tableScratch, x0, y0, h, x1, y0, h, x1, y1, h, x0, y1, h,
-                0f, 0f, 1f, 0.04f, 0.38f, 0.31f, 0.05f);
-        float ny = facesUp ? 0.85f : -0.85f;
-        float edgeY = facesUp ? y1 : y0;
-        addQuad(tableScratch, x0, edgeY, 0f, x1, edgeY, 0f, x1, edgeY, h, x0, edgeY, h,
-                0f, ny, 0.52f, 0.03f, 0.30f, 0.25f, 0.05f);
+    private void addTaperedHorizCushion(float x0, float x1, float y0, float y1, float h,
+                                        float leftTaper, float rightTaper, boolean facesUp) {
+        float backY = facesUp ? y0 : y1;
+        float noseY = facesUp ? y1 : y0;
+        float nx0 = x0 + leftTaper;
+        float nx1 = x1 - rightTaper;
+        float ny = facesUp ? 0.88f : -0.88f;
+        addQuad(tableScratch,
+                x0, backY, h, x1, backY, h, nx1, noseY, h, nx0, noseY, h,
+                0f, 0f, 1f, 0.04f, 0.39f, 0.22f, 0.05f);
+        addQuad(tableScratch,
+                nx0, noseY, 0f, nx1, noseY, 0f, nx1, noseY, h, nx0, noseY, h,
+                0f, ny, 0.48f, 0.03f, 0.31f, 0.17f, 0.05f);
+        addQuad(tableScratch,
+                x0, backY, 0f, nx0, noseY, 0f, nx0, noseY, h, x0, backY, h,
+                -0.75f, ny * 0.6f, 0.3f, 0.02f, 0.26f, 0.14f, 0.05f);
+        addQuad(tableScratch,
+                x1, backY, h, nx1, noseY, h, nx1, noseY, 0f, x1, backY, 0f,
+                0.75f, ny * 0.6f, 0.3f, 0.02f, 0.26f, 0.14f, 0.05f);
     }
 
-    private void addBeveledRail(float x0, float x1, float y0, float y1, float h) {
-        // Rich satin rosewood-mahogany top face
-        addQuad(tableScratch, x0, y0, h, x1, y0, h, x1, y1, h, x0, y1, h,
-                0f, 0f, 1f, 0.34f, 0.14f, 0.09f, 0.35f);
-        // Subtle bevel walls
-        addQuad(tableScratch, x0, y0, 0f, x1, y0, 0f, x1, y0, h, x0, y0, h,
-                0f, -0.85f, 0.52f, 0.24f, 0.09f, 0.06f, 0.35f);
-        addQuad(tableScratch, x0, y1, h, x1, y1, h, x1, y1, 0f, x0, y1, 0f,
-                0f, 0.85f, 0.52f, 0.28f, 0.11f, 0.07f, 0.35f);
-        addQuad(tableScratch, x0, y0, 0f, x0, y0, h, x0, y1, h, x0, y1, 0f,
-                -0.85f, 0f, 0.52f, 0.24f, 0.09f, 0.06f, 0.35f);
-        addQuad(tableScratch, x1, y0, h, x1, y0, 0f, x1, y1, 0f, x1, y1, h,
-                0.85f, 0f, 0.52f, 0.28f, 0.11f, 0.07f, 0.35f);
+    private void addCrownRail(float x0, float x1, float y0, float y1, float h, float bev) {
+        float ix0 = x0 + bev, ix1 = x1 - bev, iy0 = y0 + bev, iy1 = y1 - bev;
+        float hLow = h - bev * 0.85f;
+        // Polished mahogany top face
+        addQuad(tableScratch, ix0, iy0, h, ix1, iy0, h, ix1, iy1, h, ix0, iy1, h,
+                0f, 0f, 1f, 0.36f, 0.13f, 0.07f, 0.35f);
+        // 45-degree chamfered glossy crown bevels
+        addQuad(tableScratch, x0, y0, hLow, x1, y0, hLow, ix1, iy0, h, ix0, iy0, h,
+                0f, -0.70f, 0.70f, 0.30f, 0.11f, 0.06f, 0.35f);
+        addQuad(tableScratch, ix0, iy1, h, ix1, iy1, h, x1, y1, hLow, x0, y1, hLow,
+                0f, 0.70f, 0.70f, 0.33f, 0.12f, 0.07f, 0.35f);
+        addQuad(tableScratch, x0, y0, hLow, ix0, iy0, h, ix0, iy1, h, x0, y1, hLow,
+                -0.70f, 0f, 0.70f, 0.29f, 0.10f, 0.06f, 0.35f);
+        addQuad(tableScratch, ix1, iy0, h, x1, y0, hLow, x1, y1, hLow, ix1, iy1, h,
+                0.70f, 0f, 0.70f, 0.34f, 0.12f, 0.07f, 0.35f);
+        // Vertical sides
+        addQuad(tableScratch, x0, y0, 0f, x1, y0, 0f, x1, y0, hLow, x0, y0, hLow,
+                0f, -1f, 0f, 0.24f, 0.09f, 0.05f, 0.35f);
+        addQuad(tableScratch, x0, y1, hLow, x1, y1, hLow, x1, y1, 0f, x0, y1, 0f,
+                0f, 1f, 0f, 0.26f, 0.10f, 0.06f, 0.35f);
+        addQuad(tableScratch, x0, y0, 0f, x0, y0, hLow, x0, y1, hLow, x0, y1, 0f,
+                -1f, 0f, 0f, 0.24f, 0.09f, 0.05f, 0.35f);
+        addQuad(tableScratch, x1, y0, hLow, x1, y0, 0f, x1, y1, 0f, x1, y1, hLow,
+                1f, 0f, 0f, 0.27f, 0.10f, 0.06f, 0.35f);
+    }
+
+    private void addPocketWellCylinder(float cx, float cy, float r, float zTop, float zBot, int segs) {
+        for (int i = 0; i < segs; i++) {
+            float a0 = (float) (i * Math.PI * 2.0 / segs);
+            float a1 = (float) ((i + 1) * Math.PI * 2.0 / segs);
+            float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
+            float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
+            addQuad(tableScratch,
+                    cx + c0 * r, cy + s0 * r, zTop,
+                    cx + c1 * r, cy + s1 * r, zTop,
+                    cx + c1 * r, cy + s1 * r, zBot,
+                    cx + c0 * r, cy + s0 * r, zBot,
+                    -(c0 + c1) * 0.5f, -(s0 + s1) * 0.5f, 0.2f,
+                    0.02f, 0.02f, 0.03f, 0.05f);
+        }
+    }
+
+    private void addRing3D(float cx, float cy, float zBase, float zTop, float rIn, float rOut, int segs,
+                           float cr, float cg, float cb, float mat) {
+        float rMid = (rIn + rOut) * 0.5f;
+        for (int i = 0; i < segs; i++) {
+            float a0 = (float) (i * Math.PI * 2.0 / segs);
+            float a1 = (float) ((i + 1) * Math.PI * 2.0 / segs);
+            float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
+            float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
+            float mx = (c0 + c1) * 0.5f, my = (s0 + s1) * 0.5f;
+            // Inner bevel up to crest
+            addQuad(tableScratch,
+                    cx + c0 * rIn, cy + s0 * rIn, zBase,
+                    cx + c0 * rMid, cy + s0 * rMid, zTop,
+                    cx + c1 * rMid, cy + s1 * rMid, zTop,
+                    cx + c1 * rIn, cy + s1 * rIn, zBase,
+                    -mx * 0.45f, -my * 0.45f, 0.88f, cr, cg, cb, mat);
+            // Outer bevel down from crest
+            addQuad(tableScratch,
+                    cx + c0 * rMid, cy + s0 * rMid, zTop,
+                    cx + c0 * rOut, cy + s0 * rOut, zBase,
+                    cx + c1 * rOut, cy + s1 * rOut, zBase,
+                    cx + c1 * rMid, cy + s1 * rMid, zTop,
+                    mx * 0.45f, my * 0.45f, 0.88f, cr, cg, cb, mat);
+        }
     }
 
     private void addDiamond(float cx, float cy, float z, float s) {
         addQuad(tableScratch,
-                cx, cy - s, z,
-                cx + s * 0.7f, cy, z,
-                cx, cy + s, z,
-                cx - s * 0.7f, cy, z,
-                0f, 0f, 1f, 0.94f, 0.92f, 0.86f, 0.95f);
+                cx, cy - s, z, cx + s * 0.7f, cy, z, cx, cy + s, z, cx - s * 0.7f, cy, z,
+                0f, 0f, 1f, 0.95f, 0.93f, 0.86f, 0.95f);
     }
 
     private void addDisc(float[] dst, float cx, float cy, float z, float r, int segs,
@@ -595,22 +669,6 @@ public final class PoolTableMesh {
                     cx, cy, z,
                     cx + (float) Math.cos(a0) * r, cy + (float) Math.sin(a0) * r, z,
                     cx + (float) Math.cos(a1) * r, cy + (float) Math.sin(a1) * r, z,
-                    0f, 0f, 1f, cr, cg, cb, mat);
-        }
-    }
-
-    private void addRing(float[] dst, float cx, float cy, float z, float rIn, float rOut, int segs,
-                         float cr, float cg, float cb, float mat) {
-        for (int i = 0; i < segs; i++) {
-            float a0 = (float) (i * Math.PI * 2.0 / segs);
-            float a1 = (float) ((i + 1) * Math.PI * 2.0 / segs);
-            float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
-            float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
-            addQuad(dst,
-                    cx + c0 * rIn,  cy + s0 * rIn,  z,
-                    cx + c0 * rOut, cy + s0 * rOut, z,
-                    cx + c1 * rOut, cy + s1 * rOut, z,
-                    cx + c1 * rIn,  cy + s1 * rIn,  z,
                     0f, 0f, 1f, cr, cg, cb, mat);
         }
     }

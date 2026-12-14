@@ -112,40 +112,45 @@ public final class LauncherWorld {
     public static final int SET_TOGGLE_POOL_SFX = 18;
     public static final int SET_DEFAULT_HOME = 19;
     public static final int SET_PICK_HOME = 20;
-    public static final int SET_TOTAL = 21;
+    public static final int SET_CLOSE = 21;
+    public static final int SET_TOTAL = 22;
 
-    // 3D Settings Deck normalized layout geometry (cx, cy, halfW, halfH)
+    // 3D Settings Hub normalized layout geometry (cx, cy, halfW, halfH) — clean symmetric Vita hardware tiles
     public static final float[] SET_CX = new float[]{
-            0.29f, 0.71f,                                          // Pool, Physics Box
-            0.22f, 0.50f, 0.78f,                                   // Vita Wave, Phone Wall, Pick Photo
-            0.14f, 0.23f, 0.32f, 0.41f, 0.50f, 0.59f, 0.68f, 0.77f, 0.86f, // Auto + 8 theme jewels
-            0.22f, 0.50f, 0.78f,                                   // Sparkles, Labels, Tilt
-            0.29f, 0.71f,                                          // Haptics, Pool SFX
-            0.71f, 0.29f                                           // Set Home (19), Pick Home (20)
+            0.300f, 0.700f,                                                       // Pool, Physics Box
+            0.225f, 0.500f, 0.775f,                                               // Vita Wave, System, Photo
+            0.156f, 0.242f, 0.328f, 0.414f, 0.500f, 0.586f, 0.672f, 0.758f, 0.844f, // Auto + 8 theme jewels
+            0.225f, 0.500f, 0.775f,                                               // Sparkles, Labels, Tilt
+            0.300f, 0.700f,                                                       // Haptics, Pool SFX
+            0.700f, 0.300f,                                                       // Set Home (19), Pick Home (20)
+            0.855f                                                                // Close (21)
     };
     public static final float[] SET_CY = new float[]{
-            0.27f, 0.27f,
-            0.375f, 0.375f, 0.375f,
-            0.480f, 0.480f, 0.480f, 0.480f, 0.480f, 0.480f, 0.480f, 0.480f, 0.480f,
-            0.590f, 0.590f, 0.590f,
-            0.680f, 0.680f,
-            0.775f, 0.775f
+            0.312f, 0.312f,
+            0.402f, 0.402f, 0.402f,
+            0.488f, 0.488f, 0.488f, 0.488f, 0.488f, 0.488f, 0.488f, 0.488f, 0.488f,
+            0.578f, 0.578f, 0.578f,
+            0.662f, 0.662f,
+            0.748f, 0.748f,
+            0.238f
     };
     public static final float[] SET_HW = new float[]{
-            0.185f, 0.185f,
-            0.125f, 0.125f, 0.125f,
-            0.042f, 0.036f, 0.036f, 0.036f, 0.036f, 0.036f, 0.036f, 0.036f, 0.036f,
-            0.125f, 0.125f, 0.125f,
-            0.185f, 0.185f,
-            0.185f, 0.185f
+            0.178f, 0.178f,
+            0.120f, 0.120f, 0.120f,
+            0.040f, 0.035f, 0.035f, 0.035f, 0.035f, 0.035f, 0.035f, 0.035f, 0.035f,
+            0.120f, 0.120f, 0.120f,
+            0.178f, 0.178f,
+            0.178f, 0.178f,
+            0.042f
     };
     public static final float[] SET_HH = new float[]{
-            0.033f, 0.033f,
-            0.027f, 0.027f, 0.027f,
-            0.024f, 0.024f, 0.024f, 0.024f, 0.024f, 0.024f, 0.024f, 0.024f, 0.024f,
-            0.027f, 0.027f, 0.027f,
-            0.028f, 0.028f,
-            0.030f, 0.030f
+            0.030f, 0.030f,
+            0.026f, 0.026f, 0.026f,
+            0.022f, 0.022f, 0.022f, 0.022f, 0.022f, 0.022f, 0.022f, 0.022f, 0.022f,
+            0.025f, 0.025f, 0.025f,
+            0.026f, 0.026f,
+            0.027f, 0.027f,
+            0.022f
     };
 
     // Visible 3D honeycomb orb snapshot arrays (read directly by VitaLauncherRenderer!)
@@ -182,13 +187,15 @@ public final class LauncherWorld {
     public float waveParallaxX = 0f;
     public float waveTimePulse = 0f;
 
-    // 3D Glass Tube A-Z in-grid filter + rolling 3D marble inside the tube
+    // 3D Glass Tube A-Z in-grid filter + rolling 3D marble inside the tube + directional scroll pitching
     public boolean tubeFilterActive = false;
     public int tubeFilterLetterIdx = 0;
-    public float tubeBallNormY = 0.22f;
+    public float tubeBallNormY = 0.34f;
     public float tubeBallVelY = 0f;
     public float tubeBallSpinRad = 0f;
     public float tubeGlow = 0f;
+    private float lastAzTouchY = 0.5f;
+    private float scrollPitchDrive = 0f; // >0 pitches logos downward (scrolling down), <0 pitches upward!
 
     // 3D Floating Settings Deck state
     public boolean settingsOpen = false;
@@ -287,11 +294,12 @@ public final class LauncherWorld {
 
         gridTopNorm = catBarNormY + catBarHalfH + (landscape ? 0.040f : 0.028f);
         gridBotNorm = 1.0f - bottomInsetNorm - (landscape ? 0.055f : 0.038f);
-        gridLeftNorm = landscape ? 0.08f : 0.068f;
-        azRailLeftNorm = landscape ? 0.925f : 0.905f;
+        gridLeftNorm = landscape ? 0.08f : 0.064f;
+        // Ergonomic lower-middle thumb sweet spot for the right 3D glass bar (zero top-bezel thumb strain!)
+        azRailLeftNorm = landscape ? 0.928f : 0.916f;
         azRailCenterNormX = 0.5f * (azRailLeftNorm + 0.992f);
-        azRailTopNorm = gridTopNorm + 0.015f;
-        azRailBotNorm = gridBotNorm - 0.015f;
+        azRailTopNorm = landscape ? (gridTopNorm + 0.030f) : Math.max(gridTopNorm + 0.145f, 0.305f);
+        azRailBotNorm = landscape ? (gridBotNorm - 0.030f) : Math.min(gridBotNorm - 0.055f, 0.855f);
 
         float availW = (azRailLeftNorm - 0.025f) - gridLeftNorm;
         float availH = gridBotNorm - gridTopNorm;
@@ -505,6 +513,7 @@ public final class LauncherWorld {
     public void onVerticalDrag(float deltaNormY) {
         if (orbitOpen || scrubberActive || poolActive) return;
         vertDragging = true;
+        scrollPitchDrive = clamp(scrollPitchDrive + deltaNormY * 5.2f, -0.62f, 0.62f);
         if (pageIndex == 0 && pageVisualPos <= 0.02f && deltaNormY > 0f) {
             // Pulling down past Page 1 -> Pull-Down Search Island
             pullSearchProgress = clamp(pullSearchProgress + deltaNormY * 1.8f, 0f, 1.5f);
@@ -707,9 +716,9 @@ public final class LauncherWorld {
     // --- Right-Edge Niagara A-Z Rail (Two-Zone + Lift-to-Keep-Open) ---
 
     public boolean isInsideAzRail(float normX, float normY) {
-        return normX >= (azRailLeftNorm - 0.015f)
-                && normY >= (azRailTopNorm - 0.02f)
-                && normY <= (azRailBotNorm + 0.02f);
+        return normX >= (azRailLeftNorm - 0.020f)
+                && normY >= (azRailTopNorm - 0.025f)
+                && normY <= (azRailBotNorm + 0.025f);
     }
 
     public float getAzTickNormY(int tickIdx) {
@@ -732,6 +741,24 @@ public final class LauncherWorld {
         settledTimerSec = 0f;
 
         float lockThresholdX = azRailLeftNorm - 0.075f;
+        if (wasActive) {
+            float dySlide = normY - lastAzTouchY;
+            // Sliding downwards (+dy) pitches 3D app logos DOWN; sliding upwards (-dy) pitches them UP!
+            if (Math.abs(dySlide) > 0.0005f) {
+                if (dySlide * scrollPitchDrive < 0f) {
+                    scrollPitchDrive = 0f; // Instant crisp reversal when switching scroll direction!
+                }
+                scrollPitchDrive = clamp(scrollPitchDrive + dySlide * 11.5f, -0.68f, 0.68f);
+                for (int i = 0; i < ORBS_PER_PAGE; i++) {
+                    if (dySlide * slotRotVelX[i] < 0f) {
+                        slotRotVelX[i] *= 0.2f;
+                    }
+                    slotRotVelX[i] += clamp(dySlide * 48.0f, -5.5f, 5.5f);
+                }
+            }
+        }
+        lastAzTouchY = normY;
+
         if (!wasActive || (!scrubberLetterLocked && normX >= lockThresholdX)) {
             // Zone 1 (sliding the 3D ball inside the right-edge Glass Tube): filters the REAL 3D honeycomb grid live!
             float t = clamp((normY - azRailTopNorm) / Math.max(0.05f, azRailBotNorm - azRailTopNorm), 0f, 1f);
@@ -962,7 +989,7 @@ public final class LauncherWorld {
     public boolean hitTestCornerOrb(float normX, float normY) {
         float dx = normX - cornerOrbNormX;
         float dy = (normY - cornerOrbNormY) / Math.max(0.35f, aspect);
-        float r = cornerOrbNormR * 1.55f;
+        float r = cornerOrbNormR * 2.15f;
         return dx * dx + dy * dy <= r * r;
     }
 
@@ -1061,8 +1088,13 @@ public final class LauncherWorld {
             }
         }
 
-        // 4. Per-slot free-floating reactive 3D spring tethers + individual gravity/inertia + 3D roll rotation!
+        // 4. Per-slot free-floating reactive 3D spring tethers + individual gravity/inertia + scroll-direction 3D pitching!
         boolean anySlotMoving = false;
+        // Smooth decay of directional scroll pitch so logos point in the slide direction, then level smoothly
+        scrollPitchDrive *= (float) Math.exp(-dt * (scrubberActive || vertDragging ? 4.2f : 7.5f));
+        if (Math.abs(scrollPitchDrive) < 0.002f) scrollPitchDrive = 0f;
+        float scrollDirPitch = clamp(scrollPitchDrive + tubeBallVelY * 0.42f - pageVel * 0.22f, -0.64f, 0.64f);
+
         float gravForceX = clamp(gx, -1.2f, 1.2f) * 4.2f + clamp(inertX, -8f, 8f) * 0.32f;
         float gravForceY = clamp(gy + 1.0f, -1.2f, 1.2f) * 3.0f + clamp(inertY, -8f, 8f) * 0.24f;
         boolean hasExternalAccel = Math.abs(gx) > 0.14f || Math.abs(gy + 1.0f) > 0.14f
@@ -1086,14 +1118,14 @@ public final class LauncherWorld {
             slotVelZ[i] += az * dt;
             slotOffZ[i] = clamp(slotOffZ[i] + slotVelZ[i] * dt, -0.75f, 0.75f);
 
-            float targetRotY = clamp(gx * 0.44f + slotVelX[i] * 1.85f, -0.58f, 0.58f);
-            float targetRotX = clamp(-(gy + 1.0f) * 0.34f + slotVelY[i] * 2.10f, -0.48f, 0.48f);
+            float targetRotY = clamp(gx * 0.42f + slotVelX[i] * 1.85f, -0.58f, 0.58f);
+            float targetRotX = clamp(-(gy + 1.0f) * 0.18f + slotVelY[i] * 2.10f + scrollDirPitch, -0.66f, 0.66f);
             float rAccY = (targetRotY - slotRotY[i]) * 110f - slotRotVelY[i] * 9.5f;
-            float rAccX = (targetRotX - slotRotX[i]) * 110f - slotRotVelX[i] * 9.5f;
+            float rAccX = (targetRotX - slotRotX[i]) * 145f - slotRotVelX[i] * 11.5f;
             slotRotVelY[i] += rAccY * dt;
             slotRotY[i] = clamp(slotRotY[i] + slotRotVelY[i] * dt, -0.72f, 0.72f);
             slotRotVelX[i] += rAccX * dt;
-            slotRotX[i] = clamp(slotRotX[i] + slotRotVelX[i] * dt, -0.62f, 0.62f);
+            slotRotX[i] = clamp(slotRotX[i] + slotRotVelX[i] * dt, -0.70f, 0.70f);
 
             float sAcc = (1.0f - slotScale[i]) * 360f - slotScaleVel[i] * 18f;
             slotScaleVel[i] += sAcc * dt;
@@ -1105,7 +1137,8 @@ public final class LauncherWorld {
             if (Math.abs(1f - slotScale[i]) < 0.001f && Math.abs(slotScaleVel[i]) < 0.005f) { slotScale[i] = 1f; slotScaleVel[i] = 0f; }
 
             if (Math.abs(slotVelX[i]) > 0.004f || Math.abs(slotVelY[i]) > 0.004f
-                    || Math.abs(slotOffZ[i]) > 0.002f || Math.abs(1f - slotScale[i]) > 0.003f) {
+                    || Math.abs(slotOffZ[i]) > 0.002f || Math.abs(1f - slotScale[i]) > 0.003f
+                    || Math.abs(slotRotVelX[i]) > 0.02f) {
                 anySlotMoving = true;
             }
         }
@@ -1201,6 +1234,7 @@ public final class LauncherWorld {
                 || (orbitOpen && orbitElapsedSec < 0.55f)
                 || Math.abs(settingsVel) > 0.008f || settingsPressAnim > 0.01f
                 || Math.abs(scrubberDropletVel) > 0.008f || Math.abs(tubeBallVelY) > 0.008f
+                || Math.abs(scrollPitchDrive) > 0.008f
                 || (scrubberActive && !scrubberKeepOpen)
                 || pullSearchProgress > 0.002f
                 || (pinchProgress > 0.002f && pinchProgress < 0.998f);

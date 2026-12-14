@@ -67,14 +67,11 @@ import java.util.Locale
 import kotlin.math.min
 
 /**
- * Top floating optical-bench header: engine power/FPS pill, 100-Ball Stress Benchmark launcher,
- * and instant Wireframe topology toggle.
+ * Top floating optical-bench header: engine power/FPS pill and instant Wireframe topology toggle.
  */
 @Composable
 fun TopStudioBar(
     state: SandboxUiState,
-    onToggleBenchmark100: () -> Unit,
-    onToggleBenchmark200: () -> Unit,
     onToggleWireframe: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -89,11 +86,7 @@ fun TopStudioBar(
             shape = RoundedCornerShape(24.dp),
             border = BorderStroke(
                 width = 1.dp,
-                color = when {
-                    state.benchmarkMode -> BurnishedCopper.copy(alpha = 0.7f)
-                    state.isSleeping -> IdleEmerald.copy(alpha = 0.55f)
-                    else -> HairlineSteel
-                }
+                color = if (state.isSleeping) IdleEmerald.copy(alpha = 0.55f) else HairlineSteel
             )
         ) {
             Row(
@@ -105,21 +98,11 @@ fun TopStudioBar(
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(
-                            when {
-                                state.benchmarkMode -> BurnishedCopper
-                                state.isSleeping -> IdleEmerald
-                                else -> OpticalCyan
-                            }
-                        )
+                        .background(if (state.isSleeping) IdleEmerald else OpticalCyan)
                 )
                 Column {
                     Text(
-                        text = if (state.benchmarkMode) {
-                            stringResource(R.string.hud_bench_badge, state.benchmarkTargetCount)
-                        } else {
-                            stringResource(R.string.hud_engine_badge)
-                        },
+                        text = stringResource(R.string.hud_engine_badge),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         letterSpacing = 0.8.sp
@@ -134,113 +117,41 @@ fun TopStudioBar(
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 11.5.sp
                         ),
-                        color = when {
-                            state.isSleeping -> IdleEmerald
-                            state.benchmarkMode -> BurnishedCopper
-                            else -> MaterialTheme.colorScheme.onSurface
-                        },
+                        color = if (state.isSleeping) IdleEmerald else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.testTag("power_status_text")
                     )
                 }
             }
         }
 
-        // Right-side quick toggles: 100x Bench + 200x Bench + Wireframe
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Right-side quick toggle: Wireframe
+        Surface(
+            color = if (state.isWireframeEnabled) {
+                OpticalCyan.copy(alpha = 0.20f)
+            } else {
+                CharcoalGlass
+            },
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (state.isWireframeEnabled) OpticalCyan else HairlineSteel
+            ),
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .clip(RoundedCornerShape(24.dp))
+                .clickable(onClick = onToggleWireframe)
+                .testTag("wireframe_toggle_button")
         ) {
-            val active100 = state.benchmarkMode && state.benchmarkTargetCount == PhysicsWorld.BENCHMARK_SPHERE_COUNT
-            val active200 = state.benchmarkMode && state.benchmarkTargetCount == PhysicsWorld.BENCHMARK_200_COUNT
-
-            // 100-Ball Stress Benchmark Pill
-            Surface(
-                color = if (active100) BurnishedCopper.copy(alpha = 0.22f) else CharcoalGlass,
-                shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (active100) BurnishedCopper else HairlineSteel
-                ),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(24.dp))
-                    .clickable(onClick = onToggleBenchmark100)
-                    .testTag("benchmark_100_button")
+            Box(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = PicoIcons.Speed,
-                        contentDescription = stringResource(R.string.cd_toggle_benchmark),
-                        tint = if (active100) BurnishedCopper else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.action_bench_100),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (active100) BurnishedCopper else MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-
-            // 200-Ball Extreme Stress Benchmark Pill
-            Surface(
-                color = if (active200) BurnishedCopper.copy(alpha = 0.26f) else CharcoalGlass,
-                shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (active200) BurnishedCopper else HairlineSteel
-                ),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(24.dp))
-                    .clickable(onClick = onToggleBenchmark200)
-                    .testTag("benchmark_200_button")
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.action_bench_200),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (active200) BurnishedCopper else MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-
-            // Wireframe Toggle Icon Pill
-            Surface(
-                color = if (state.isWireframeEnabled) {
-                    OpticalCyan.copy(alpha = 0.20f)
-                } else {
-                    CharcoalGlass
-                },
-                shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (state.isWireframeEnabled) OpticalCyan else HairlineSteel
-                ),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(24.dp))
-                    .clickable(onClick = onToggleWireframe)
-                    .testTag("wireframe_toggle_button")
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = PicoIcons.GridOn,
-                        contentDescription = stringResource(R.string.cd_toggle_wireframe),
-                        tint = if (state.isWireframeEnabled) OpticalCyan else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                Icon(
+                    imageVector = PicoIcons.GridOn,
+                    contentDescription = stringResource(R.string.cd_toggle_wireframe),
+                    tint = if (state.isWireframeEnabled) OpticalCyan else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }

@@ -129,8 +129,8 @@ public final class GlLabelAtlas {
         p.setColor(Color.WHITE);
         p.setTextAlign(Paint.Align.CENTER);
 
-        // 1. Smart category names at y=336..364 (5 cells of 96x28)
-        String[] cats = new String[]{"\u2605 Home", "Social", "Media", "Games", "Tools"};
+        // 1. Clean PS Vita category names at y=336..364 (no star prefix on Home!)
+        String[] cats = new String[]{"Home", "Social", "Media", "Games", "Tools"};
         p.setTextSize(17.5f);
         for (int i = 0; i < cats.length; i++) {
             int x = i * 96;
