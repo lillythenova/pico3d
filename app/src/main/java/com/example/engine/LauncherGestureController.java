@@ -227,7 +227,8 @@ public final class LauncherGestureController {
         if (gestureMode == MODE_PENDING && (nowMs - downTimeMs) >= LONG_PRESS_MS) {
             longPressFired = true;
             if (pressedOrbAppIdx >= 0) {
-                // Hold down on an app icon -> directly favorites/unfavorites it for Home!
+                // Hold down on an app icon -> bloom the 3D LiveArea / phone2 Orbit showing what you can do with the app!
+                world.openOrbit(pressedOrbAppIdx, true, LauncherWorld.MAX_ORBIT_SUBS);
                 if (listener != null) {
                     listener.onHaptic(true);
                     listener.onOrbLongPress(pressedOrbAppIdx);

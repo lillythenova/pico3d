@@ -152,6 +152,8 @@ fun SandboxScreen(
         val isWide = maxWidth >= 600.dp
         val isCompactLandscape = maxWidth > maxHeight && maxHeight < 520.dp
         val panelMaxHeight = (maxHeight - 136.dp).coerceAtLeast(160.dp)
+        // Sandbox UI starts cleanly tucked away so the full-screen 3D glass box shines unobstructed!
+        var controlsExpanded by remember { mutableStateOf(false) }
 
         // 1. Full-bleed Pure-Java OpenGL ES 2.0 3D Viewport (only created inline when not mounted natively by MainActivity)
         if (externalSurfaceView == null) {
@@ -162,96 +164,68 @@ fun SandboxScreen(
             )
         }
 
-        // 2. Top Safe-Area Studio Header & Collapsible Telemetry / 100-Ball Benchmark Card
-        Column(
+        // 2. Minimal Top-Left Back Pill ONLY (no cluttered second FPS/wireframe bar underneath!)
+        if (onExitToLauncher != null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(horizontal = 14.dp, vertical = if (isCompactLandscape) 6.dp else 10.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xB809193D))
+                    .border(1.dp, Color(0x668CEAFF), RoundedCornerShape(20.dp))
+                    .clickable {
+                        surfaceViewRef?.playUiClick(false)
+                        onExitToLauncher()
+                    }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = PicoIcons.ArrowBack,
+                    contentDescription = "Back to Launcher",
+                    tint = Color(0xFF8CEAFF),
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = "Back",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        // Optional Debug overlay only when explicitly opened from tucked controls
+        AnimatedVisibility(
+            visible = controlsExpanded && state.isDebugVisible,
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
+                .align(Alignment.TopEnd)
                 .statusBarsPadding()
                 .displayCutoutPadding()
-                .padding(horizontal = 16.dp, vertical = if (isCompactLandscape) 6.dp else 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { -it / 3 },
+            exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
+                slideOutVertically(spring(stiffness = Spring.StiffnessMedium)) { -it / 3 }
         ) {
-            if (onExitToLauncher != null) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xD80D2354))
-                        .border(1.dp, Color(0x667BE8FF), RoundedCornerShape(20.dp))
-                        .clickable {
-                            surfaceViewRef?.playUiClick(false)
-                            onExitToLauncher()
-                        }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = PicoIcons.ArrowBack,
-                        contentDescription = "Back to Launcher",
-                        tint = Color(0xFF7BE8FF),
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "Back to Vita3D Launcher",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-            TopStudioBar(
-                state = state,
-                onToggleWireframe = {
-                    surfaceViewRef?.playUiClick(false)
-                    val enabled = viewModel.toggleWireframe()
-                    surfaceViewRef?.setWireframeMode(enabled)
-                }
-            )
-
-            if (!isCompactLandscape) {
-                AnimatedVisibility(
-                    visible = state.isDebugVisible,
-                    enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
-                        slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { -it / 3 },
-                    exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
-                        slideOutVertically(spring(stiffness = Spring.StiffnessMedium)) { -it / 3 }
-                ) {
-                    EngineDebugOverlay(state = state)
-                }
-            }
+            EngineDebugOverlay(state = state)
         }
 
-        // In horizontal compact landscape, dock Debug neatly at bottom-left so center viewport stays unobstructed
-        if (isCompactLandscape) {
-            AnimatedVisibility(
-                visible = state.isDebugVisible,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .navigationBarsPadding()
-                    .displayCutoutPadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
-                    slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it / 2 },
-                exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
-                    slideOutVertically(spring(stiffness = Spring.StiffnessMedium)) { it / 2 }
-            ) {
-                EngineDebugOverlay(state = state)
-            }
-        }
-
-        // 3. Bottom Floating Controls (Virtual Tilt Gimbal / Live Tuning / Action Dock)
+        // 3. Tucked-Away Bottom Controls (starts collapsed to a compact bottom-right Controls pill!)
         Column(
             modifier = Modifier
-                .align(if (isWide) Alignment.BottomEnd else Alignment.BottomCenter)
+                .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
                 .displayCutoutPadding()
-                .padding(horizontal = 16.dp, vertical = if (isCompactLandscape) 8.dp else 12.dp),
-            horizontalAlignment = if (isWide) Alignment.End else Alignment.CenterHorizontally,
+                .padding(horizontal = 14.dp, vertical = if (isCompactLandscape) 8.dp else 12.dp),
+            horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             AnimatedVisibility(
-                visible = state.isTiltPadVisible,
+                visible = controlsExpanded && state.isTiltPadVisible,
                 enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
                     slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it / 2 },
                 exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
@@ -279,7 +253,7 @@ fun SandboxScreen(
             }
 
             AnimatedVisibility(
-                visible = state.isTuningOpen,
+                visible = controlsExpanded && state.isTuningOpen,
                 enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
                     slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it / 2 },
                 exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
@@ -324,25 +298,62 @@ fun SandboxScreen(
                 )
             }
 
-            BottomActionDock(
-                state = state,
-                onToggleTiltPad = {
-                    surfaceViewRef?.playUiClick(false)
-                    viewModel.toggleTiltPad()
-                },
-                onToggleTuning = {
-                    surfaceViewRef?.playUiClick(false)
-                    viewModel.toggleTuning()
-                },
-                onToggleDebug = {
-                    surfaceViewRef?.playUiClick(false)
-                    viewModel.toggleDebug()
-                },
-                onShake = {
-                    surfaceViewRef?.triggerShakeImpulse(12.5f)
-                },
-                compact = isCompactLandscape
-            )
+            AnimatedVisibility(
+                visible = controlsExpanded,
+                enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                    slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it / 2 },
+                exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
+                    slideOutVertically(spring(stiffness = Spring.StiffnessMedium)) { it / 2 }
+            ) {
+                BottomActionDock(
+                    state = state,
+                    onToggleTiltPad = {
+                        surfaceViewRef?.playUiClick(false)
+                        viewModel.toggleTiltPad()
+                    },
+                    onToggleTuning = {
+                        surfaceViewRef?.playUiClick(false)
+                        viewModel.toggleTuning()
+                    },
+                    onToggleDebug = {
+                        surfaceViewRef?.playUiClick(false)
+                        viewModel.toggleDebug()
+                    },
+                    onShake = {
+                        surfaceViewRef?.triggerShakeImpulse(12.5f)
+                    },
+                    compact = isCompactLandscape || isWide
+                )
+            }
+
+            // Compact bottom-right tuck/untuck pill so sandbox UI stays out of the way until needed!
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xB809193D))
+                    .border(1.dp, Color(0x668CEAFF), RoundedCornerShape(20.dp))
+                    .clickable {
+                        surfaceViewRef?.playUiClick(false)
+                        controlsExpanded = !controlsExpanded
+                        if (!controlsExpanded) viewModel.closePanels()
+                    }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = if (controlsExpanded) PicoIcons.Close else PicoIcons.Tune,
+                    contentDescription = "Toggle Controls",
+                    tint = Color(0xFF8CEAFF),
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = if (controlsExpanded) "Hide" else "Controls",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }

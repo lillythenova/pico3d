@@ -383,6 +383,7 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     public void syncSettingsVisuals(
             int wallpaperMode,
             int waveThemeLock,
+            int customWaveColorArgb,
             boolean showSparkles,
             boolean showHomeLabels,
             boolean tiltEnabled,
@@ -390,8 +391,9 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
             boolean poolSoundsEnabled,
             boolean isDefaultHome
     ) {
+        launcherWorld.settingsWallpaperMode = wallpaperMode;
         renderer.vitaLauncherRenderer.syncSettingsVisuals(
-                wallpaperMode, waveThemeLock, showSparkles, showHomeLabels,
+                wallpaperMode, waveThemeLock, customWaveColorArgb, showSparkles, showHomeLabels,
                 tiltEnabled, hapticsEnabled, poolSoundsEnabled, isDefaultHome
         );
         if (isResumed) requestRender();
@@ -500,6 +502,11 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
 
     public void setWaveThemeLock(int themeMode) {
         renderer.setWaveThemeLock(themeMode);
+        wakeEngine(false);
+    }
+
+    public void setCustomWaveColor(int argb) {
+        renderer.setCustomWaveColor(argb);
         wakeEngine(false);
     }
 

@@ -65,7 +65,11 @@ class LauncherCoreTest {
         )
         assertEquals(
             LauncherCategory.TOOLS,
-            AppClassifier.classify("com.brave.browser", "Brave", ApplicationInfo.CATEGORY_UNDEFINED)
+            AppClassifier.classify("com.brave.browser", "Brave", ApplicationInfo.CATEGORY_SOCIAL)
+        )
+        assertEquals(
+            LauncherCategory.TOOLS,
+            AppClassifier.classify("com.example.launcher", "Launcher settings", ApplicationInfo.CATEGORY_SOCIAL)
         )
         assertEquals(
             LauncherCategory.TOOLS,

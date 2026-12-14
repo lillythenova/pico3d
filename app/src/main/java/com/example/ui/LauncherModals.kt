@@ -1,13 +1,17 @@
 package com.example.ui
 
 import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -53,12 +58,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -81,7 +90,8 @@ enum class LauncherModal {
     SEARCH,
     SETTINGS,
     CATEGORY_PICKER,
-    PICK_HOME_APPS
+    PICK_HOME_APPS,
+    WAVE_COLOR_PICKER
 }
 
 private val VitaSapphireSurface = Color(0xEE0B1C42)
@@ -1007,6 +1017,272 @@ fun HomeAppsPickerOverlay(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WaveColorPickerOverlay(
+    initialArgb: Int,
+    waveThemeMode: Int,
+    onColorChanged: (Int) -> Unit,
+    onSelectAuto: () -> Unit,
+    onSelectPreset: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val initHsv = remember(initialArgb) {
+        FloatArray(3).also { AndroidColor.colorToHSV(initialArgb, it) }
+    }
+    var hue by remember { mutableFloatStateOf(initHsv[0]) }
+    var sat by remember { mutableFloatStateOf(initHsv[1].coerceIn(0.05f, 1f)) }
+    var value by remember { mutableFloatStateOf(initHsv[2].coerceIn(0.22f, 1f)) }
+    val enterAnim = remember { Animatable(0f) }
+    val density = LocalDensity.current.density
+
+    LaunchedEffect(Unit) {
+        enterAnim.animateTo(1f, spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow))
+    }
+
+    val currentArgb = remember(hue, sat, value) {
+        AndroidColor.HSVToColor(floatArrayOf(hue, sat, value))
+    }
+    val hexText = remember(currentArgb) {
+        String.format("#%06X", 0xFFFFFF and currentArgb)
+    }
+
+    fun emitColor(h: Float, s: Float, v: Float) {
+        hue = h.coerceIn(0f, 360f)
+        sat = s.coerceIn(0f, 1f)
+        value = v.coerceIn(0.18f, 1f)
+        onColorChanged(AndroidColor.HSVToColor(floatArrayOf(hue, sat, value)))
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            // Very light scrim so the real live PS Vita Silk Wave stays vivid above the picker!
+            .background(Color(0x28040B1F))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .navigationBarsPadding()
+            .statusBarsPadding()
+            .padding(14.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .graphicsLayer {
+                    val t = enterAnim.value
+                    alpha = t.coerceIn(0f, 1f)
+                    scaleX = 0.92f + 0.08f * t
+                    scaleY = 0.92f + 0.08f * t
+                    rotationX = (1f - t) * 14f
+                    translationY = (1f - t) * 56f
+                    cameraDistance = 14f * density
+                }
+                .clip(RoundedCornerShape(28.dp))
+                .background(VitaSapphireSurface)
+                .border(1.2.dp, VitaRimBorder, RoundedCornerShape(28.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Header: Live color preview jewel + Hex + Done
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(currentArgb))
+                            .border(2.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                    )
+                    Column {
+                        Text(
+                            text = "Wave Color",
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (waveThemeMode == LauncherPrefs.WAVE_THEME_AUTO) "Auto per category" else hexText,
+                            color = VitaCyan.copy(alpha = 0.88f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(
+                                if (waveThemeMode == LauncherPrefs.WAVE_THEME_AUTO) VitaPillActive else VitaSapphireCard
+                            )
+                            .border(1.dp, VitaRimBorder, RoundedCornerShape(18.dp))
+                            .clickable(onClick = onSelectAuto)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "Auto",
+                            color = if (waveThemeMode == LauncherPrefs.WAVE_THEME_AUTO) VitaNavyInk else Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(VitaPillActive)
+                            .clickable(onClick = onDismiss)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text("Done", color = VitaNavyInk, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // Full-Spectrum 2D Hue (X) × Saturation (Y) Pad — live previews PS Vita Silk Wave in real time!
+            val rainbowColors = remember {
+                listOf(
+                    Color(0xFFFF0000), Color(0xFFFFFF00), Color(0xFF00FF00),
+                    Color(0xFF00FFFF), Color(0xFF0000FF), Color(0xFFFF00FF), Color(0xFFFF0000)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(152.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .border(1.2.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(20.dp))
+                    .pointerInput(Unit) {
+                        detectTapGestures { pos ->
+                            val nx = (pos.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            val ny = (pos.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            emitColor(nx * 360f, 1f - ny, value)
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, _ ->
+                            change.consume()
+                            val nx = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            val ny = (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            emitColor(nx * 360f, 1f - ny, value)
+                        }
+                    }
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawRect(brush = Brush.horizontalGradient(rainbowColors))
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.White.copy(alpha = 0.92f))
+                        )
+                    )
+                    // Subtle richness darkening reflecting the Brightness slider
+                    val dimAlpha = (1f - value).coerceIn(0f, 0.72f)
+                    if (dimAlpha > 0.01f) {
+                        drawRect(Color.Black.copy(alpha = dimAlpha))
+                    }
+                    val cx = (hue / 360f).coerceIn(0f, 1f) * size.width
+                    val cy = (1f - sat).coerceIn(0f, 1f) * size.height
+                    drawCircle(color = Color.Black.copy(alpha = 0.55f), radius = 14.dp.toPx(), center = Offset(cx, cy))
+                    drawCircle(color = Color(currentArgb), radius = 10.dp.toPx(), center = Offset(cx, cy))
+                    drawCircle(
+                        color = Color.White,
+                        radius = 12.dp.toPx(),
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 2.6.dp.toPx())
+                    )
+                }
+            }
+
+            // Brightness / Depth Slider
+            val pureHueColor = remember(hue, sat) {
+                Color(AndroidColor.HSVToColor(floatArrayOf(hue, sat, 1f)))
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(17.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.32f), RoundedCornerShape(17.dp))
+                    .pointerInput(Unit) {
+                        detectTapGestures { pos ->
+                            val t = (pos.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            emitColor(hue, sat, 0.18f + t * 0.82f)
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, _ ->
+                            change.consume()
+                            val t = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            emitColor(hue, sat, 0.18f + t * 0.82f)
+                        }
+                    }
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawRoundRect(
+                        brush = Brush.horizontalGradient(listOf(Color(0xFF141824), pureHueColor)),
+                        cornerRadius = CornerRadius(size.height * 0.5f, size.height * 0.5f)
+                    )
+                    val t = ((value - 0.18f) / 0.82f).coerceIn(0f, 1f)
+                    val kx = (14.dp.toPx() + t * (size.width - 28.dp.toPx())).coerceIn(14.dp.toPx(), size.width - 14.dp.toPx())
+                    val ky = size.height * 0.5f
+                    drawCircle(color = Color(currentArgb), radius = 11.dp.toPx(), center = Offset(kx, ky))
+                    drawCircle(
+                        color = Color.White,
+                        radius = 12.dp.toPx(),
+                        center = Offset(kx, ky),
+                        style = Stroke(width = 2.4.dp.toPx())
+                    )
+                }
+            }
+
+            // Quick Classic PS Vita Swatches row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                for (id in 0 until VitaWaveTheme.PRESETS.size) {
+                    val preset = VitaWaveTheme.byId(id)
+                    val isSelected = waveThemeMode == id
+                    Box(
+                        modifier = Modifier
+                            .size(if (isSelected) 34.dp else 28.dp)
+                            .clip(CircleShape)
+                            .background(Color(preset.swatchArgb))
+                            .border(
+                                width = if (isSelected) 2.5.dp else 1.dp,
+                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.45f),
+                                shape = CircleShape
+                            )
+                            .clickable {
+                                val hsv = FloatArray(3)
+                                AndroidColor.colorToHSV(preset.swatchArgb, hsv)
+                                hue = hsv[0]
+                                sat = hsv[1].coerceIn(0.05f, 1f)
+                                value = hsv[2].coerceIn(0.22f, 1f)
+                                onSelectPreset(id)
+                            }
+                    )
                 }
             }
         }

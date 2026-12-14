@@ -74,7 +74,7 @@ class LauncherGestureControllerTest {
     }
 
     @Test
-    fun longPressOnOrb_favoritesAppDirectlyWithoutSystemOrbit() {
+    fun longPressOnOrb_opensSystem3DOrbitWithAppActions() {
         val x = world.orbNormX[2]
         val y = world.orbNormY[2]
         val expected = world.orbAppIdx[2]
@@ -84,7 +84,9 @@ class LauncherGestureControllerTest {
         ctl.onFrame(460L)
         ctl.onUp(x, y, 520L)
         assertEquals(listOf(expected), listener.orbLongPresses)
-        assertFalse("Long-press should directly favorite without opening system orbit", world.orbitOpen)
+        assertTrue("Hold-down on an icon must bloom the 3D Orbit action menu", world.orbitOpen)
+        assertTrue("Hold-down Orbit must be in system app-action mode", world.orbitIsSystemMode)
+        assertEquals(LauncherWorld.MAX_ORBIT_SUBS, world.orbitSubCount)
         assertTrue("Long-press release must not also count as a tap", listener.orbTaps.isEmpty())
     }
 
@@ -237,5 +239,19 @@ class LauncherGestureControllerTest {
         ctl.onDown(0.02f, 0.96f, 200L)
         ctl.onUp(0.02f, 0.96f, 240L)
         assertFalse("Tapping outside 3D Settings Deck must close it", world.settingsOpen)
+    }
+
+    @Test
+    fun settings3DDeck_hidesWaveColorRowOnPhotoAndPhoneWallpaper() {
+        world.settingsWallpaperMode = 0 // Vita Wave
+        assertTrue(world.isSettingControlVisible(LauncherWorld.SET_COLOR_PICKER))
+        assertTrue(world.isSettingControlVisible(LauncherWorld.SET_THEME_AUTO))
+
+        world.settingsWallpaperMode = 2 // Photo
+        assertFalse("Wave Color picker must hide when Photo wallpaper is active", world.isSettingControlVisible(LauncherWorld.SET_COLOR_PICKER))
+        assertFalse("Auto Wave button must hide when Photo wallpaper is active", world.isSettingControlVisible(LauncherWorld.SET_THEME_AUTO))
+
+        world.settingsWallpaperMode = 1 // Phone Wall
+        assertFalse("Wave Color picker must hide when Phone Wall is active", world.isSettingControlVisible(LauncherWorld.SET_COLOR_PICKER))
     }
 }

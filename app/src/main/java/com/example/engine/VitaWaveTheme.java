@@ -157,4 +157,77 @@ public final class VitaWaveTheme {
         }
         return PRESETS[id];
     }
+
+    public static void fillPresetTheme(VitaWaveTheme t, float[] out24) {
+        out24[0]  = t.skyBotR;  out24[1]  = t.skyBotG;  out24[2]  = t.skyBotB;
+        out24[3]  = t.skyMidR;  out24[4]  = t.skyMidG;  out24[5]  = t.skyMidB;
+        out24[6]  = t.skyTopR;  out24[7]  = t.skyTopG;  out24[8]  = t.skyTopB;
+        out24[9]  = t.bloomR;   out24[10] = t.bloomG;   out24[11] = t.bloomB;
+        out24[12] = t.waveDeepR;out24[13] = t.waveDeepG;out24[14] = t.waveDeepB;
+        out24[15] = t.waveBodyR;out24[16] = t.waveBodyG;out24[17] = t.waveBodyB;
+        out24[18] = t.waveEdgeR;out24[19] = t.waveEdgeG;out24[20] = t.waveEdgeB;
+        out24[21] = t.frameR;   out24[22] = t.frameG;   out24[23] = t.frameB;
+    }
+
+    /**
+     * Synthesizes a complete 8-color PS Vita velvet backdrop + pearlescent silk wave palette (24 floats)
+     * from any user-picked 24-bit RGB color (pure Java, zero allocations, JVM unit-testable).
+     */
+    public static void buildCustomThemeFromArgb(int argb, float[] out24) {
+        float r = ((argb >> 16) & 0xFF) / 255.0f;
+        float g = ((argb >> 8) & 0xFF) / 255.0f;
+        float b = (argb & 0xFF) / 255.0f;
+
+        float max = Math.max(r, Math.max(g, b));
+        float min = Math.min(r, Math.min(g, b));
+        float delta = max - min;
+        float v = max;
+        float s = (max > 1e-4f) ? (delta / max) : 0.0f;
+        float h = 0.0f;
+        if (delta > 1e-4f) {
+            if (max == r) {
+                h = 60.0f * (((g - b) / delta) % 6.0f);
+            } else if (max == g) {
+                h = 60.0f * (((b - r) / delta) + 2.0f);
+            } else {
+                h = 60.0f * (((r - g) / delta) + 4.0f);
+            }
+            if (h < 0.0f) h += 360.0f;
+        }
+
+        // Deep velvet gradient + glowing chiffon silk body + crisp pearlescent highlight crease
+        writeHsvToRgb(h, clamp01(s * 1.05f), clamp(0.032f + v * 0.145f, 0.020f, 0.210f), out24, 0);  // skyBot
+        writeHsvToRgb(h, clamp01(s * 1.02f), clamp(0.105f + v * 0.375f, 0.075f, 0.510f), out24, 3);  // skyMid
+        writeHsvToRgb(h, clamp01(s * 1.05f), clamp(0.048f + v * 0.195f, 0.030f, 0.275f), out24, 6);  // skyTop
+        writeHsvToRgb(h, clamp01(s * 0.85f), clamp(0.085f + v * 0.220f, 0.065f, 0.330f), out24, 9);  // bloom
+        writeHsvToRgb(h, clamp01(s * 0.96f), clamp(0.145f + v * 0.410f, 0.110f, 0.580f), out24, 12); // waveDeep
+        writeHsvToRgb(h, clamp(s * 0.56f, 0f, 0.72f), clamp(0.540f + v * 0.400f, 0.480f, 0.955f), out24, 15); // waveBody
+        writeHsvToRgb(h, clamp(s * 0.10f, 0f, 0.14f), clamp(0.945f + v * 0.055f, 0.935f, 1.000f), out24, 18); // waveEdge
+        writeHsvToRgb(h, clamp(s * 0.42f, 0f, 0.60f), clamp(0.680f + v * 0.290f, 0.640f, 0.985f), out24, 21); // frame
+    }
+
+    private static void writeHsvToRgb(float hDeg, float s, float v, float[] out, int off) {
+        float c = v * s;
+        float hh = ((hDeg % 360.0f) + 360.0f) % 360.0f / 60.0f;
+        float x = c * (1.0f - Math.abs((hh % 2.0f) - 1.0f));
+        float m = v - c;
+        float r, g, b;
+        if (hh < 1f)      { r = c; g = x; b = 0f; }
+        else if (hh < 2f) { r = x; g = c; b = 0f; }
+        else if (hh < 3f) { r = 0f; g = c; b = x; }
+        else if (hh < 4f) { r = 0f; g = x; b = c; }
+        else if (hh < 5f) { r = x; g = 0f; b = c; }
+        else              { r = c; g = 0f; b = x; }
+        out[off]     = clamp01(r + m);
+        out[off + 1] = clamp01(g + m);
+        out[off + 2] = clamp01(b + m);
+    }
+
+    private static float clamp(float v, float lo, float hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    private static float clamp01(float v) {
+        return Math.max(0.0f, Math.min(1.0f, v));
+    }
 }

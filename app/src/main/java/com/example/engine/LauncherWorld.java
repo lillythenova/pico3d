@@ -94,6 +94,7 @@ public final class LauncherWorld {
     public int categoryIndex = 0;
     public float categoryVisualPos = 0f; // continuous wrap-aware position
     private float categoryVel = 0f;
+    private boolean categoryWrapSwipe = false;
     private float horizDragAccum = 0f;
     private boolean horizDragging = false;
     public float categoryMergeStrength = 0f;
@@ -121,31 +122,31 @@ public final class LauncherWorld {
     public static final int SET_WP_PHONE = 3;
     public static final int SET_WP_PHOTO = 4;
     public static final int SET_THEME_AUTO = 5;
-    public static final int SET_THEME_BASE = 6; // 6..13 -> VitaWaveTheme 0..7
-    public static final int SET_TOGGLE_SPARKLES = 14;
-    public static final int SET_TOGGLE_LABELS = 15;
-    public static final int SET_TOGGLE_TILT = 16;
-    public static final int SET_TOGGLE_HAPTICS = 17;
-    public static final int SET_TOGGLE_POOL_SFX = 18;
-    public static final int SET_DEFAULT_HOME = 19;
-    public static final int SET_PICK_HOME = 20;
-    public static final int SET_CLOSE = 21;
-    public static final int SET_TOTAL = 22;
+    public static final int SET_COLOR_PICKER = 6;
+    public static final int SET_TOGGLE_SPARKLES = 7;
+    public static final int SET_TOGGLE_LABELS = 8;
+    public static final int SET_TOGGLE_TILT = 9;
+    public static final int SET_TOGGLE_HAPTICS = 10;
+    public static final int SET_TOGGLE_POOL_SFX = 11;
+    public static final int SET_DEFAULT_HOME = 12;
+    public static final int SET_PICK_HOME = 13;
+    public static final int SET_CLOSE = 14;
+    public static final int SET_TOTAL = 15;
 
     // 3D Settings Hub normalized layout geometry (cx, cy, halfW, halfH) — clean symmetric Vita hardware tiles
     public static final float[] SET_CX = new float[]{
-            0.300f, 0.700f,                                                       // Pool, Physics Box
-            0.225f, 0.500f, 0.775f,                                               // Vita Wave, System, Photo
-            0.156f, 0.242f, 0.328f, 0.414f, 0.500f, 0.586f, 0.672f, 0.758f, 0.844f, // Auto + 8 theme jewels
-            0.225f, 0.500f, 0.775f,                                               // Sparkles, Labels, Tilt
-            0.300f, 0.700f,                                                       // Haptics, Pool SFX
-            0.700f, 0.300f,                                                       // Set Home (19), Pick Home (20)
-            0.855f                                                                // Close (21)
+            0.300f, 0.700f,                 // Pool (0), Physics Box (1)
+            0.225f, 0.500f, 0.775f,         // Vita Wave (2), Phone Wall (3), Photo (4)
+            0.285f, 0.680f,                 // Auto Wave (5), Wave Color Picker (6) — visible ONLY on Vita Wave!
+            0.225f, 0.500f, 0.775f,         // Sparkles (7), Labels (8), Tilt (9)
+            0.300f, 0.700f,                 // Haptics (10), Pool SFX (11)
+            0.700f, 0.300f,                 // Set Home (12), Home Apps (13)
+            0.855f                          // Close (14)
     };
     public static final float[] SET_CY = new float[]{
             0.312f, 0.312f,
             0.402f, 0.402f, 0.402f,
-            0.488f, 0.488f, 0.488f, 0.488f, 0.488f, 0.488f, 0.488f, 0.488f, 0.488f,
+            0.488f, 0.488f,
             0.578f, 0.578f, 0.578f,
             0.662f, 0.662f,
             0.748f, 0.748f,
@@ -154,7 +155,7 @@ public final class LauncherWorld {
     public static final float[] SET_HW = new float[]{
             0.178f, 0.178f,
             0.120f, 0.120f, 0.120f,
-            0.040f, 0.035f, 0.035f, 0.035f, 0.035f, 0.035f, 0.035f, 0.035f, 0.035f,
+            0.162f, 0.198f,
             0.120f, 0.120f, 0.120f,
             0.178f, 0.178f,
             0.178f, 0.178f,
@@ -163,12 +164,15 @@ public final class LauncherWorld {
     public static final float[] SET_HH = new float[]{
             0.030f, 0.030f,
             0.026f, 0.026f, 0.026f,
-            0.022f, 0.022f, 0.022f, 0.022f, 0.022f, 0.022f, 0.022f, 0.022f, 0.022f,
+            0.026f, 0.026f,
             0.025f, 0.025f, 0.025f,
             0.026f, 0.026f,
             0.027f, 0.027f,
             0.022f
     };
+
+    // Active wallpaper mode mirrored here so Settings Hub hides Wave Color row on Phone Wall & Photo!
+    public volatile int settingsWallpaperMode = 0;
 
     // Visible 3D honeycomb orb snapshot arrays (read directly by VitaLauncherRenderer!)
     public int visibleOrbCount = 0;
@@ -404,6 +408,10 @@ public final class LauncherWorld {
         closeOrbit();
         closeScrubber();
         closeSettings();
+        // Direct tab tap glides linearly across the top bar (e.g. Tools/Misc -> Home) with zero edge wrap/tweak!
+        while (categoryVisualPos < 0f) categoryVisualPos += CATEGORY_COUNT;
+        while (categoryVisualPos >= CATEGORY_COUNT) categoryVisualPos -= CATEGORY_COUNT;
+        categoryWrapSwipe = false;
         categoryIndex = wrapped;
         pageIndex = 0;
         pageVisualPos = 0f;
@@ -481,16 +489,51 @@ public final class LauncherWorld {
         settledTimerSec = 0f;
     }
 
+    public boolean isSettingControlVisible(int id) {
+        if (id < 0 || id >= SET_TOTAL) return false;
+        if (settingsWallpaperMode != 0 && (id == SET_THEME_AUTO || id == SET_COLOR_PICKER)) {
+            return false;
+        }
+        return true;
+    }
+
+    public float getSettingsHeaderY() {
+        return (settingsWallpaperMode == 0) ? 0.238f : 0.272f;
+    }
+
+    public float getSettingsPanelCenterY() {
+        return (settingsWallpaperMode == 0) ? 0.502f : 0.494f;
+    }
+
+    public float getSettingsPanelHalfH() {
+        return (settingsWallpaperMode == 0) ? 0.305f : 0.264f;
+    }
+
+    public float getSettingControlCenterY(int id) {
+        if (id < 0 || id >= SET_TOTAL) return 0.5f;
+        float base = SET_CY[id];
+        if (settingsWallpaperMode == 0) return base;
+        // Compact rows seamlessly when Wave Color row is hidden on Phone Wall / Photo!
+        if (id == SET_CLOSE || id <= SET_WP_PHOTO) {
+            return base + 0.034f;
+        }
+        return base - 0.052f;
+    }
+
     public boolean isInsideSettingsPanel(float normX, float normY) {
-        return normX >= 0.075f && normX <= 0.925f && normY >= 0.195f && normY <= 0.805f;
+        float cy = getSettingsPanelCenterY();
+        float hh = getSettingsPanelHalfH() + 0.010f;
+        return normX >= 0.075f && normX <= 0.925f && normY >= (cy - hh) && normY <= (cy + hh);
     }
 
     /** Returns SET_NONE (-1) if no 3D button hit, or 0..SET_TOTAL-1 for a 3D button hit. */
     public int hitTestSettingsDeck(float normX, float normY) {
         if (!settingsOpen) return SET_NONE;
         for (int i = 0; i < SET_TOTAL; i++) {
+            if (!isSettingControlVisible(i)) continue;
+            float cy = getSettingControlCenterY(i);
             if (Math.abs(normX - SET_CX[i]) <= SET_HW[i] * 1.12f
-                    && Math.abs(normY - SET_CY[i]) <= SET_HH[i] * 1.32f) {
+                    && Math.abs(normY - cy) <= SET_HH[i] * 1.32f) {
                 settingsPressedId = i;
                 settingsPressAnim = 1.0f;
                 settledTimerSec = 0f;
@@ -550,8 +593,11 @@ public final class LauncherWorld {
     public void onHorizontalDrag(float deltaNormX) {
         if (orbitOpen || scrubberActive || poolActive) return;
         horizDragging = true;
+        categoryWrapSwipe = true;
         horizDragAccum += deltaNormX;
-        categoryVisualPos -= deltaNormX * 1.15f;
+        float shift = -deltaNormX * 1.15f;
+        categoryVisualPos += shift;
+        waveParallaxX += shift * 0.45f;
         categoryMergeStrength = Math.min(1.0f, Math.abs(categoryVisualPos - Math.round(categoryVisualPos)) * 2.4f);
         settledTimerSec = 0f;
     }
@@ -567,6 +613,7 @@ public final class LauncherWorld {
         }
         horizDragAccum = 0f;
         if (step != 0) {
+            categoryWrapSwipe = true;
             tubeFilterActive = false;
             tubeFilterLetterIdx = 0;
             categoryIndex = ((categoryIndex + step) % CATEGORY_COUNT + CATEGORY_COUNT) % CATEGORY_COUNT;
@@ -581,6 +628,23 @@ public final class LauncherWorld {
             rebuildVisibleOrbs();
         }
         settledTimerSec = 0f;
+    }
+
+    /** Continuous clamped category offset in [-1..+1] so 3D pills & grids NEVER flip or tweak on Tools/Misc -> Home! */
+    public float getClampedCategoryDelta() {
+        float raw = categoryWrapSwipe
+                ? wrappedDistance(categoryIndex, categoryVisualPos, CATEGORY_COUNT)
+                : (categoryIndex - categoryVisualPos);
+        return clamp(raw, -1.0f, 1.0f);
+    }
+
+    /** Smooth 0..1 active highlight weight for category pill idx (consistent across width, color, depth, and labels). */
+    public float getCategoryActiveWeight(int idx) {
+        if (allAppsDrawerOpen) return 0f;
+        float d = categoryWrapSwipe
+                ? wrappedDistance(categoryVisualPos, idx, CATEGORY_COUNT)
+                : (categoryVisualPos - idx);
+        return clamp(1.0f - Math.abs(d), 0f, 1f);
     }
 
     public void onVerticalDrag(float deltaNormY) {
@@ -1118,7 +1182,9 @@ public final class LauncherWorld {
         float baseHw = (aspect >= 1.0f) ? 0.058f : 0.055f;
         float activeBoost = (aspect >= 1.0f) ? 0.024f : 0.024f;
         for (int i = 0; i < CATEGORY_COUNT; i++) {
-            float d = wrappedDistance(categoryVisualPos, i, CATEGORY_COUNT);
+            float d = categoryWrapSwipe
+                    ? wrappedDistance(categoryVisualPos, i, CATEGORY_COUNT)
+                    : (categoryVisualPos - i);
             float activeW = clamp(1.0f - Math.abs(d), 0f, 1f);
             catHalfWsTmp[i] = baseHw + activeW * activeBoost;
             totalW += catHalfWsTmp[i] * 2f;
@@ -1144,28 +1210,36 @@ public final class LauncherWorld {
         swayX += (targetSwayX - swayX) * swayAlpha;
         swayY += (targetSwayY - swayY) * swayAlpha;
 
-        // 2. Category horizontal spring (fluid liquid-smooth M3E curve: k=300, c=28)
+        // 2. Category horizontal spring (silky fluid M3E glide: k=215, c=26.5 — zero wrap tweak!)
         if (!horizDragging) {
-            float diff = wrappedDistance(categoryIndex, categoryVisualPos, CATEGORY_COUNT);
-            float acc = diff * 300.0f - categoryVel * 28.0f;
+            float diff = categoryWrapSwipe
+                    ? wrappedDistance(categoryIndex, categoryVisualPos, CATEGORY_COUNT)
+                    : (categoryIndex - categoryVisualPos);
+            float acc = diff * 215.0f - categoryVel * 26.5f;
             categoryVel += acc * dt;
+            float prevPos = categoryVisualPos;
             categoryVisualPos += categoryVel * dt;
+            waveParallaxX += (categoryVisualPos - prevPos) * 0.45f;
             if (Math.abs(diff) < 0.0015f && Math.abs(categoryVel) < 0.005f) {
                 categoryVisualPos = categoryIndex;
                 categoryVel = 0f;
+                categoryWrapSwipe = false;
             }
         }
-        // Keep categoryVisualPos nicely wrapped near [0..CATEGORY_COUNT)
-        while (categoryVisualPos < -0.5f) categoryVisualPos += CATEGORY_COUNT;
-        while (categoryVisualPos >= CATEGORY_COUNT - 0.5f) categoryVisualPos -= CATEGORY_COUNT;
+        if (categoryWrapSwipe) {
+            // Only wrap modulo CATEGORY_COUNT during continuous swipe wrap (never snaps waveParallaxX!)
+            while (categoryVisualPos < -0.5f) categoryVisualPos += CATEGORY_COUNT;
+            while (categoryVisualPos >= CATEGORY_COUNT - 0.5f) categoryVisualPos -= CATEGORY_COUNT;
+        } else {
+            categoryVisualPos = clamp(categoryVisualPos, -0.35f, CATEGORY_COUNT - 0.65f);
+        }
         float catFrac = Math.abs(categoryVisualPos - Math.round(categoryVisualPos));
-        categoryMergeStrength = clamp(catFrac * 2.5f, 0f, 1f);
-        waveParallaxX = categoryVisualPos * 0.55f;
+        categoryMergeStrength = clamp(catFrac * 2.4f, 0f, 1f);
 
-        // 3. Vertical page spring + 3D All-Apps Drawer spring
+        // 3. Vertical page spring + 3D All-Apps Drawer spring (velvety M3E fluid curves)
         if (!vertDragging) {
             float pDiff = pageIndex - pageVisualPos;
-            float pAcc = pDiff * 300.0f - pageVel * 28.0f;
+            float pAcc = pDiff * 225.0f - pageVel * 26.5f;
             pageVel += pAcc * dt;
             pageVisualPos += pageVel * dt;
             if (Math.abs(pDiff) < 0.0015f && Math.abs(pageVel) < 0.005f) {
@@ -1180,7 +1254,7 @@ public final class LauncherWorld {
             }
         }
         float targetDrawer = allAppsDrawerOpen ? 1.0f : 0.0f;
-        float drAcc = (targetDrawer - drawerAnimProgress) * 280f - drawerAnimVel * 26f;
+        float drAcc = (targetDrawer - drawerAnimProgress) * 215f - drawerAnimVel * 25.5f;
         drawerAnimVel += drAcc * dt;
         drawerAnimProgress = clamp(drawerAnimProgress + drawerAnimVel * dt, 0f, 1.04f);
         if (Math.abs(targetDrawer - drawerAnimProgress) < 0.002f && Math.abs(drawerAnimVel) < 0.006f) {
@@ -1249,9 +1323,9 @@ public final class LauncherWorld {
         // Soft elastic orb-on-orb neighbor bumping so moving orbs physically knock neighbors aside!
         resolveVisibleOrbRepulsion();
 
-        // 5. 3D LiveArea Orbit & 40ms-staggered fluid budding springs
+        // 5. 3D LiveArea Orbit & 32ms-staggered fluid budding springs
         float targetOrbit = orbitOpen ? 1.0f : 0.0f;
-        float oAcc = (targetOrbit - orbitProgress) * 320f - orbitVel * 28f;
+        float oAcc = (targetOrbit - orbitProgress) * 260f - orbitVel * 25.5f;
         orbitVel += oAcc * dt;
         orbitProgress = clamp(orbitProgress + orbitVel * dt, 0f, 1.08f);
         if (Math.abs(targetOrbit - orbitProgress) < 0.002f && Math.abs(orbitVel) < 0.008f) {
@@ -1261,10 +1335,10 @@ public final class LauncherWorld {
         if (orbitOpen) {
             orbitElapsedSec += dt;
             for (int i = 0; i < orbitSubCount; i++) {
-                float delay = i * 0.040f; // 40ms M3E stagger
+                float delay = i * 0.032f; // 32ms fluid M3E stagger
                 if (orbitElapsedSec >= delay) {
-                    // M3E spring/bouncy: damping 0.55, omega 20 => k=400, c=22
-                    float sAcc = (1.0f - orbitSubProgress[i]) * 400f - orbitSubVel[i] * 22f;
+                    // Plush M3E expressive spring bloom: k=320, c=22.5
+                    float sAcc = (1.0f - orbitSubProgress[i]) * 320f - orbitSubVel[i] * 22.5f;
                     orbitSubVel[i] += sAcc * dt;
                     orbitSubProgress[i] = clamp(orbitSubProgress[i] + orbitSubVel[i] * dt, 0f, 1.12f);
                 }
@@ -1298,7 +1372,7 @@ public final class LauncherWorld {
         float ballTargetY = (scrubberActive || tubeFilterActive)
                 ? getAzTickNormY(tubeFilterActive ? tubeFilterLetterIdx : scrubberLetterIdx)
                 : getAzTickNormY(0);
-        float bAcc = (ballTargetY - tubeBallNormY) * 260f - tubeBallVelY * 18f;
+        float bAcc = (ballTargetY - tubeBallNormY) * 290f - tubeBallVelY * 24f;
         tubeBallVelY += bAcc * dt;
         tubeBallNormY = clamp(tubeBallNormY + tubeBallVelY * dt, azRailTopNorm, azRailBotNorm);
         tubeBallSpinRad += tubeBallVelY * dt * 28.0f;
@@ -1307,7 +1381,7 @@ public final class LauncherWorld {
 
         // 6B. 3D Floating Settings Hub fluid spring
         float targetSet = settingsOpen ? 1.0f : 0.0f;
-        float setAcc = (targetSet - settingsProgress) * 310f - settingsVel * 27f;
+        float setAcc = (targetSet - settingsProgress) * 240f - settingsVel * 26.5f;
         settingsVel += setAcc * dt;
         settingsProgress = clamp(settingsProgress + settingsVel * dt, 0f, 1.06f);
         if (Math.abs(targetSet - settingsProgress) < 0.002f && Math.abs(settingsVel) < 0.008f) {
@@ -1331,7 +1405,7 @@ public final class LauncherWorld {
 
         // 9. Idle settled check
         boolean activeMotion = horizDragging || vertDragging || anySlotMoving
-                || Math.abs(categoryVel) > 0.005f || Math.abs(categoryVisualPos - categoryIndex) > 0.002f
+                || Math.abs(categoryVel) > 0.005f || Math.abs(getClampedCategoryDelta()) > 0.002f
                 || Math.abs(pageVel) > 0.005f || Math.abs(pageVisualPos - pageIndex) > 0.002f
                 || Math.abs(orbitVel) > 0.008f
                 || (orbitOpen && orbitElapsedSec < 0.55f)
@@ -1462,7 +1536,7 @@ public final class LauncherWorld {
         float rowStepY = landscape ? Math.max(0.08f, (botCenterY - topCenterY)) : ((botCenterY - topCenterY) / 3.0f);
 
         float pageShiftY = (pageIndex - pageVisualPos) * 0.72f + pullSearchProgress * 0.14f - swipeUpDrawerProgress * 0.12f;
-        float catShiftX = wrappedDistance(categoryIndex, categoryVisualPos, CATEGORY_COUNT) * 0.85f;
+        float catShiftX = getClampedCategoryDelta() * 0.78f;
         float dimFactor = Math.max(orbitProgress * 0.68f, settingsProgress * 0.76f);
         float swipeArcDepth = -0.65f * Math.min(1f, Math.abs(catShiftX) * 1.4f + Math.abs(pageShiftY) * 0.8f);
 

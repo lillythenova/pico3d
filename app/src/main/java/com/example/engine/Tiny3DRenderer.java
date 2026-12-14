@@ -54,10 +54,12 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     public static final int WALLPAPER_VITA_WAVE = 0;
     public static final int WALLPAPER_SYSTEM = 1;
     public static final int WALLPAPER_CUSTOM_PHOTO = 2;
+    public static final int WAVE_THEME_CUSTOM = -2;
 
     private volatile int engineMode = MODE_LAUNCHER;
     private volatile float modeTrans = 1.0f; // Smooth 0..1 3D camera transition between modes!
-    private volatile int waveThemeLock = -1; // -1 = auto per category, 0..7 = locked preset
+    private volatile int waveThemeLock = -1; // -2 = custom picked RGB, -1 = auto per category, 0..7 = locked preset
+    private volatile int customWaveColorArgb = 0xFF288CFF;
     private volatile int wallpaperMode = WALLPAPER_VITA_WAVE;
     private volatile boolean showSparkles = true;
     private volatile Bitmap pendingCustomWallpaper = null;
@@ -239,6 +241,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     private volatile int targetWaveThemeId = 0;
     // 8 RGB triples: [0..2]skyBot [3..5]skyMid [6..8]skyTop [9..11]bloom [12..14]deep [15..17]body [18..20]edge [21..23]frame
     private final float[] curTheme = new float[24];
+    private final float[] targetThemeBuf = new float[24];
 
     public Tiny3DRenderer(
             Context context,
@@ -301,6 +304,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
     public void setWallpaperMode(int mode) {
         this.wallpaperMode = mode;
+        this.launcherWorld.settingsWallpaperMode = mode;
     }
 
     public void setShowSparkles(boolean show) {
@@ -384,61 +388,45 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         this.waveThemeLock = themeMode;
         if (themeMode >= 0) {
             this.targetWaveThemeId = themeMode;
-        } else {
+        } else if (themeMode != WAVE_THEME_CUSTOM) {
             this.targetWaveThemeId = CATEGORY_WAVE_THEMES[launcherWorld.categoryIndex % CATEGORY_WAVE_THEMES.length];
         }
+    }
+
+    public void setCustomWaveColor(int argb) {
+        this.customWaveColorArgb = argb;
     }
 
     public void setWaveTheme(int themeId) {
         this.targetWaveThemeId = themeId;
     }
 
+    private void fillTargetTheme(float[] out24) {
+        if (waveThemeLock == WAVE_THEME_CUSTOM) {
+            VitaWaveTheme.buildCustomThemeFromArgb(customWaveColorArgb, out24);
+        } else {
+            VitaWaveTheme.fillPresetTheme(VitaWaveTheme.byId(targetWaveThemeId), out24);
+        }
+    }
+
     private boolean isThemeTransitioning() {
-        VitaWaveTheme t = VitaWaveTheme.byId(targetWaveThemeId);
-        return Math.abs(t.waveBodyR - curTheme[15]) > 0.008f
-                || Math.abs(t.waveBodyG - curTheme[16]) > 0.008f
-                || Math.abs(t.waveBodyB - curTheme[17]) > 0.008f
-                || Math.abs(t.skyMidR - curTheme[3]) > 0.008f;
+        fillTargetTheme(targetThemeBuf);
+        return Math.abs(targetThemeBuf[15] - curTheme[15]) > 0.008f
+                || Math.abs(targetThemeBuf[16] - curTheme[16]) > 0.008f
+                || Math.abs(targetThemeBuf[17] - curTheme[17]) > 0.008f
+                || Math.abs(targetThemeBuf[3] - curTheme[3]) > 0.008f;
     }
 
     private void snapThemeColors(VitaWaveTheme t) {
-        curTheme[0]  = t.skyBotR;  curTheme[1]  = t.skyBotG;  curTheme[2]  = t.skyBotB;
-        curTheme[3]  = t.skyMidR;  curTheme[4]  = t.skyMidG;  curTheme[5]  = t.skyMidB;
-        curTheme[6]  = t.skyTopR;  curTheme[7]  = t.skyTopG;  curTheme[8]  = t.skyTopB;
-        curTheme[9]  = t.bloomR;   curTheme[10] = t.bloomG;   curTheme[11] = t.bloomB;
-        curTheme[12] = t.waveDeepR;curTheme[13] = t.waveDeepG;curTheme[14] = t.waveDeepB;
-        curTheme[15] = t.waveBodyR;curTheme[16] = t.waveBodyG;curTheme[17] = t.waveBodyB;
-        curTheme[18] = t.waveEdgeR;curTheme[19] = t.waveEdgeG;curTheme[20] = t.waveEdgeB;
-        curTheme[21] = t.frameR;   curTheme[22] = t.frameG;   curTheme[23] = t.frameB;
+        VitaWaveTheme.fillPresetTheme(t, curTheme);
     }
 
     private void updateThemeColorsSmooth(float dt) {
-        VitaWaveTheme t = VitaWaveTheme.byId(targetWaveThemeId);
-        float k = Math.min(1.0f, dt * 6.5f);
-        curTheme[0]  += (t.skyBotR   - curTheme[0])  * k;
-        curTheme[1]  += (t.skyBotG   - curTheme[1])  * k;
-        curTheme[2]  += (t.skyBotB   - curTheme[2])  * k;
-        curTheme[3]  += (t.skyMidR   - curTheme[3])  * k;
-        curTheme[4]  += (t.skyMidG   - curTheme[4])  * k;
-        curTheme[5]  += (t.skyMidB   - curTheme[5])  * k;
-        curTheme[6]  += (t.skyTopR   - curTheme[6])  * k;
-        curTheme[7]  += (t.skyTopG   - curTheme[7])  * k;
-        curTheme[8]  += (t.skyTopB   - curTheme[8])  * k;
-        curTheme[9]  += (t.bloomR    - curTheme[9])  * k;
-        curTheme[10] += (t.bloomG    - curTheme[10]) * k;
-        curTheme[11] += (t.bloomB    - curTheme[11]) * k;
-        curTheme[12] += (t.waveDeepR - curTheme[12]) * k;
-        curTheme[13] += (t.waveDeepG - curTheme[13]) * k;
-        curTheme[14] += (t.waveDeepB - curTheme[14]) * k;
-        curTheme[15] += (t.waveBodyR - curTheme[15]) * k;
-        curTheme[16] += (t.waveBodyG - curTheme[16]) * k;
-        curTheme[17] += (t.waveBodyB - curTheme[17]) * k;
-        curTheme[18] += (t.waveEdgeR - curTheme[18]) * k;
-        curTheme[19] += (t.waveEdgeG - curTheme[19]) * k;
-        curTheme[20] += (t.waveEdgeB - curTheme[20]) * k;
-        curTheme[21] += (t.frameR    - curTheme[21]) * k;
-        curTheme[22] += (t.frameG    - curTheme[22]) * k;
-        curTheme[23] += (t.frameB    - curTheme[23]) * k;
+        fillTargetTheme(targetThemeBuf);
+        float k = Math.min(1.0f, dt * 8.5f);
+        for (int i = 0; i < 24; i++) {
+            curTheme[i] += (targetThemeBuf[i] - curTheme[i]) * k;
+        }
     }
 
     public void setWireframeMode(boolean enabled) {
@@ -775,16 +763,9 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         float visibleHalfH = frontDist * tanHalfFovY;
         float visibleHalfW = visibleHalfH * aspect;
 
-        float boxHalfH;
-        float boxHalfW;
-        if (aspect >= 1.0f) {
-            // Balanced widescreen glass showcase with clean breathing room for landscape HUD
-            boxHalfH = Math.max(1.32f, visibleHalfH * 0.74f);
-            boxHalfW = Math.min(visibleHalfW * 0.84f, boxHalfH * 2.15f);
-        } else {
-            boxHalfH = Math.max(1.45f, visibleHalfH * 0.72f);
-            boxHalfW = Math.max(1.05f, visibleHalfW * 0.88f);
-        }
+        // Make the 3D physics glass box fill the ENTIRE screen edge-to-edge in both portrait & landscape!
+        float boxHalfH = Math.max(1.35f, visibleHalfH * 0.985f);
+        float boxHalfW = Math.max(1.05f, visibleHalfW * 0.985f);
         world.setBoxBounds(boxHalfW, boxHalfH, halfD);
 
         // Fixed aspect-independent studio upper-front-left key light (consistent lighting in portrait & landscape!)
@@ -961,9 +942,11 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
                 frameDrawCalls++;
             }
 
-            // PASS 1: Front-to-back OPAQUE 3D App Icon Spheres (reflecting real active wallpaper environment!)
+            // PASS 1: Front-to-back OPAQUE 3D App Icon Spheres (supports 1..64+ app orbs seamlessly!)
             sortBodiesFrontToBackCoherent(count);
-            if (isSwarm) {
+            if (!world.isBenchmarkMode() && (launcherWorld.visibleOrbCount > 0 || launcherWorld.getTotalAppCount() > 0)) {
+                drawAllSandboxAppOrbs(count);
+            } else if (isSwarm) {
                 drawSwarmSpheresOpaque(count);
             } else {
                 drawHeroSpheresOpaque(count, heroOccCount);
@@ -1096,10 +1079,12 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         }
         int uploaded = iconAtlas.uploadPendingBatchOnGlThread(8);
 
-        int desiredTheme = (waveThemeLock >= 0)
-                ? waveThemeLock
-                : CATEGORY_WAVE_THEMES[launcherWorld.categoryIndex % CATEGORY_WAVE_THEMES.length];
-        targetWaveThemeId = desiredTheme;
+        if (waveThemeLock != WAVE_THEME_CUSTOM) {
+            int desiredTheme = (waveThemeLock >= 0)
+                    ? waveThemeLock
+                    : CATEGORY_WAVE_THEMES[launcherWorld.categoryIndex % CATEGORY_WAVE_THEMES.length];
+            targetWaveThemeId = desiredTheme;
+        }
         updateThemeColorsSmooth(dt);
         syncActiveEnvironmentToLauncher();
 
@@ -1568,6 +1553,42 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         }
 
         swarmSphereBatch.unbind(aSwarmNormal, aSwarmTexCoord, aSwarmInst);
+    }
+
+    /**
+     * Renders ALL 1..64+ 3D Physics Box spheres as crisp rolling 3D App Icon Orbs in batched GPU calls!
+     */
+    private void drawAllSandboxAppOrbs(int count) {
+        int totalInstalled = launcherWorld.getTotalAppCount();
+        int visCount = launcherWorld.visibleOrbCount;
+        vitaLauncherRenderer.updateLiveCamera(vpMatrix, 0f, 0f, cameraZ);
+        int offset = 0;
+        while (offset < count) {
+            int batch = Math.min(ShaderProgram.VITA_ORB_BATCH_MAX, count - offset);
+            for (int i = 0; i < batch; i++) {
+                int bodyIdx = sortedIndices[offset + i];
+                Body3D b = world.getBody(bodyIdx);
+                int slot = (visCount > 0 && count <= visCount)
+                        ? launcherWorld.orbAtlasSlot[bodyIdx % visCount]
+                        : (totalInstalled > 0 ? launcherWorld.getAppAtlasSlot(bodyIdx % totalInstalled) : bodyIdx);
+                int argb = iconAtlas.getDominantColorArgb(slot);
+                int p = i * 4;
+                sandboxOrbPosR[p] = b.x; sandboxOrbPosR[p + 1] = b.y; sandboxOrbPosR[p + 2] = b.z; sandboxOrbPosR[p + 3] = b.radius;
+                AppIconAtlas.getTileUvRect(slot, sandboxUvTmp);
+                sandboxOrbUv[p] = sandboxUvTmp[0]; sandboxOrbUv[p + 1] = sandboxUvTmp[1];
+                sandboxOrbUv[p + 2] = sandboxUvTmp[2]; sandboxOrbUv[p + 3] = sandboxUvTmp[3];
+                sandboxOrbAccent[p]     = ((argb >> 16) & 0xFF) / 255f;
+                sandboxOrbAccent[p + 1] = ((argb >> 8) & 0xFF) / 255f;
+                sandboxOrbAccent[p + 2] = (argb & 0xFF) / 255f;
+                sandboxOrbAccent[p + 3] = (b.highlight > 0.1f) ? 2.0f : 1.0f;
+                sandboxOrbQuat[p] = b.qx; sandboxOrbQuat[p + 1] = b.qy; sandboxOrbQuat[p + 2] = b.qz; sandboxOrbQuat[p + 3] = b.qw;
+            }
+            frameDrawCalls += vitaLauncherRenderer.drawVitaOrbBatch(
+                    batch, sandboxOrbPosR, sandboxOrbUv, sandboxOrbAccent, sandboxOrbQuat,
+                    waveTiltX, waveTiltY, true, curTheme
+            );
+            offset += batch;
+        }
     }
 
     /**

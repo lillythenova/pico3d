@@ -24,7 +24,7 @@ public final class PhysicsWorld {
 
     public static final int DEFAULT_SPHERE_COUNT = 5;
     public static final int MIN_SPHERES = 1;
-    public static final int MAX_SANDBOX_SPHERES = 12;
+    public static final int MAX_SANDBOX_SPHERES = 64;
     public static final int BENCHMARK_SPHERE_COUNT = 100;
     public static final int BENCHMARK_200_COUNT = 200;
     public static final int MAX_CAPACITY = 200;

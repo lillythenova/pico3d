@@ -805,7 +805,10 @@ public final class ShaderProgram {
             "  vec4 wp = uModelMatrix * vec4(aPos, 1.0);\n" +
             "  gl_Position = uVpMatrix * wp;\n" +
             "  vWorldPos = wp.xyz;\n" +
-            "  vWorldNormal = normalize((uModelMatrix * vec4(aNormal, 0.0)).xyz);\n" +
+            "  vec3 c0 = normalize(uModelMatrix[0].xyz);\n" +
+            "  vec3 c1 = normalize(uModelMatrix[1].xyz);\n" +
+            "  vec3 c2 = normalize(uModelMatrix[2].xyz);\n" +
+            "  vWorldNormal = normalize(c0 * aNormal.x + c1 * aNormal.y + c2 * aNormal.z);\n" +
             "  vLocalPos = aPos;\n" +
             "}\n";
 

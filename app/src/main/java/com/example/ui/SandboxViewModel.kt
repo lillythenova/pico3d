@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.update
 import kotlin.math.sqrt
 
 data class SandboxUiState(
-    val isDebugVisible: Boolean = true,
+    val isDebugVisible: Boolean = false,
     val isWireframeEnabled: Boolean = false,
     val isTiltPadVisible: Boolean = false,
     val isTuningOpen: Boolean = false,

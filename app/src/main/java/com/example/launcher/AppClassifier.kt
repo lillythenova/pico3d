@@ -32,6 +32,12 @@ object AppClassifier {
         "canva", "ibispaint", "framed", "mereframe"
     )
 
+    // Explicit browser, system settings, launcher & AI assistant tokens that Play Store sometimes flags as SOCIAL
+    private val TOOL_OVERRIDE_HINTS = arrayOf(
+        "browser", "brave", "vanadium", "chrome", "firefox", "cromite", "mull", "opera", "edge",
+        "settings", "launcher", "chatgpt", "openai", "claude", "gemini", "perplexity"
+    )
+
     private val TOOLS_HINTS = arrayOf(
         "chatgpt", "openai", "claude", "gemini", "perplexity",
         "browser", "brave", "vanadium", "chrome", "firefox", "cromite", "mull", "opera", "edge",
@@ -72,6 +78,9 @@ object AppClassifier {
     fun classify(packageName: String, label: String, appCategory: Int): LauncherCategory {
         val pkg = packageName.lowercase(Locale.ROOT)
         val lbl = label.lowercase(Locale.ROOT)
+
+        // 0. Explicit browser / system settings / launcher / AI tool override (prevents Brave/Settings landing in Social)
+        if (matchesToken(pkg, lbl, TOOL_OVERRIDE_HINTS)) return LauncherCategory.TOOLS
 
         // 1. Trust official Google Play / Android ApplicationInfo.category first!
         when (appCategory) {

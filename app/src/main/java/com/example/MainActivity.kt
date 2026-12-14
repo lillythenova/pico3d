@@ -45,6 +45,7 @@ import com.example.ui.LauncherModal
 import com.example.ui.LauncherSettingsSheet
 import com.example.ui.SandboxScreen
 import com.example.ui.SearchIslandOverlay
+import com.example.ui.WaveColorPickerOverlay
 import com.example.ui.theme.Pico3DTheme
 import java.util.concurrent.Executors
 
@@ -81,6 +82,7 @@ class MainActivity : ComponentActivity() {
     private var isDefaultHomeState by mutableStateOf(false)
     private var wallpaperModeState by mutableIntStateOf(LauncherPrefs.WALLPAPER_VITA_WAVE)
     private var waveThemeModeState by mutableIntStateOf(-1)
+    private var customWaveColorState by mutableIntStateOf(0xFF288CFF.toInt())
     private var showSparklesState by mutableStateOf(true)
     private var showHomeLabelsState by mutableStateOf(true)
     private var tiltEnabledState by mutableStateOf(true)
@@ -101,6 +103,7 @@ class MainActivity : ComponentActivity() {
 
         wallpaperModeState = prefs.wallpaperMode
         waveThemeModeState = prefs.waveThemeMode
+        customWaveColorState = prefs.customWaveColorArgb
         showSparklesState = prefs.showSparkles
         showHomeLabelsState = prefs.showHomeLabels
         tiltEnabledState = prefs.tiltEnabled
@@ -119,6 +122,7 @@ class MainActivity : ComponentActivity() {
         val surfaceView = Pico3DSurfaceView(this)
         glSurfaceView = surfaceView
         surfaceView.setWallpaperMode(wallpaperModeState)
+        surfaceView.setCustomWaveColor(customWaveColorState)
         surfaceView.setWaveThemeLock(waveThemeModeState)
         surfaceView.setShowSparkles(showSparklesState)
         surfaceView.setShowHomeLabels(showHomeLabelsState)
@@ -196,11 +200,10 @@ class MainActivity : ComponentActivity() {
 
             override fun onOrbLongPress(appIdx: Int) {
                 val app = currentAppsSnapshot.getOrNull(appIdx) ?: return
-                // Hold down on any app icon -> directly favorites/unfavorites it for Home!
-                val added = prefs.togglePin(app.key)
-                pinnedKeysState = prefs.getPinnedKeys().toSet()
-                surfaceView.showFavoriteToast(appIdx, added)
-                appRepo.reloadAsync()
+                // Hold down blooms the 3D LiveArea / phone2 Orbit showing what you can do with this app!
+                val pinLabel = if (prefs.isPinned(app.key)) "Unpin" else "Favorite"
+                val fourthLabel = if (app.isSystemApp) "Settings" else "Uninstall"
+                surfaceView.setOrbitSubLabels(arrayOf(pinLabel, "Category", "App Info", fourthLabel))
             }
 
             override fun onLaunchApp(appIdx: Int) {
@@ -221,7 +224,9 @@ class MainActivity : ComponentActivity() {
                 }
                 when (subIdx) {
                     0 -> {
-                        prefs.togglePin(app.key)
+                        val added = prefs.togglePin(app.key)
+                        pinnedKeysState = prefs.getPinnedKeys().toSet()
+                        surfaceView.showFavoriteToast(appIdx, added)
                         appRepo.reloadAsync()
                     }
                     1 -> {
@@ -446,6 +451,47 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
                                     }
+                                    LauncherModal.WAVE_COLOR_PICKER -> WaveColorPickerOverlay(
+                                        initialArgb = when {
+                                            waveThemeModeState == LauncherPrefs.WAVE_THEME_CUSTOM -> customWaveColorState
+                                            waveThemeModeState in 0 until VitaWaveTheme.PRESETS.size ->
+                                                VitaWaveTheme.byId(waveThemeModeState).swatchArgb
+                                            else -> customWaveColorState
+                                        },
+                                        waveThemeMode = waveThemeModeState,
+                                        onColorChanged = { argb ->
+                                            customWaveColorState = argb
+                                            prefs.customWaveColorArgb = argb
+                                            waveThemeModeState = LauncherPrefs.WAVE_THEME_CUSTOM
+                                            prefs.waveThemeMode = LauncherPrefs.WAVE_THEME_CUSTOM
+                                            wallpaperModeState = LauncherPrefs.WALLPAPER_VITA_WAVE
+                                            prefs.wallpaperMode = wallpaperModeState
+                                            applyWallpaperWindowMode(wallpaperModeState)
+                                            surfaceView.setWallpaperMode(wallpaperModeState)
+                                            surfaceView.setCustomWaveColor(argb)
+                                            surfaceView.setWaveThemeLock(LauncherPrefs.WAVE_THEME_CUSTOM)
+                                            sync3DSettingsVisuals()
+                                        },
+                                        onSelectAuto = {
+                                            waveThemeModeState = LauncherPrefs.WAVE_THEME_AUTO
+                                            prefs.waveThemeMode = LauncherPrefs.WAVE_THEME_AUTO
+                                            surfaceView.setWaveThemeLock(LauncherPrefs.WAVE_THEME_AUTO)
+                                            sync3DSettingsVisuals()
+                                        },
+                                        onSelectPreset = { id ->
+                                            waveThemeModeState = id
+                                            prefs.waveThemeMode = id
+                                            customWaveColorState = VitaWaveTheme.byId(id).swatchArgb
+                                            prefs.customWaveColorArgb = customWaveColorState
+                                            wallpaperModeState = LauncherPrefs.WALLPAPER_VITA_WAVE
+                                            prefs.wallpaperMode = wallpaperModeState
+                                            applyWallpaperWindowMode(wallpaperModeState)
+                                            surfaceView.setWallpaperMode(wallpaperModeState)
+                                            surfaceView.setWaveThemeLock(id)
+                                            sync3DSettingsVisuals()
+                                        },
+                                        onDismiss = { setModal(LauncherModal.NONE) }
+                                    )
                                 }
                             }
                         }
@@ -672,6 +718,7 @@ class MainActivity : ComponentActivity() {
         glSurfaceView?.syncSettingsVisuals(
             wallpaperModeState,
             waveThemeModeState,
+            customWaveColorState,
             showSparklesState,
             showHomeLabelsState,
             tiltEnabledState,
@@ -708,19 +755,13 @@ class MainActivity : ComponentActivity() {
                 pickWallpaperLauncher.launch("image/*")
             }
             LauncherWorld.SET_THEME_AUTO -> {
-                waveThemeModeState = -1
-                prefs.waveThemeMode = -1
-                sv.setWaveThemeLock(-1)
+                waveThemeModeState = LauncherPrefs.WAVE_THEME_AUTO
+                prefs.waveThemeMode = LauncherPrefs.WAVE_THEME_AUTO
+                sv.setWaveThemeLock(LauncherPrefs.WAVE_THEME_AUTO)
             }
-            in LauncherWorld.SET_THEME_BASE until (LauncherWorld.SET_THEME_BASE + VitaWaveTheme.PRESETS.size) -> {
-                val preset = controlId - LauncherWorld.SET_THEME_BASE
-                waveThemeModeState = preset
-                prefs.waveThemeMode = preset
-                wallpaperModeState = LauncherPrefs.WALLPAPER_VITA_WAVE
-                prefs.wallpaperMode = wallpaperModeState
-                applyWallpaperWindowMode(wallpaperModeState)
-                sv.setWallpaperMode(wallpaperModeState)
-                sv.setWaveThemeLock(preset)
+            LauncherWorld.SET_COLOR_PICKER -> {
+                sv.close3DSettings()
+                setModal(LauncherModal.WAVE_COLOR_PICKER)
             }
             LauncherWorld.SET_TOGGLE_SPARKLES -> {
                 showSparklesState = !showSparklesState

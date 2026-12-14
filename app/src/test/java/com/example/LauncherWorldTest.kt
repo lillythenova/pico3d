@@ -1,6 +1,8 @@
 package com.example
 
 import com.example.engine.LauncherWorld
+import com.example.engine.PhysicsWorld
+import com.example.engine.VitaWaveTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -296,5 +298,45 @@ class LauncherWorldTest {
                 assertTrue("Landscape orbs $i and $j overlap (dist=$distPx, min=$minPx)", distPx > minPx * 1.04f)
             }
         }
+    }
+
+    @Test
+    fun toolsOrMiscToHome_glidesLinearlyWithoutWrapTweak() {
+        val w = buildWorldWithApps(10)
+        // Jump to Tools (4) and settle
+        w.setCategory(4)
+        repeat(120) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        assertEquals(4, w.categoryIndex)
+
+        // Tap Home (0) -> must glide smoothly leftward 4 -> 0 with ZERO forward wrap past 5!
+        w.setCategory(0)
+        var prevPos = w.categoryVisualPos
+        var prevParallax = w.waveParallaxX
+        for (frame in 0 until 90) {
+            w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+            assertTrue("Tools->Home must never wrap past Tools (pos=${w.categoryVisualPos})", w.categoryVisualPos <= 4.05f)
+            assertTrue("Clamped delta must stay bounded in [-1, 1]", w.getClampedCategoryDelta() in -1.0f..1.0f)
+            assertTrue("Wave parallax must stay continuous with zero snap (jump=${abs(w.waveParallaxX - prevParallax)})", abs(w.waveParallaxX - prevParallax) < 0.20f)
+            assertTrue("Position must move continuously without jump (dp=${abs(w.categoryVisualPos - prevPos)})", abs(w.categoryVisualPos - prevPos) < 0.45f)
+            prevPos = w.categoryVisualPos
+            prevParallax = w.waveParallaxX
+        }
+        assertEquals(0f, w.categoryVisualPos, 0.02f)
+    }
+
+    @Test
+    fun customWaveThemeAndExpandedSandboxCap_areValid() {
+        val out = FloatArray(24)
+        for (argb in intArrayOf(0xFF00E5FF.toInt(), 0xFFD91E48.toInt(), 0xFF1A1E28.toInt(), 0xFFFFFFFF.toInt())) {
+            VitaWaveTheme.buildCustomThemeFromArgb(argb, out)
+            for (i in 0 until 24) {
+                assertTrue("Theme component $i out of [0,1] (${out[i]})", out[i] in 0f..1f && !out[i].isNaN())
+            }
+        }
+        val pw = PhysicsWorld()
+        pw.resetSandbox(20)
+        assertEquals("Physics Sandbox must support >12 spheres", 20, pw.bodyCount)
+        assertTrue("Adding beyond 20 spheres up to 64 must succeed", pw.addSphere())
+        assertEquals(21, pw.bodyCount)
     }
 }

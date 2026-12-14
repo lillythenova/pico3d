@@ -83,10 +83,15 @@ class LauncherPrefs(context: Context) {
         if (dirty) editor.apply()
     }
 
-    /** -1 = Auto shift wave theme per category, 0..7 = locked VitaWaveTheme preset id. */
+    /** -2 = Custom Color Picker color, -1 = Auto shift wave theme per category, 0..7 = locked VitaWaveTheme preset id. */
     var waveThemeMode: Int
         get() = prefs.getInt(KEY_WAVE_THEME_MODE, -1)
         set(value) = prefs.edit().putInt(KEY_WAVE_THEME_MODE, value).apply()
+
+    /** Custom ARGB color selected via the live HSV Wave Color Picker (used when waveThemeMode == WAVE_THEME_CUSTOM). */
+    var customWaveColorArgb: Int
+        get() = prefs.getInt(KEY_CUSTOM_WAVE_COLOR, 0xFF288CFF.toInt())
+        set(value) = prefs.edit().putInt(KEY_CUSTOM_WAVE_COLOR, value).apply()
 
     /** 0 = PS Vita Silk Wave, 1 = Phone System Wallpaper (Transparent), 2 = Custom Photo Wallpaper. */
     var wallpaperMode: Int
@@ -120,6 +125,7 @@ class LauncherPrefs(context: Context) {
         private const val KEY_PINNED_LIST = "pinned_keys_v1"
         private const val KEY_CAT_PREFIX = "cat_override_"
         private const val KEY_WAVE_THEME_MODE = "wave_theme_mode"
+        private const val KEY_CUSTOM_WAVE_COLOR = "custom_wave_color"
         private const val KEY_WALLPAPER_MODE = "wallpaper_mode"
         private const val KEY_SHOW_SPARKLES = "show_sparkles"
         private const val KEY_SHOW_LABELS = "show_home_labels"
@@ -127,6 +133,8 @@ class LauncherPrefs(context: Context) {
         private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
         private const val KEY_POOL_SOUNDS_ENABLED = "pool_sounds_enabled"
 
+        const val WAVE_THEME_CUSTOM = -2
+        const val WAVE_THEME_AUTO = -1
         const val WALLPAPER_VITA_WAVE = 0
         const val WALLPAPER_SYSTEM = 1
         const val WALLPAPER_CUSTOM_PHOTO = 2
