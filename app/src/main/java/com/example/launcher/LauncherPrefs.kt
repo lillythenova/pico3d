@@ -1,0 +1,107 @@
+package com.example.launcher
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/**
+ * Lightweight zero-SQLite SharedPreferences persistence for Vita3D Launcher pins,
+ * custom category overrides, and user preferences.
+ */
+class LauncherPrefs(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun hasSeededFavorites(): Boolean = prefs.getBoolean(KEY_SEEDED, false)
+
+    fun markFavoritesSeeded() {
+        prefs.edit().putBoolean(KEY_SEEDED, true).apply()
+    }
+
+    fun getPinnedKeys(): List<String> {
+        val raw = prefs.getString(KEY_PINNED_LIST, "") ?: ""
+        if (raw.isBlank()) return emptyList()
+        return raw.split('\n').filter { it.isNotBlank() }
+    }
+
+    fun setPinnedKeys(keys: List<String>) {
+        prefs.edit().putString(KEY_PINNED_LIST, keys.distinct().joinToString("\n")).apply()
+    }
+
+    fun isPinned(key: String): Boolean = getPinnedKeys().contains(key)
+
+    /** Toggles pin status and returns true if now pinned, false if unpinned. */
+    fun togglePin(key: String): Boolean {
+        val list = getPinnedKeys().toMutableList()
+        val added = if (list.remove(key)) {
+            false
+        } else {
+            list.add(key)
+            true
+        }
+        setPinnedKeys(list)
+        return added
+    }
+
+    fun setCategoryOverride(key: String, category: LauncherCategory) {
+        prefs.edit().putString(KEY_CAT_PREFIX + key, category.name).apply()
+    }
+
+    fun getCategoryOverride(key: String): LauncherCategory? {
+        return LauncherCategory.byNameOrNull(prefs.getString(KEY_CAT_PREFIX + key, null))
+    }
+
+    fun pruneMissingKeys(validKeys: Set<String>) {
+        val currentPins = getPinnedKeys()
+        val keptPins = currentPins.filter { validKeys.contains(it) }
+        val editor = prefs.edit()
+        var dirty = false
+        if (keptPins.size != currentPins.size) {
+            editor.putString(KEY_PINNED_LIST, keptPins.joinToString("\n"))
+            dirty = true
+        }
+        for (prefKey in prefs.all.keys) {
+            if (prefKey.startsWith(KEY_CAT_PREFIX)) {
+                val appKey = prefKey.substring(KEY_CAT_PREFIX.length)
+                if (!validKeys.contains(appKey)) {
+                    editor.remove(prefKey)
+                    dirty = true
+                }
+            }
+        }
+        if (dirty) editor.apply()
+    }
+
+    /** -1 = Auto shift wave theme per category, 0..7 = locked VitaWaveTheme preset id. */
+    var waveThemeMode: Int
+        get() = prefs.getInt(KEY_WAVE_THEME_MODE, -1)
+        set(value) = prefs.edit().putInt(KEY_WAVE_THEME_MODE, value).apply()
+
+    var showHomeLabels: Boolean
+        get() = prefs.getBoolean(KEY_SHOW_LABELS, true)
+        set(value) = prefs.edit().putBoolean(KEY_SHOW_LABELS, value).apply()
+
+    var tiltEnabled: Boolean
+        get() = prefs.getBoolean(KEY_TILT_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_TILT_ENABLED, value).apply()
+
+    var hapticsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_HAPTICS_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_HAPTICS_ENABLED, value).apply()
+
+    var poolSoundsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_POOL_SOUNDS_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_POOL_SOUNDS_ENABLED, value).apply()
+
+    companion object {
+        private const val PREFS_NAME = "vita3d_launcher_prefs"
+        private const val KEY_SEEDED = "seeded_favorites_v1"
+        private const val KEY_PINNED_LIST = "pinned_keys_v1"
+        private const val KEY_CAT_PREFIX = "cat_override_"
+        private const val KEY_WAVE_THEME_MODE = "wave_theme_mode"
+        private const val KEY_SHOW_LABELS = "show_home_labels"
+        private const val KEY_TILT_ENABLED = "tilt_enabled"
+        private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
+        private const val KEY_POOL_SOUNDS_ENABLED = "pool_sounds_enabled"
+    }
+}
