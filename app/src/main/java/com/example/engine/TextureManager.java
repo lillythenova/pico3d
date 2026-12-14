@@ -1,25 +1,30 @@
 package com.example.engine;
 
 import android.content.Context;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.graphics.Canvas;
-import android.graphics.Rect;
 import android.opengl.GLES20;
-import android.opengl.GLUtils;
 
-import com.example.R;
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 /**
- * Packs all 5 tactile studio materials into ONE compact 1024x512 RGB_565 Texture Atlas
- * (4x2 grid of 256x256 tiles) so ALL 100 depth-sorted spheres render with ZERO texture switches!
+ * Instant-boot mipmapped PBR + PS3/PS Vita silk texture loader.
+ *
+ * Loads 6 offline-baked, illumination-leveled, reflectance-calibrated RGBA textures from
+ * assets/pico3d_textures.pack (pre-inflated asynchronously from MainActivity.onCreate) directly
+ * into OpenGL ES 2.0 via glTexImage2D with zero runtime JPEG decoding, zero Bitmap allocations,
+ * zero premultiplied-alpha distortion, and zero FBM CPU loops on cold boot.
  *
  * Slots:
- * 0 = Veined Carrara Marble   (col 0, row 0)
- * 1 = Warm Walnut Wood        (col 1, row 0)
- * 2 = Brushed Copper Metal    (col 2, row 0)
- * 3 = Speckled Basalt Stone   (col 3, row 0)
- * 4 = Studio Checkerboard     (col 0, row 1)
+ * 0 = Veined Carrara Marble (256x256)
+ * 1 = Warm Walnut Wood (256x256)
+ * 2 = Brushed Copper Metal (128x128)
+ * 3 = Honed Basalt Stone (128x128)
+ * 4 = Studio Checkerboard (256x256)
+ * 5 = PS3/PS Vita 4-Channel Silk Flow (128x128)
  */
 public final class TextureManager {
 
@@ -30,171 +35,256 @@ public final class TextureManager {
     public static final int MATERIAL_CHECKER = 4;
     public static final int MATERIAL_COUNT = 5;
 
-    private static final int TILE_SIZE = 256;
-    private static final int ATLAS_W = 1024;
-    private static final int ATLAS_H = 512;
+    private static final int PACK_MAGIC = 0x50335458; // "P3TX"
+    private static final int PACK_SLOT_COUNT = MATERIAL_COUNT + 1;
+    private static final String PACK_ASSET_NAME = "pico3d_textures.pack";
 
-    private int atlasTexId = 0;
+    private static final int TILE_SIZE_DETAIL = 256;
+    private static final int TILE_SIZE_COMPACT = 128;
+    private static final int WAVE_TEX_SIZE = 128;
 
-    // Tile UV origins inside the 4x2 atlas
-    public static final float[] TILE_U = new float[]{0.00f, 0.25f, 0.50f, 0.75f, 0.00f};
-    public static final float[] TILE_V = new float[]{0.00f, 0.00f, 0.00f, 0.00f, 0.50f};
+    private static int tileSizeForSlot(int slot) {
+        return (slot == MATERIAL_COPPER || slot == MATERIAL_STONE) ? TILE_SIZE_COMPACT : TILE_SIZE_DETAIL;
+    }
 
-    // Per-material PBR-inspired surface response
-    public static final float[] SPEC_STRENGTH = new float[]{
-            0.95f, // Marble: glossy polished stone
-            0.48f, // Wood: warm satin oil
-            1.20f, // Copper: bright metallic sheen
-            0.30f, // Stone: matte speckled basalt
-            0.82f  // Checker: glossy studio enamel
-    };
-
-    public static final float[] GLOSS_TIGHT = new float[]{
-            0.95f, // Marble
-            0.35f, // Wood
-            0.85f, // Copper
-            0.15f, // Stone
-            0.80f  // Checker
+    // Physically-based material parameters (GGX roughness, metallic, alpha rough variation, triplanar scale)
+    public static final float[] ROUGHNESS = new float[]{
+            0.18f, // Marble: polished stone
+            0.42f, // Wood: hand-rubbed satin oil
+            0.26f, // Copper: brushed solid metal
+            0.78f, // Stone: honed matte terrazzo/basalt
+            0.22f  // Checker: satin studio calibration ceramic
     };
 
     public static final float[] METALLIC = new float[]{
-            0.05f, // Marble
+            0.00f, // Marble
             0.00f, // Wood
-            0.88f, // Copper (metallic tinted specular)
+            0.92f, // Copper (metallic tinted GGX + environment reflection)
             0.00f, // Stone
-            0.08f  // Checker
+            0.04f  // Checker
     };
 
-    public void loadAll(Context context) {
-        int[] ids = new int[1];
-        GLES20.glGenTextures(1, ids, 0);
-        atlasTexId = ids[0];
+    public static final float[] ROUGH_VAR = new float[]{
+            0.24f, // Marble: veins slightly rougher than polished body
+            0.28f, // Wood: grain pores rougher than smooth fiber
+            0.22f, // Copper: micro-brush specular variation
+            0.20f, // Stone: mineral chips subtly smoother than mortar
+            0.16f  // Checker: subtle tile seam matte groove
+    };
 
-        Bitmap atlas = Bitmap.createBitmap(ATLAS_W, ATLAS_H, Bitmap.Config.RGB_565);
-        Canvas canvas = new Canvas(atlas);
+    public static final float[] TILE_SCALE = new float[]{
+            0.58f, // Marble
+            0.66f, // Wood
+            0.72f, // Copper
+            0.42f, // Stone (larger architectural terrazzo pebbles, zero static noise)
+            1.00f  // Checker (equirectangular calibration globe)
+    };
 
-        drawResourceTile(context, canvas, MATERIAL_MARBLE, R.drawable.img_tex_marble_1797114181434, 0, 0);
-        drawResourceTile(context, canvas, MATERIAL_WOOD, R.drawable.img_tex_wood_1797114182012, 1, 0);
-        drawResourceTile(context, canvas, MATERIAL_COPPER, R.drawable.img_tex_copper_1797114180754, 2, 0);
-        drawResourceTile(context, canvas, MATERIAL_STONE, R.drawable.img_tex_stone_1797114180539, 3, 0);
+    public static final float[] USE_TRIPLANAR = new float[]{
+            1.0f, // Marble: seamless 3D triplanar (zero pole pinch!)
+            1.0f, // Wood: seamless 3D triplanar (zero bullseye swirl!)
+            1.0f, // Copper: seamless 3D triplanar (zero pole star!)
+            1.0f, // Stone: seamless 3D triplanar (zero pole stretch!)
+            0.0f  // Checker: clean anti-aliased calibration globe
+    };
 
-        Bitmap checker = createStudioCheckerBitmap();
-        canvas.drawBitmap(checker, 0, TILE_SIZE, null);
-        checker.recycle();
-
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, atlasTexId);
-        // GL_LINEAR without mipmaps prevents equirectangular UV wrap seams and maximizes cache speed
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
-
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, atlas, 0);
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
-        atlas.recycle();
+    private static final class DecodedPack {
+        final int[] sizes = new int[PACK_SLOT_COUNT];
+        final ByteBuffer[] pixels = new ByteBuffer[PACK_SLOT_COUNT];
     }
 
-    public int getAtlasTextureId() {
-        return atlasTexId;
-    }
+    private static final Object PREWARM_LOCK = new Object();
+    private static boolean prewarmInFlight = false;
+    private static DecodedPack prewarmedPack = null;
 
-    public int getGpuBytes() {
-        return (atlasTexId != 0) ? (ATLAS_W * ATLAS_H * 2) : 0;
-    }
+    private final int[] materialTexIds = new int[MATERIAL_COUNT];
+    private final int[] uploadedSizes = new int[PACK_SLOT_COUNT];
+    private int waveTexId = 0;
+    private boolean loaded = false;
 
-    private void drawResourceTile(Context context, Canvas canvas, int slot, int resId, int col, int row) {
-        Bitmap bmp = decodeCompactRgb565(context, resId);
-        if (bmp == null) {
-            bmp = createFallbackBitmap(slot);
+    /**
+     * Kicks off background decompression of pico3d_textures.pack right from MainActivity.onCreate()
+     * so RGBA buffers are already sitting in RAM by the time EGL invokes onSurfaceCreated().
+     */
+    public static void prewarmAsync(Context context) {
+        final Context appCtx = context.getApplicationContext();
+        synchronized (PREWARM_LOCK) {
+            if (prewarmInFlight || prewarmedPack != null) return;
+            prewarmInFlight = true;
         }
-        Rect dst = new Rect(col * TILE_SIZE, row * TILE_SIZE, (col + 1) * TILE_SIZE, (row + 1) * TILE_SIZE);
-        canvas.drawBitmap(bmp, null, dst, null);
-        bmp.recycle();
+        Thread t = new Thread(() -> {
+            DecodedPack pack = readPack(appCtx);
+            synchronized (PREWARM_LOCK) {
+                prewarmedPack = pack;
+                prewarmInFlight = false;
+                PREWARM_LOCK.notifyAll();
+            }
+        }, "Pico3D-TexPrewarm");
+        t.setPriority(Thread.MAX_PRIORITY);
+        t.setDaemon(true);
+        t.start();
     }
 
-    private Bitmap decodeCompactRgb565(Context context, int resId) {
-        try {
-            BitmapFactory.Options bounds = new BitmapFactory.Options();
-            bounds.inJustDecodeBounds = true;
-            BitmapFactory.decodeResource(context.getResources(), resId, bounds);
-
-            int sample = 1;
-            int minDim = Math.min(bounds.outWidth, bounds.outHeight);
-            while (minDim / (sample * 2) >= TILE_SIZE) {
-                sample *= 2;
+    private static DecodedPack consumePrewarmedOrLoad(Context context) {
+        synchronized (PREWARM_LOCK) {
+            while (prewarmInFlight) {
+                try {
+                    PREWARM_LOCK.wait();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
             }
+            if (prewarmedPack != null) {
+                DecodedPack pack = prewarmedPack;
+                prewarmedPack = null; // Free CPU buffers immediately after GL upload
+                return pack;
+            }
+        }
+        return readPack(context);
+    }
 
-            BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inSampleSize = sample;
-            opts.inPreferredConfig = Bitmap.Config.RGB_565;
-            opts.inScaled = false;
-            return BitmapFactory.decodeResource(context.getResources(), resId, opts);
-        } catch (Throwable t) {
+    private static DecodedPack readPack(Context context) {
+        try (InputStream raw = context.getAssets().open(PACK_ASSET_NAME);
+             DataInputStream in = new DataInputStream(new BufferedInputStream(raw, 65536))) {
+            int magic = in.readInt();
+            int count = in.readInt();
+            if (magic != PACK_MAGIC || count != PACK_SLOT_COUNT) {
+                return null;
+            }
+            DecodedPack pack = new DecodedPack();
+            byte[] scratch = new byte[65536];
+            for (int i = 0; i < PACK_SLOT_COUNT; i++) {
+                int sz = in.readInt();
+                int byteLen = sz * sz * 4;
+                ByteBuffer buf = ByteBuffer.allocateDirect(byteLen).order(ByteOrder.nativeOrder());
+                int remaining = byteLen;
+                while (remaining > 0) {
+                    int n = in.read(scratch, 0, Math.min(scratch.length, remaining));
+                    if (n < 0) return null;
+                    buf.put(scratch, 0, n);
+                    remaining -= n;
+                }
+                buf.position(0);
+                pack.sizes[i] = sz;
+                pack.pixels[i] = buf;
+            }
+            return pack;
+        } catch (IOException ignored) {
             return null;
         }
     }
 
-    private static Bitmap createStudioCheckerBitmap() {
-        int size = TILE_SIZE;
-        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565);
-        int[] pixels = new int[size * size];
+    public void loadAll(Context context) {
+        delete();
+        GLES20.glGenTextures(MATERIAL_COUNT, materialTexIds, 0);
+        int[] wIds = new int[1];
+        GLES20.glGenTextures(1, wIds, 0);
+        waveTexId = wIds[0];
 
-        final int lightTile = 0xFFECEFF4;
-        final int darkTile = 0xFF1A222E;
-        final int copperBand = 0xFFE08A4B;
-        final int cyanAccent = 0xFF4FD1E5;
+        DecodedPack pack = consumePrewarmedOrLoad(context);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
 
-        int cellsU = 12;
-        int cellsV = 6;
-        int cellW = size / cellsU;
-        int cellH = size / cellsV;
-
-        for (int y = 0; y < size; y++) {
-            int cy = y / Math.max(1, cellH);
-            boolean isEquator = Math.abs(y - size / 2) <= 3;
-            for (int x = 0; x < size; x++) {
-                int cx = x / Math.max(1, cellW);
-                boolean isMeridian = (x % (size / 4)) <= 2;
-
-                int color;
-                if (isEquator) {
-                    color = copperBand;
-                } else if (isMeridian && (y > size / 8 && y < size - size / 8)) {
-                    color = cyanAccent;
-                } else {
-                    color = ((cx + cy) % 2 == 0) ? lightTile : darkTile;
-                }
-                pixels[y * size + x] = color;
+        for (int slot = 0; slot < MATERIAL_COUNT; slot++) {
+            boolean repeatT = (slot != MATERIAL_CHECKER);
+            if (pack != null && pack.pixels[slot] != null) {
+                uploadRgba(materialTexIds[slot], pack.sizes[slot], pack.pixels[slot], repeatT);
+                uploadedSizes[slot] = pack.sizes[slot];
+            } else {
+                ByteBuffer fb = createTinyFallback(slot);
+                uploadRgba(materialTexIds[slot], 4, fb, repeatT);
+                uploadedSizes[slot] = 4;
             }
         }
-        bmp.setPixels(pixels, 0, size, 0, 0, size, size);
-        return bmp;
+
+        if (pack != null && pack.pixels[MATERIAL_COUNT] != null) {
+            uploadRgba(waveTexId, pack.sizes[MATERIAL_COUNT], pack.pixels[MATERIAL_COUNT], true);
+            uploadedSizes[MATERIAL_COUNT] = pack.sizes[MATERIAL_COUNT];
+        } else {
+            ByteBuffer fb = createTinyFallback(MATERIAL_COUNT);
+            uploadRgba(waveTexId, 4, fb, true);
+            uploadedSizes[MATERIAL_COUNT] = 4;
+        }
+
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+        loaded = true;
     }
 
-    private static Bitmap createFallbackBitmap(int slot) {
-        int size = TILE_SIZE;
-        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565);
-        int[] pixels = new int[size * size];
-        int baseColor = (slot == MATERIAL_MARBLE) ? 0xFFE6ECEA
-                : (slot == MATERIAL_WOOD) ? 0xFF6B4226
-                : (slot == MATERIAL_COPPER) ? 0xFFC97949 : 0xFF3E444E;
-        int stripeColor = (slot == MATERIAL_MARBLE) ? 0xFF1F5E59
-                : (slot == MATERIAL_WOOD) ? 0xFF9C6638
-                : (slot == MATERIAL_COPPER) ? 0xFFE3A071 : 0xFF7B8594;
-        for (int y = 0; y < size; y++) {
-            for (int x = 0; x < size; x++) {
-                double wave = Math.sin(x * 0.08 + Math.sin(y * 0.06) * 2.5);
-                pixels[y * size + x] = wave > 0.35 ? stripeColor : baseColor;
-            }
+    private static void uploadRgba(int texId, int size, ByteBuffer rgba, boolean repeatT) {
+        rgba.position(0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_REPEAT);
+        GLES20.glTexParameteri(
+                GLES20.GL_TEXTURE_2D,
+                GLES20.GL_TEXTURE_WRAP_T,
+                repeatT ? GLES20.GL_REPEAT : GLES20.GL_CLAMP_TO_EDGE
+        );
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_NEAREST);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexImage2D(
+                GLES20.GL_TEXTURE_2D,
+                0,
+                GLES20.GL_RGBA,
+                size,
+                size,
+                0,
+                GLES20.GL_RGBA,
+                GLES20.GL_UNSIGNED_BYTE,
+                rgba
+        );
+        GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
+    }
+
+    private static ByteBuffer createTinyFallback(int slot) {
+        int r, g, b, a;
+        if (slot == MATERIAL_MARBLE) { r = 210; g = 214; b = 212; a = 190; }
+        else if (slot == MATERIAL_WOOD) { r = 110; g = 68; b = 38; a = 140; }
+        else if (slot == MATERIAL_COPPER) { r = 224; g = 148; b = 112; a = 150; }
+        else if (slot == MATERIAL_STONE) { r = 92; g = 98; b = 108; a = 110; }
+        else if (slot == MATERIAL_CHECKER) { r = 180; g = 186; b = 194; a = 180; }
+        else { r = 160; g = 140; b = 160; a = 160; }
+
+        ByteBuffer buf = ByteBuffer.allocateDirect(4 * 4 * 4).order(ByteOrder.nativeOrder());
+        for (int i = 0; i < 16; i++) {
+            buf.put((byte) r).put((byte) g).put((byte) b).put((byte) a);
         }
-        bmp.setPixels(pixels, 0, size, 0, 0, size, size);
-        return bmp;
+        buf.position(0);
+        return buf;
+    }
+
+    public int getMaterialTextureId(int materialIndex) {
+        int slot = Math.abs(materialIndex) % MATERIAL_COUNT;
+        return materialTexIds[slot];
+    }
+
+    public int getWaveTextureId() {
+        return waveTexId;
+    }
+
+    public int getGpuBytes() {
+        if (!loaded) return 0;
+        long total = 0L;
+        for (int i = 0; i < PACK_SLOT_COUNT; i++) {
+            long sz = uploadedSizes[i] > 0 ? uploadedSizes[i]
+                    : (i < MATERIAL_COUNT ? tileSizeForSlot(i) : WAVE_TEX_SIZE);
+            total += (sz * sz * 4L * 4L) / 3L;
+        }
+        return (int) total;
     }
 
     public void delete() {
-        if (atlasTexId != 0) {
-            GLES20.glDeleteTextures(1, new int[]{atlasTexId}, 0);
-            atlasTexId = 0;
+        if (loaded) {
+            GLES20.glDeleteTextures(MATERIAL_COUNT, materialTexIds, 0);
+            for (int i = 0; i < MATERIAL_COUNT; i++) {
+                materialTexIds[i] = 0;
+                uploadedSizes[i] = 0;
+            }
+            if (waveTexId != 0) {
+                GLES20.glDeleteTextures(1, new int[]{waveTexId}, 0);
+                waveTexId = 0;
+            }
+            uploadedSizes[MATERIAL_COUNT] = 0;
+            loaded = false;
         }
     }
 }

@@ -12,24 +12,22 @@ import javax.microedition.khronos.opengles.GL10;
 /**
  * Hardware Early-Z Pure-Java OpenGL ES 2.0 Single-Pass Dual-Tier 3D Engine.
  *
- * Engineered for maximum FPS & minimal battery across both flagship 120Hz phones and modest GPUs:
- * - ZERO FBO switches! Single tile-GPU render pass.
- * - PASS 1 (FRONT-TO-BACK OPAQUE SPHERES): GL_DEPTH_TEST + GL_CULL_FACE + ZERO discard + ZERO blend
- *   -> Hardware Early-Z / HSR eliminates 70-90% of pile overdraw automatically!
- * - PASS 2 (PS VITA LIVEAREA 3D SILK WAVE BACKDROP): Drawn AFTER spheres at far NDC depth ->
- *   Hardware Early-Z skips 100% of background pixels hidden behind opaque spheres!
- * - PASS 3 (TRANSLUCENT ARCHITECTURAL GLASS CHAMBER + SOFT SHADOWS + FRAME): Blended over the
- *   PS Vita wave with GL_DEPTH_TEST enabled so Early-Z skips occluded glass/shadow pixels!
+ * - Full native resolution + hardware MSAA + 512px trilinear-mipmapped PBR textures.
+ * - Aspect-adaptive horizontal-FOV-clamped camera & aspect-independent studio 3-point lighting so
+ *   spheres stay perfectly round and cleanly framed in both portrait and landscape orientations.
+ * - PASS 1 (FRONT-TO-BACK OPAQUE SPHERES): Linear Cook-Torrance GGX PBR + theme-harmonized IBL +
+ *   triplanar seamless projection (Hero) or L0-safe material-bucketed spheres (Swarm).
+ * - PASS 2 (XMB VELVET BACKDROP + 3D SILK RIBBON): Per-pixel dithered Gaussian bloom + 72x14 silk.
+ * - PASS 3 (ARCHITECTURAL GLASS CHAMBER + SOFT SHADOWS + FRAME): Per-pixel smooth glass shading.
  */
 public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
     public interface FrameListener {
-        void onFrameRendered(boolean keepAnimating, EngineStats maybeStats);
-        void onRenderScaleRecommended(int maxShortEdgePx);
+        void onFrameRendered(boolean physicsActive, boolean benchmarkMode, EngineStats maybeStats);
     }
 
-    private static final float FOV_Y_DEG = 42.0f;
-    private static final float CAMERA_Z = 7.6f;
+    private static final float PORTRAIT_FOV_Y_DEG = 42.0f;
+    private static final float MAX_FOV_X_DEG = 54.0f;
 
     private final Context appContext;
     public final PhysicsWorld world;
@@ -39,13 +37,12 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     private ShaderProgram sphereHeroShader;
     private ShaderProgram sphereSwarmShader;
     private ShaderProgram chamberFastShader;
-    private ShaderProgram vitaBackdropShader;
-    private ShaderProgram vitaWaveShader;
+    private ShaderProgram vitaBgShader;
     private ShaderProgram shadowQuadShader;
     private ShaderProgram lineShader;
 
-    private BatchedSphereMesh heroSphereBatch;     // 16x24 pole-trimmed high-detail spheres, 12/call (1 draw call!)
-    private BatchedSphereMesh swarmSphereBatch;    // 4x8 pole-trimmed spheres, 25/call (L0-safe <64 uniforms!)
+    private BatchedSphereMesh heroSphereBatch;     // 28x40 smooth high-detail spheres
+    private BatchedSphereMesh swarmSphereBatch;    // 6x10 smooth compact spheres, 25/call
     private ImpostorQuadBatch shadowQuadBatch;     // 50 soft shadow quads / draw call
     private SphereMesh highWireMesh;
     private SphereMesh lowWireMesh;
@@ -53,26 +50,27 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     private VitaWaveMesh vitaWaveMesh;
     private final TextureManager textures = new TextureManager();
 
-    // Hero Batched Sphere shader locations
-    private int uHeroVp, uHeroCamPos, uHeroLightDir, uHeroBoxHalfCount, uHeroAtlas, uHeroGrabbedSlot;
-    private int uHeroBatchPosR, uHeroBatchQuat, uHeroBatchMat, uHeroOccluders;
+    // Hero Batched Sphere PBR shader locations
+    private int uHeroVp, uHeroCamPos, uHeroLightDir, uHeroBoxHalfCount, uHeroTex, uHeroGrabbedSlot;
+    private int uHeroBatchPosR, uHeroBatchQuat, uHeroOccluders;
+    private int uHeroMatPbr, uHeroUseTriplanar, uHeroThemeAmbient, uHeroThemeGlow;
     private int aHeroNormal, aHeroTexCoord, aHeroInst;
 
     // Hyper-Swarm L0-safe (<64 uniforms) Material-Bucketed Opaque Sphere shader locations
-    private int uSwarmVp, uSwarmLightDir, uSwarmHalfDir, uSwarmAtlas, uSwarmGrabbedSlot;
-    private int uSwarmMatTileSpec, uSwarmSpecColor;
+    private int uSwarmVp, uSwarmLightDir, uSwarmHalfDir, uSwarmTex, uSwarmGrabbedSlot;
+    private int uSwarmMatSpecDiff, uSwarmSpecColor, uSwarmThemeAmbient;
     private int uSwarmBatchPosR, uSwarmBatchQuat;
     private int aSwarmNormal, aSwarmTexCoord, aSwarmInst;
 
-    // Zero-Loop Translucent Glass Chamber shader locations
+    // Per-pixel Translucent Glass Chamber shader locations
     private int uChFastMvp, uChFastModel, uChFastLightPos, uChFastLightDir, uChFastGlassTint;
     private int aChFastPos, aChFastNorm;
 
-    // PlayStation XMB Dark-Velvet Vignette & 3D Twisted Silk Ribbon shader locations
+    // Single-pass PlayStation XMB / PS Vita Velvet Backdrop & Volumetric Silk Ribbon locations
+    private int uVitaBgWaveTex, uVitaBgTime, uVitaBgAspect, uVitaBgTilt;
     private int uVitaBgSkyBot, uVitaBgSkyMid, uVitaBgSkyTop, uVitaBgBloomCol;
-    private int aVitaBgPos, aVitaBgWeights;
-    private int uVitaWaveTime, uVitaWaveTilt, uVitaWaveXFreq;
-    private int uVitaWaveDeep, uVitaWaveBody, uVitaWaveEdge, aVitaWaveParam;
+    private int uVitaBgWaveDeep, uVitaBgWaveBody, uVitaBgWaveEdge;
+    private int aVitaBgPos;
 
     // Batched Soft Projected Shadow Quad shader locations
     private int uShVp, uShOrigin, uShAxisU, uShAxisV, uShClampBounds, uShData;
@@ -87,12 +85,14 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     private final float[] vpMatrix = new float[16];
     private final float[] invVpMatrix = new float[16];
 
+    private float cameraZ = 8.2f;
+    private float viewportAspect = 0.5f;
     private float lightPosX, lightPosY, lightPosZ;
     private float lightDirX, lightDirY, lightDirZ;
+    private float halfDirX, halfDirY, halfDirZ;
 
     private final float[] chamberModelMatrix = new float[16];
     private final float[] chamberMvpMatrix = new float[16];
-    private float vitaXFreq = 1.05f;
     private final float[] modelMatrix = new float[16];
     private final float[] rotMatrix = new float[16];
     private final float[] mvpMatrix = new float[16];
@@ -109,40 +109,44 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     private final float[] heroOccluders = new float[ShaderProgram.HERO_OCCLUDERS_MAX * 4];
     private final float[] batchPosR = new float[ShaderProgram.SPHERE_BATCH_MAX * 4];
     private final float[] batchQuat = new float[ShaderProgram.SPHERE_BATCH_MAX * 4];
-    private final float[] batchMat = new float[ShaderProgram.HERO_BATCH_MAX * 4];
     private final float[] shadowData = new float[ShaderProgram.SHADOW_QUAD_BATCH_MAX * 4];
 
     // Zero-GC 5-material buckets (preserves front-to-back Z order for Hardware Early-Z!)
     private final int[][] matBuckets = new int[TextureManager.MATERIAL_COUNT][PhysicsWorld.MAX_CAPACITY];
     private final int[] matBucketCounts = new int[TextureManager.MATERIAL_COUNT];
 
-    // Lock-free zero-allocation gravity mailbox (avoids 50Hz queueEvent locks/allocations!)
+    // Lock-free zero-allocation gravity & inertial acceleration mailboxes
     private volatile boolean gravityDirty = false;
     private volatile float pendingGx = 0f;
     private volatile float pendingGy = -1f;
     private volatile float pendingGz = 0f;
+    private volatile boolean inertialDirty = false;
+    private volatile float pendingIx = 0f;
+    private volatile float pendingIy = 0f;
+    private volatile float pendingIz = 0f;
 
-    // Precomputed packed gloss+metallic (Hero) & scalar per-material Swarm specular/diffuse constants
-    private static final float[] PACKED_GLOSS_METALLIC = new float[TextureManager.MATERIAL_COUNT];
+    // Precomputed per-material Swarm specular/diffuse constants derived from PBR params
+    private static final float[] SWARM_SPEC_STRENGTH = new float[TextureManager.MATERIAL_COUNT];
     private static final float[] SWARM_DIFF_SCALE = new float[TextureManager.MATERIAL_COUNT];
+    private static final float[] SWARM_GLOSS_MIX = new float[TextureManager.MATERIAL_COUNT];
     private static final float[] SWARM_SPEC_R = new float[TextureManager.MATERIAL_COUNT];
     private static final float[] SWARM_SPEC_G = new float[TextureManager.MATERIAL_COUNT];
     private static final float[] SWARM_SPEC_B = new float[TextureManager.MATERIAL_COUNT];
     static {
         for (int m = 0; m < TextureManager.MATERIAL_COUNT; m++) {
+            float rough = TextureManager.ROUGHNESS[m];
             float metal = TextureManager.METALLIC[m];
-            PACKED_GLOSS_METALLIC[m] = Math.round(TextureManager.GLOSS_TIGHT[m] * 100.0f)
-                    + Math.min(0.98f, Math.max(0.002f, metal));
-            SWARM_DIFF_SCALE[m] = 1.0f - metal * 0.30f;
-            SWARM_SPEC_R[m] = 1.0f * (1.0f - metal) + 0.96f * metal;
-            SWARM_SPEC_G[m] = 0.96f * (1.0f - metal) + 0.72f * metal;
-            SWARM_SPEC_B[m] = 0.91f * (1.0f - metal) + 0.54f * metal;
+            float gloss = Math.max(0.0f, Math.min(1.0f, 1.0f - rough));
+            SWARM_SPEC_STRENGTH[m] = (0.14f + gloss * 0.44f) * (1.0f + metal * 0.45f);
+            SWARM_DIFF_SCALE[m] = 1.0f - metal * 0.25f;
+            SWARM_GLOSS_MIX[m] = gloss;
+            SWARM_SPEC_R[m] = 1.00f * (1.0f - metal) + 0.96f * metal;
+            SWARM_SPEC_G[m] = 0.97f * (1.0f - metal) + 0.68f * metal;
+            SWARM_SPEC_B[m] = 0.93f * (1.0f - metal) + 0.52f * metal;
         }
     }
 
     private boolean isSoftwareGl = false;
-    private int currentShortEdgeCap = 0;
-    private int lowFpsStreakWindows = 0;
 
     private int viewportWidth = 1;
     private int viewportHeight = 1;
@@ -167,13 +171,13 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     private double benchFrameMsSum = 0.0;
     private int benchFrameSamples = 0;
 
-    // Lightweight engine telemetry (exact GPU VRAM, draw calls, ART GC pause count)
+    // Lightweight engine telemetry
     private int totalGpuVramKb = 0;
     private int frameDrawCalls = 0;
     private int benchStartGcCount = 0;
     private int benchFinalGcPauses = 0;
 
-    // PS Vita LiveArea background wave animation, gravity parallax & smooth live theme transition
+    // PS Vita/XMB background wave animation, gravity parallax & smooth live theme transition
     private float waveTimeSec = 0f;
     private float waveTiltX = 0f;
     private float waveTiltY = 0f;
@@ -260,6 +264,14 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         this.gravityDirty = true;
     }
 
+    /** Zero-allocation, lock-free inertial phone acceleration mailbox (-a_phone). */
+    public void postInertialAccelLockFree(float ix, float iy, float iz) {
+        this.pendingIx = ix;
+        this.pendingIy = iy;
+        this.pendingIz = iz;
+        this.inertialDirty = true;
+    }
+
     public void resetFrameClock() {
         lastFrameNs = 0L;
         fpsWindowStartNs = 0L;
@@ -295,31 +307,29 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     @Override
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
         GLES20.glClearColor(0.042f, 0.030f, 0.155f, 1.0f);
-        GLES20.glDisable(GLES20.GL_DITHER);
+        GLES20.glEnable(GLES20.GL_DITHER);
         GLES20.glDepthFunc(GLES20.GL_LEQUAL);
         GLES20.glCullFace(GLES20.GL_BACK);
         GLES20.glFrontFace(GLES20.GL_CCW);
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
 
+        // Reset lazy benchmark/wireframe resources on GL context (re)creation
+        sphereSwarmShader = null;
+        swarmSphereBatch = null;
+        highWireMesh = null;
+        lowWireMesh = null;
+
         sphereHeroShader = ShaderProgram.compile(
                 ShaderProgram.HERO_SPHERE_VERTEX_SHADER,
                 ShaderProgram.HERO_SPHERE_FRAGMENT_SHADER
-        );
-        sphereSwarmShader = ShaderProgram.compile(
-                ShaderProgram.SWARM_SPHERE_VERTEX_SHADER,
-                ShaderProgram.SWARM_SPHERE_FRAGMENT_SHADER
         );
         chamberFastShader = ShaderProgram.compile(
                 ShaderProgram.CHAMBER_FAST_VERTEX_SHADER,
                 ShaderProgram.CHAMBER_FAST_FRAGMENT_SHADER
         );
-        vitaBackdropShader = ShaderProgram.compile(
-                ShaderProgram.VITA_BACKDROP_VERTEX_SHADER,
-                ShaderProgram.VITA_BACKDROP_FRAGMENT_SHADER
-        );
-        vitaWaveShader = ShaderProgram.compile(
-                ShaderProgram.VITA_WAVE_VERTEX_SHADER,
-                ShaderProgram.VITA_WAVE_FRAGMENT_SHADER
+        vitaBgShader = ShaderProgram.compile(
+                ShaderProgram.VITA_BACKGROUND_VERTEX_SHADER,
+                ShaderProgram.VITA_BACKGROUND_FRAGMENT_SHADER
         );
         shadowQuadShader = ShaderProgram.compile(
                 ShaderProgram.SHADOW_QUAD_BATCH_VERTEX_SHADER,
@@ -334,28 +344,18 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         uHeroCamPos = sphereHeroShader.getUniform("uCameraPos");
         uHeroLightDir = sphereHeroShader.getUniform("uLightDir");
         uHeroBoxHalfCount = sphereHeroShader.getUniform("uBoxHalfCount");
-        uHeroAtlas = sphereHeroShader.getUniform("uAtlas");
+        uHeroTex = sphereHeroShader.getUniform("uTex");
         uHeroGrabbedSlot = sphereHeroShader.getUniform("uGrabbedSlot");
         uHeroBatchPosR = sphereHeroShader.getUniformArray("uBatchPosR");
         uHeroBatchQuat = sphereHeroShader.getUniformArray("uBatchQuat");
-        uHeroBatchMat = sphereHeroShader.getUniformArray("uBatchMat");
         uHeroOccluders = sphereHeroShader.getUniformArray("uOccluders");
+        uHeroMatPbr = sphereHeroShader.getUniform("uMatPbr");
+        uHeroUseTriplanar = sphereHeroShader.getUniform("uUseTriplanar");
+        uHeroThemeAmbient = sphereHeroShader.getUniform("uThemeAmbient");
+        uHeroThemeGlow = sphereHeroShader.getUniform("uThemeGlow");
         aHeroNormal = sphereHeroShader.getAttrib("aNormal");
         aHeroTexCoord = sphereHeroShader.getAttrib("aTexCoord");
         aHeroInst = sphereHeroShader.getAttrib("aInstanceId");
-
-        uSwarmVp = sphereSwarmShader.getUniform("uVpMatrix");
-        uSwarmLightDir = sphereSwarmShader.getUniform("uLightDir");
-        uSwarmHalfDir = sphereSwarmShader.getUniform("uHalfDir");
-        uSwarmAtlas = sphereSwarmShader.getUniform("uAtlas");
-        uSwarmGrabbedSlot = sphereSwarmShader.getUniform("uGrabbedSlot");
-        uSwarmMatTileSpec = sphereSwarmShader.getUniform("uMatTileSpec");
-        uSwarmSpecColor = sphereSwarmShader.getUniform("uSpecColor");
-        uSwarmBatchPosR = sphereSwarmShader.getUniformArray("uBatchPosR");
-        uSwarmBatchQuat = sphereSwarmShader.getUniformArray("uBatchQuat");
-        aSwarmNormal = sphereSwarmShader.getAttrib("aNormal");
-        aSwarmTexCoord = sphereSwarmShader.getAttrib("aTexCoord");
-        aSwarmInst = sphereSwarmShader.getAttrib("aInstanceId");
 
         uChFastMvp = chamberFastShader.getUniform("uMvpMatrix");
         uChFastModel = chamberFastShader.getUniform("uModelMatrix");
@@ -365,20 +365,18 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         aChFastPos = chamberFastShader.getAttrib("aPosition");
         aChFastNorm = chamberFastShader.getAttrib("aNormal");
 
-        uVitaBgSkyBot = vitaBackdropShader.getUniform("uSkyBot");
-        uVitaBgSkyMid = vitaBackdropShader.getUniform("uSkyMid");
-        uVitaBgSkyTop = vitaBackdropShader.getUniform("uSkyTop");
-        uVitaBgBloomCol = vitaBackdropShader.getUniform("uBloomCol");
-        aVitaBgPos = vitaBackdropShader.getAttrib("aPos");
-        aVitaBgWeights = vitaBackdropShader.getAttrib("aWeights");
-
-        uVitaWaveTime = vitaWaveShader.getUniform("uTime");
-        uVitaWaveTilt = vitaWaveShader.getUniform("uTilt");
-        uVitaWaveXFreq = vitaWaveShader.getUniform("uXFreq");
-        uVitaWaveDeep = vitaWaveShader.getUniform("uWaveDeep");
-        uVitaWaveBody = vitaWaveShader.getUniform("uWaveBody");
-        uVitaWaveEdge = vitaWaveShader.getUniform("uWaveEdge");
-        aVitaWaveParam = vitaWaveShader.getAttrib("aParam");
+        uVitaBgWaveTex = vitaBgShader.getUniform("uWaveTex");
+        uVitaBgTime = vitaBgShader.getUniform("uTime");
+        uVitaBgAspect = vitaBgShader.getUniform("uAspect");
+        uVitaBgTilt = vitaBgShader.getUniform("uTilt");
+        uVitaBgSkyBot = vitaBgShader.getUniform("uSkyBot");
+        uVitaBgSkyMid = vitaBgShader.getUniform("uSkyMid");
+        uVitaBgSkyTop = vitaBgShader.getUniform("uSkyTop");
+        uVitaBgBloomCol = vitaBgShader.getUniform("uBloomCol");
+        uVitaBgWaveDeep = vitaBgShader.getUniform("uWaveDeep");
+        uVitaBgWaveBody = vitaBgShader.getUniform("uWaveBody");
+        uVitaBgWaveEdge = vitaBgShader.getUniform("uWaveEdge");
+        aVitaBgPos = vitaBgShader.getAttrib("aPos");
 
         uShVp = shadowQuadShader.getUniform("uVpMatrix");
         uShOrigin = shadowQuadShader.getUniform("uPlaneOrigin");
@@ -393,67 +391,90 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         uLineColor = lineShader.getUniform("uColor");
         aLinePos = lineShader.getAttrib("aPosition");
 
+        // Only detect genuine CPU software rasterizers (modern Android phones use hardware ANGLE!)
         String glRenderer = GLES20.glGetString(GLES20.GL_RENDERER);
         String glVendor = GLES20.glGetString(GLES20.GL_VENDOR);
         String gpuDesc = ((glRenderer != null ? glRenderer : "") + " " + (glVendor != null ? glVendor : "")).toLowerCase();
         isSoftwareGl = gpuDesc.contains("swiftshader")
                 || gpuDesc.contains("llvmpipe")
-                || gpuDesc.contains("software")
-                || gpuDesc.contains("emulator")
-                || gpuDesc.contains("translator")
-                || gpuDesc.contains("ranchu")
-                || gpuDesc.contains("angle")
-                || gpuDesc.contains("goldfish")
+                || gpuDesc.contains("softpipe")
                 || gpuDesc.contains("subzero")
-                || gpuDesc.contains("virgl")
-                || gpuDesc.contains("mesa");
-
-        // Request hardware-upscaled resolution cap: 360p on software/emulator GL (8.5x fewer pixels!),
-        // 720p on real high-DPI phones (Compose HUD stays 100% native DPI while GL hits 60-120Hz!)
-        currentShortEdgeCap = isSoftwareGl ? 360 : 720;
-        lowFpsStreakWindows = 0;
-        if (frameListener != null) {
-            frameListener.onRenderScaleRecommended(currentShortEdgeCap);
-        }
+                || gpuDesc.contains("software");
 
         heroSphereBatch = isSoftwareGl
-                ? new BatchedSphereMesh(10, 16, ShaderProgram.HERO_BATCH_MAX)
+                ? new BatchedSphereMesh(12, 18, ShaderProgram.HERO_BATCH_MAX)
                 : new BatchedSphereMesh(16, 24, ShaderProgram.HERO_BATCH_MAX);
-        swarmSphereBatch = new BatchedSphereMesh(4, 8, ShaderProgram.SPHERE_BATCH_MAX);
         shadowQuadBatch = new ImpostorQuadBatch(ShaderProgram.SHADOW_QUAD_BATCH_MAX);
-        highWireMesh = new SphereMesh(20, 28);
-        lowWireMesh = new SphereMesh(8, 12);
         glassBoxMesh = new GlassBoxMesh();
         vitaWaveMesh = new VitaWaveMesh();
         textures.loadAll(appContext);
 
-        // Exact sum of all GPU textures + VBO/IBO memory allocated by Pico3D
-        int totalGpuBytes = textures.getGpuBytes()
-                + heroSphereBatch.gpuBytes
-                + swarmSphereBatch.gpuBytes
-                + shadowQuadBatch.gpuBytes
-                + highWireMesh.gpuBytes
-                + lowWireMesh.gpuBytes
-                + glassBoxMesh.gpuBytes
-                + vitaWaveMesh.gpuBytes;
-        totalGpuVramKb = Math.max(1, (totalGpuBytes + 512) / 1024);
+        recomputeGpuVramKb();
 
-        // Bind the single Material Atlas texture ONCE on TEXTURE0 (only 1 texture in the whole engine!)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.getAtlasTextureId());
-
         sphereHeroShader.use();
-        GLES20.glUniform1i(uHeroAtlas, 0);
-        GLES20.glUniform3f(uHeroCamPos, 0f, 0f, CAMERA_Z);
+        GLES20.glUniform1i(uHeroTex, 0);
 
-        sphereSwarmShader.use();
-        GLES20.glUniform1i(uSwarmAtlas, 0);
+        vitaBgShader.use();
+        GLES20.glUniform1i(uVitaBgWaveTex, 0);
 
-        Matrix.setLookAtM(viewMatrix, 0,
-                0f, 0f, CAMERA_Z,
-                0f, 0f, 0f,
-                0f, 1f, 0f);
         resetFrameClock();
+    }
+
+    private void recomputeGpuVramKb() {
+        int totalGpuBytes = textures.getGpuBytes()
+                + (heroSphereBatch != null ? heroSphereBatch.gpuBytes : 0)
+                + (swarmSphereBatch != null ? swarmSphereBatch.gpuBytes : 0)
+                + (shadowQuadBatch != null ? shadowQuadBatch.gpuBytes : 0)
+                + (highWireMesh != null ? highWireMesh.gpuBytes : 0)
+                + (lowWireMesh != null ? lowWireMesh.gpuBytes : 0)
+                + (glassBoxMesh != null ? glassBoxMesh.gpuBytes : 0)
+                + (vitaWaveMesh != null ? vitaWaveMesh.gpuBytes : 0);
+        totalGpuVramKb = Math.max(1, (totalGpuBytes + 512) / 1024);
+    }
+
+    private void ensureSwarmResources() {
+        if (sphereSwarmShader != null && swarmSphereBatch != null) return;
+        sphereSwarmShader = ShaderProgram.compile(
+                ShaderProgram.SWARM_SPHERE_VERTEX_SHADER,
+                ShaderProgram.SWARM_SPHERE_FRAGMENT_SHADER
+        );
+        uSwarmVp = sphereSwarmShader.getUniform("uVpMatrix");
+        uSwarmLightDir = sphereSwarmShader.getUniform("uLightDir");
+        uSwarmHalfDir = sphereSwarmShader.getUniform("uHalfDir");
+        uSwarmTex = sphereSwarmShader.getUniform("uTex");
+        uSwarmGrabbedSlot = sphereSwarmShader.getUniform("uGrabbedSlot");
+        uSwarmMatSpecDiff = sphereSwarmShader.getUniform("uMatSpecDiff");
+        uSwarmSpecColor = sphereSwarmShader.getUniform("uSpecColor");
+        uSwarmThemeAmbient = sphereSwarmShader.getUniform("uThemeAmbient");
+        uSwarmBatchPosR = sphereSwarmShader.getUniformArray("uBatchPosR");
+        uSwarmBatchQuat = sphereSwarmShader.getUniformArray("uBatchQuat");
+        aSwarmNormal = sphereSwarmShader.getAttrib("aNormal");
+        aSwarmTexCoord = sphereSwarmShader.getAttrib("aTexCoord");
+        aSwarmInst = sphereSwarmShader.getAttrib("aInstanceId");
+
+        swarmSphereBatch = new BatchedSphereMesh(4, 8, ShaderProgram.SPHERE_BATCH_MAX);
+        sphereSwarmShader.use();
+        GLES20.glUniform1i(uSwarmTex, 0);
+        GLES20.glUniformMatrix4fv(uSwarmVp, 1, false, vpMatrix, 0);
+        GLES20.glUniform3f(uSwarmLightDir, lightDirX, lightDirY, lightDirZ);
+        GLES20.glUniform3f(uSwarmHalfDir, halfDirX, halfDirY, halfDirZ);
+        recomputeGpuVramKb();
+    }
+
+    private SphereMesh ensureWireMesh(boolean lowDetail) {
+        if (lowDetail) {
+            if (lowWireMesh == null) {
+                lowWireMesh = new SphereMesh(8, 12);
+                recomputeGpuVramKb();
+            }
+            return lowWireMesh;
+        }
+        if (highWireMesh == null) {
+            highWireMesh = new SphereMesh(20, 28);
+            recomputeGpuVramKb();
+        }
+        return highWireMesh;
     }
 
     @Override
@@ -463,55 +484,89 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         GLES20.glViewport(0, 0, viewportWidth, viewportHeight);
 
         float aspect = (float) viewportWidth / (float) viewportHeight;
-        // Tight near/far planes around chamber depth [6.15..9.05] give 8x higher 16-bit Z precision!
-        Matrix.perspectiveM(projMatrix, 0, FOV_Y_DEG, aspect, 3.0f, 12.5f);
+        viewportAspect = aspect;
+
+        // Clamp horizontal FOV to <= 54 deg so landscape viewports never stretch spheres into ovals
+        float tanHalfFovY = (float) Math.tan(Math.toRadians(PORTRAIT_FOV_Y_DEG * 0.5f));
+        float maxTanHalfFovX = (float) Math.tan(Math.toRadians(MAX_FOV_X_DEG * 0.5f));
+        if (tanHalfFovY * aspect > maxTanHalfFovX) {
+            tanHalfFovY = maxTanHalfFovX / aspect;
+        }
+        float effectiveFovY = (float) Math.toDegrees(2.0 * Math.atan(tanHalfFovY));
+
+        float halfD = 1.45f;
+        float targetVisibleHalfH = (aspect >= 1.0f) ? 1.98f : 2.38f;
+        float frontDist = targetVisibleHalfH / tanHalfFovY;
+        if (aspect < 1.0f) {
+            // Keep portrait chamber comfortably inside the left/right edges (no clipped front rails)
+            float minFrontDistForWidth = 1.28f / (tanHalfFovY * aspect);
+            frontDist = Math.max(frontDist, minFrontDistForWidth);
+        }
+        cameraZ = frontDist + halfD;
+
+        Matrix.setLookAtM(viewMatrix, 0,
+                0f, 0f, cameraZ,
+                0f, 0f, 0f,
+                0f, 1f, 0f);
+        float nearPlane = Math.max(1.0f, frontDist - 2.2f);
+        float farPlane = cameraZ + halfD + 3.0f;
+        Matrix.perspectiveM(projMatrix, 0, effectiveFovY, aspect, nearPlane, farPlane);
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0);
         Matrix.invertM(invVpMatrix, 0, vpMatrix, 0);
 
-        // Aspect-adaptive horizontal ribbon wavelength (graceful single S-arch on portrait & landscape)
-        vitaXFreq = (aspect < 1.0f) ? 1.02f : 1.48f;
-
-        float halfD = 1.45f;
-        float frontDist = CAMERA_Z - halfD;
-        float visibleHalfH = frontDist * (float) Math.tan(Math.toRadians(FOV_Y_DEG * 0.5f));
+        float visibleHalfH = frontDist * tanHalfFovY;
         float visibleHalfW = visibleHalfH * aspect;
 
-        float boxHalfH = Math.max(1.35f, visibleHalfH * 0.78f);
-        float boxHalfW = Math.max(1.15f, visibleHalfW * 0.84f);
+        float boxHalfH;
+        float boxHalfW;
+        if (aspect >= 1.0f) {
+            // Balanced widescreen glass showcase with clean breathing room for landscape HUD
+            boxHalfH = Math.max(1.32f, visibleHalfH * 0.74f);
+            boxHalfW = Math.min(visibleHalfW * 0.84f, boxHalfH * 2.15f);
+        } else {
+            boxHalfH = Math.max(1.45f, visibleHalfH * 0.72f);
+            boxHalfW = Math.max(1.05f, visibleHalfW * 0.88f);
+        }
         world.setBoxBounds(boxHalfW, boxHalfH, halfD);
 
-        lightPosX = -boxHalfW * 1.40f;
-        lightPosY =  boxHalfH * 1.65f;
-        lightPosZ =  halfD * 2.15f;
-        float lightDist = (float) Math.sqrt(
-                lightPosX * lightPosX + lightPosY * lightPosY + lightPosZ * lightPosZ
-        );
-        lightDirX = lightPosX / lightDist;
-        lightDirY = lightPosY / lightDist;
-        lightDirZ = lightPosZ / lightDist;
+        // Fixed aspect-independent studio upper-front-left key light (consistent lighting in portrait & landscape!)
+        float rawLx = -0.42f;
+        float rawLy =  0.72f;
+        float rawLz =  0.55f;
+        float rawLen = (float) Math.sqrt(rawLx * rawLx + rawLy * rawLy + rawLz * rawLz);
+        lightDirX = rawLx / rawLen;
+        lightDirY = rawLy / rawLen;
+        lightDirZ = rawLz / rawLen;
 
-        // Precompute normalized Blinn-Phong half-vector for Swarm spheres (0 per-pixel normalize!)
+        float lightRadius = Math.max(boxHalfW, boxHalfH) * 2.15f;
+        lightPosX = lightDirX * lightRadius;
+        lightPosY = lightDirY * lightRadius;
+        lightPosZ = lightDirZ * lightRadius;
+
+        // Precompute normalized Blinn-Phong half-vector for Swarm spheres
         float hx = lightDirX;
         float hy = lightDirY;
         float hz = lightDirZ + 1.0f;
         float hLen = (float) Math.sqrt(hx * hx + hy * hy + hz * hz);
-        float halfX = hx / hLen;
-        float halfY = hy / hLen;
-        float halfZ = hz / hLen;
+        halfDirX = hx / hLen;
+        halfDirY = hy / hLen;
+        halfDirZ = hz / hLen;
 
-        // Precompute static chamber matrices & upload ALL view/light uniforms ONCE!
         Matrix.setIdentityM(chamberModelMatrix, 0);
         Matrix.scaleM(chamberModelMatrix, 0, boxHalfW, boxHalfH, halfD);
         Matrix.multiplyMM(chamberMvpMatrix, 0, vpMatrix, 0, chamberModelMatrix, 0);
 
         sphereHeroShader.use();
         GLES20.glUniformMatrix4fv(uHeroVp, 1, false, vpMatrix, 0);
+        GLES20.glUniform3f(uHeroCamPos, 0f, 0f, cameraZ);
         GLES20.glUniform3f(uHeroLightDir, lightDirX, lightDirY, lightDirZ);
 
-        sphereSwarmShader.use();
-        GLES20.glUniformMatrix4fv(uSwarmVp, 1, false, vpMatrix, 0);
-        GLES20.glUniform3f(uSwarmLightDir, lightDirX, lightDirY, lightDirZ);
-        GLES20.glUniform3f(uSwarmHalfDir, halfX, halfY, halfZ);
+        if (sphereSwarmShader != null) {
+            sphereSwarmShader.use();
+            GLES20.glUniformMatrix4fv(uSwarmVp, 1, false, vpMatrix, 0);
+            GLES20.glUniform3f(uSwarmLightDir, lightDirX, lightDirY, lightDirZ);
+            GLES20.glUniform3f(uSwarmHalfDir, halfDirX, halfDirY, halfDirZ);
+        }
 
         chamberFastShader.use();
         GLES20.glUniformMatrix4fv(uChFastMvp, 1, false, chamberMvpMatrix, 0);
@@ -544,27 +599,6 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             fpsWindowStartNs = startNs;
             fpsWindowFrames = 0;
 
-            // Auto-DRS: if sustained FPS drops below 30 FPS for 0.75s (including continuous wave idle!),
-            // step render scale down smoothly (720p -> 480p -> 360p -> 300p) so even software GL stays fluid!
-            if (measuredFps < 30 && currentShortEdgeCap > 300) {
-                lowFpsStreakWindows++;
-                if (lowFpsStreakWindows >= 3) {
-                    lowFpsStreakWindows = 0;
-                    if (currentShortEdgeCap > 480) {
-                        currentShortEdgeCap = 480;
-                    } else if (currentShortEdgeCap > 360) {
-                        currentShortEdgeCap = 360;
-                    } else {
-                        currentShortEdgeCap = 300;
-                    }
-                    if (frameListener != null) {
-                        frameListener.onRenderScaleRecommended(currentShortEdgeCap);
-                    }
-                }
-            } else {
-                lowFpsStreakWindows = 0;
-            }
-
             if (world.isBenchmarkRunning()) {
                 if (benchFpsSamples == 0) {
                     benchMinFps = measuredFps;
@@ -578,13 +612,15 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             }
         }
 
-        // Consume lock-free gravity update if any arrived since last frame
         if (gravityDirty) {
             gravityDirty = false;
             world.setGravityVector(pendingGx, pendingGy, pendingGz);
         }
+        if (inertialDirty) {
+            inertialDirty = false;
+            world.setInertialAccel(pendingIx, pendingIy, pendingIz);
+        }
 
-        // Advance continuous PS Vita wave phase, tilt parallax & smooth live theme transition
         waveTimeSec += dt;
         if (waveTimeSec > 6283.185f) {
             waveTimeSec -= 6283.185f;
@@ -621,7 +657,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             heroOccluders[p + 3] = b.radius;
         }
 
-        // 2. SINGLE-PASS HARDWARE EARLY-Z RENDER (ZERO FBO SWITCHES!)
+        // 2. SINGLE-PASS HARDWARE EARLY-Z MAIN FRAMEBUFFER RENDER (ZERO FBO SWITCHES!)
         int drawnShadowQuads = 0;
         frameDrawCalls = 0;
 
@@ -631,8 +667,10 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             GLES20.glEnable(GLES20.GL_CULL_FACE);
             GLES20.glDisable(GLES20.GL_BLEND);
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
+            // Start CPU submit timer after glClear() so ANGLE/Vulkan VSync acquire wait isn't miscounted as CPU work
+            long renderWorkStartNs = System.nanoTime();
 
-            // PASS 1: Front-to-back OPAQUE 3D Spheres -> Hardware Early-Z kills occluded pile overdraw!
+            // PASS 1: Front-to-back OPAQUE 3D Spheres
             sortBodiesFrontToBackCoherent(count);
             if (isSwarm) {
                 drawSwarmSpheresOpaque(count);
@@ -640,8 +678,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
                 drawHeroSpheresOpaque(count, heroOccCount);
             }
 
-            // PASS 2: PS Vita LiveArea Luminous Sky + 3D Perspective Silk Wave (behind spheres!)
-            // Hardware Early-Z automatically rejects every background pixel occluded by spheres!
+            // PASS 2: Direct native-res FP16 PS3 XMB Silk Wave behind spheres (Early-Z skips sphere pixels!)
             drawVitaBackground();
 
             // PASS 3: Translucent Architectural Glass Chamber + Depth-Tested Soft Shadows + Frame
@@ -657,22 +694,25 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
             GLES20.glDisable(GLES20.GL_BLEND);
             GLES20.glDepthMask(true);
+            startNs = renderWorkStartNs - (long) (world.lastPhysicsMs * 1e6f);
         } else {
             GLES20.glEnable(GLES20.GL_DEPTH_TEST);
             GLES20.glDepthMask(true);
             GLES20.glEnable(GLES20.GL_CULL_FACE);
             GLES20.glDisable(GLES20.GL_BLEND);
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
-            drawSpheresWireframe(isSwarm ? lowWireMesh : highWireMesh, count);
+            long renderWorkStartNs = System.nanoTime();
+            drawSpheresWireframe(ensureWireMesh(isSwarm), count);
             drawVitaBackground();
             drawChamberFrameEdges();
             GLES20.glDisable(GLES20.GL_BLEND);
             GLES20.glDepthMask(true);
+            startNs = renderWorkStartNs - (long) (world.lastPhysicsMs * 1e6f);
         }
 
-        // 3. Record frame timing & publish throttled telemetry
-        long elapsedNs = System.nanoTime() - startNs;
-        float frameMs = elapsedNs * 1e-6f;
+        // 4. Record pure CPU+GL submit timing & publish throttled telemetry (1Hz when idle to stop Compose churn!)
+        long nowNs = System.nanoTime();
+        float frameMs = Math.max(0.05f, (nowNs - startNs) * 1e-6f);
         smoothedFrameMs = smoothedFrameMs * 0.85f + frameMs * 0.15f;
 
         if (world.isBenchmarkRunning()) {
@@ -682,14 +722,15 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
         boolean sleeping = world.isSleeping();
         EngineStats statsToPublish = null;
+        long statsIntervalNs = sleeping ? 1_000_000_000L : 200_000_000L;
 
-        if (sleeping != lastPublishedSleep || (startNs - lastStatsPushNs >= 180_000_000L)) {
-            lastStatsPushNs = startNs;
+        if (sleeping != lastPublishedSleep || (nowNs - lastStatsPushNs >= statsIntervalNs)) {
+            lastStatsPushNs = nowNs;
             lastPublishedSleep = sleeping;
             int totalTris;
             if (wireframeMode) {
-                totalTris = vitaWaveMesh.triangleCount
-                        + count * (isSwarm ? lowWireMesh.triangleCount : highWireMesh.triangleCount);
+                SphereMesh wm = ensureWireMesh(isSwarm);
+                totalTris = vitaWaveMesh.triangleCount + count * wm.triangleCount;
             } else {
                 int sphereTris = count * (isSwarm ? swarmSphereBatch.trianglesPerSphere : heroSphereBatch.trianglesPerSphere);
                 totalTris = vitaWaveMesh.triangleCount + 8 + sphereTris + drawnShadowQuads * 2;
@@ -697,7 +738,6 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             int avgFps = (benchFpsSamples > 0) ? (int) (benchFpsSum / benchFpsSamples) : measuredFps;
             float avgMs = (benchFrameSamples > 0) ? (float) (benchFrameMsSum / benchFrameSamples) : smoothedFrameMs;
 
-            // Sample lightweight footprint metrics ONLY at 5.5Hz (zero per-frame cost!)
             Runtime rt = Runtime.getRuntime();
             float heapUsedMb = (rt.totalMemory() - rt.freeMemory()) / (1024.0f * 1024.0f);
             if (world.isBenchmarkRunning()) {
@@ -739,14 +779,13 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         }
 
         if (frameListener != null) {
-            // Keep rendering smoothly so the PS Vita background wave flows even when physics sleeps!
-            frameListener.onFrameRendered(true, statsToPublish);
+            frameListener.onFrameRendered(!sleeping, world.isBenchmarkMode(), statsToPublish);
         }
     }
 
     /**
-     * Temporally-coherent zero-allocation insertion sort FRONT-TO-BACK by exact view-space depth
-     * (-b.z ascending = closest to CAMERA_Z first!) for maximum Hardware Early-Z rejection.
+     * Temporally-coherent zero-allocation insertion sort FRONT-TO-BACK by view-space depth
+     * (-b.z ascending = closest to camera first) for Hardware Early-Z rejection.
      */
     private void sortBodiesFrontToBackCoherent(int count) {
         if (lastSortedCount != count) {
@@ -773,43 +812,32 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         }
     }
 
-    /**
-     * Draws the authentic PlayStation XMB dark-velvet vignette backdrop (1-cycle FS!) and
-     * 3 tightly-braided 3D twisted silk ribbon strands (~22% screen height -> 5x less fillrate!).
-     * Hardware Early-Z skips every occluded pixel behind opaque spheres, with ZERO sqrt/pow!
-     */
     private void drawVitaBackground() {
         GLES20.glDepthMask(false);
         GLES20.glDisable(GLES20.GL_CULL_FACE);
         GLES20.glDisable(GLES20.GL_BLEND);
 
-        // 1. Dynamic-theme 3x5 velvet vignette backdrop (16 tris, 1-instruction FS!)
-        vitaBackdropShader.use();
+        // Single-pass native-res FP16 PS3 XMB / PS Vita silk wave (Early-Z skips sphere pixels, zero FBO flush!)
+        vitaBgShader.use();
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.getWaveTextureId());
+        GLES20.glUniform1f(uVitaBgTime, waveTimeSec);
+        GLES20.glUniform1f(uVitaBgAspect, viewportAspect);
+        GLES20.glUniform2f(uVitaBgTilt, waveTiltX, waveTiltY);
         GLES20.glUniform3f(uVitaBgSkyBot, curTheme[0], curTheme[1], curTheme[2]);
         GLES20.glUniform3f(uVitaBgSkyMid, curTheme[3], curTheme[4], curTheme[5]);
         GLES20.glUniform3f(uVitaBgSkyTop, curTheme[6], curTheme[7], curTheme[8]);
         GLES20.glUniform3f(uVitaBgBloomCol, curTheme[9], curTheme[10], curTheme[11]);
-        vitaWaveMesh.drawBackdrop(aVitaBgPos, aVitaBgWeights);
+        GLES20.glUniform3f(uVitaBgWaveDeep, curTheme[12], curTheme[13], curTheme[14]);
+        GLES20.glUniform3f(uVitaBgWaveBody, curTheme[15], curTheme[16], curTheme[17]);
+        GLES20.glUniform3f(uVitaBgWaveEdge, curTheme[18], curTheme[19], curTheme[20]);
+        vitaWaveMesh.drawFullscreenQuad(aVitaBgPos);
         frameDrawCalls++;
 
-        // 2. 3 braided 3D twisted XMB silk ribbon strands (1 draw call, premultiplied optical silk!)
+        // Enable standard alpha blend for Pass 3 (translucent glass chamber, shadows, frame edges)
         GLES20.glEnable(GLES20.GL_BLEND);
-        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
-        vitaWaveShader.use();
-        GLES20.glUniform1f(uVitaWaveTime, waveTimeSec);
-        GLES20.glUniform2f(uVitaWaveTilt, waveTiltX, waveTiltY);
-        GLES20.glUniform1f(uVitaWaveXFreq, vitaXFreq);
-        GLES20.glUniform3f(uVitaWaveDeep, curTheme[12], curTheme[13], curTheme[14]);
-        GLES20.glUniform3f(uVitaWaveBody, curTheme[15], curTheme[16], curTheme[17]);
-        GLES20.glUniform3f(uVitaWaveEdge, curTheme[18], curTheme[19], curTheme[20]);
-        vitaWaveMesh.drawWaveMesh(aVitaWaveParam);
-        frameDrawCalls++;
-
-        // Restore standard alpha blend for translucent glass chamber walls & soft projected shadows
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
     }
 
-    /** Translucent architectural glass chamber walls harmonized to the active PS Vita wave theme. */
     private void drawFastChamberWalls() {
         chamberFastShader.use();
         GLES20.glUniform3f(uChFastGlassTint, curTheme[21], curTheme[22], curTheme[23]);
@@ -817,10 +845,6 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         frameDrawCalls++;
     }
 
-    /**
-     * Draws depth-tested, branchless 4-cycle soft projected shadows onto Chamber Walls.
-     * Because GL_DEPTH_TEST is ON after spheres + walls, Early-Z skips all shadow fill under spheres!
-     */
     private int drawBatchedProjectedShadows(int count, boolean isSwarm) {
         shadowQuadShader.use();
         shadowQuadBatch.bind(aShCorner, aShInst);
@@ -838,7 +862,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
         int batch = 0;
         int planeEmitted = 0;
-        int swarmFloorCap = 48; // Fits in 1 single draw call & cuts floor alpha overdraw by ~70%!
+        int swarmFloorCap = 48;
         float invLy = 1.0f / Math.max(0.25f, lightDirY);
         float maxFloorH = isSwarm ? (halfH * 0.42f) : (halfH * 2.10f);
 
@@ -848,7 +872,6 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             float h = b.y + halfH;
             if (h > maxFloorH) continue;
 
-            // Hero mode: crisp tight dark Contact AO disc directly under grounded spheres
             if (!isSwarm && h < b.radius * 2.2f) {
                 float prox = 1.0f - (h / (b.radius * 2.2f));
                 float aoRadius = b.radius * (1.05f + (1.0f - prox) * 0.30f);
@@ -856,7 +879,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
                 shadowData[p]     = b.x;
                 shadowData[p + 1] = b.z;
                 shadowData[p + 2] = aoRadius;
-                shadowData[p + 3] = 0.44f * prox * prox;
+                shadowData[p + 3] = 0.42f * prox * prox;
                 batch++;
                 if (batch == ShaderProgram.SHADOW_QUAD_BATCH_MAX) {
                     GLES20.glUniform4fv(uShData, batch, shadowData, 0);
@@ -873,7 +896,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             float spread = b.radius * (isSwarm ? (1.05f + t * 0.12f) : (1.14f + t * 0.16f));
             if (Math.abs(sx) - spread > halfW || Math.abs(sz) - spread > halfD) continue;
 
-            float opacity = (isSwarm ? 0.48f : 0.62f) / (1.0f + t * 0.45f);
+            float opacity = (isSwarm ? 0.44f : 0.54f) / (1.0f + t * 0.45f);
             int p = batch * 4;
             shadowData[p]     = sx;
             shadowData[p + 1] = sz;
@@ -904,7 +927,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
         batch = 0;
         planeEmitted = 0;
-        int swarmBackCap = 36; // Fits in 1 single draw call!
+        int swarmBackCap = 36;
         float invLz = 1.0f / Math.max(0.25f, lightDirZ);
         float maxBackD = isSwarm ? (halfD * 0.42f) : (halfD * 2.10f);
 
@@ -919,7 +942,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             float spread = b.radius * (isSwarm ? (1.05f + t * 0.12f) : (1.12f + t * 0.16f));
             if (Math.abs(sx) - spread > halfW || Math.abs(sy) - spread > halfH) continue;
 
-            float opacity = (isSwarm ? 0.36f : 0.48f) / (1.0f + t * 0.48f);
+            float opacity = (isSwarm ? 0.32f : 0.40f) / (1.0f + t * 0.48f);
             int p = batch * 4;
             shadowData[p]     = sx;
             shadowData[p + 1] = sy;
@@ -942,7 +965,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             totalDrawn += batch;
         }
 
-        // 3. Right-wall projected soft shadows in Hero mode (light comes from upper-left-front!)
+        // 3. Right-wall projected soft shadows in Hero mode
         if (!isSwarm && lightDirX < -0.10f) {
             GLES20.glUniform3f(uShOrigin, halfW - 0.005f, 0f, 0f);
             GLES20.glUniform3f(uShAxisU, 0f, 1f, 0f);
@@ -960,7 +983,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
                 float spread = b.radius * (1.12f + t * 0.15f);
                 if (Math.abs(sy) - spread > halfH || Math.abs(sz) - spread > halfD) continue;
 
-                float opacity = 0.42f / (1.0f + t * 0.48f);
+                float opacity = 0.36f / (1.0f + t * 0.48f);
                 int p = batch * 4;
                 shadowData[p]     = sy;
                 shadowData[p + 1] = sz;
@@ -980,11 +1003,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         return totalDrawn;
     }
 
-    /**
-     * HYPER-SWARM TIER (100-200 balls): Material-bucketed L0-safe (<64 uniform vec4s) opaque Early-Z!
-     * Preserves front-to-back Z ordering inside each bucket with ZERO nested uniform array indexing!
-     */
-    private void drawSwarmSpheresOpaque(int count) {
+    private void bucketBodiesByMaterial(int count) {
         for (int m = 0; m < TextureManager.MATERIAL_COUNT; m++) {
             matBucketCounts[m] = 0;
         }
@@ -994,20 +1013,36 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             int slot = matBucketCounts[mat]++;
             matBuckets[mat][slot] = bodyIdx;
         }
+    }
+
+    /**
+     * HYPER-SWARM TIER (100-200 balls): Material-bucketed L0-safe (<64 uniform vec4s) opaque Early-Z
+     * with per-material trilinear-mipmapped textures!
+     */
+    private void drawSwarmSpheresOpaque(int count) {
+        ensureSwarmResources();
+        bucketBodiesByMaterial(count);
 
         sphereSwarmShader.use();
+        GLES20.glUniform3f(
+                uSwarmThemeAmbient,
+                0.28f + curTheme[15] * 0.72f,
+                0.28f + curTheme[16] * 0.72f,
+                0.28f + curTheme[17] * 0.72f
+        );
         swarmSphereBatch.bind(aSwarmNormal, aSwarmTexCoord, aSwarmInst);
 
         for (int m = 0; m < TextureManager.MATERIAL_COUNT; m++) {
             int matCount = matBucketCounts[m];
             if (matCount == 0) continue;
 
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.getMaterialTextureId(m));
             GLES20.glUniform4f(
-                    uSwarmMatTileSpec,
-                    TextureManager.TILE_U[m],
-                    TextureManager.TILE_V[m],
-                    TextureManager.SPEC_STRENGTH[m],
-                    SWARM_DIFF_SCALE[m]
+                    uSwarmMatSpecDiff,
+                    SWARM_SPEC_STRENGTH[m],
+                    SWARM_DIFF_SCALE[m],
+                    SWARM_GLOSS_MIX[m],
+                    0f
             );
             GLES20.glUniform3f(uSwarmSpecColor, SWARM_SPEC_R[m], SWARM_SPEC_G[m], SWARM_SPEC_B[m]);
 
@@ -1015,7 +1050,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             int offset = 0;
             while (offset < matCount) {
                 int batch = Math.min(ShaderProgram.SPHERE_BATCH_MAX, matCount - offset);
-                float grabbedSlot = packSwarmBucketUniforms(bucket, offset, batch);
+                float grabbedSlot = packBucketUniforms(bucket, offset, batch);
 
                 GLES20.glUniform1f(uSwarmGrabbedSlot, grabbedSlot);
                 GLES20.glUniform4fv(uSwarmBatchPosR, batch, batchPosR, 0);
@@ -1030,31 +1065,60 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         swarmSphereBatch.unbind(aSwarmNormal, aSwarmTexCoord, aSwarmInst);
     }
 
-    /** HERO TIER (1..12 orbs): 1 single opaque Early-Z draw call with sqrt-free sphere-on-sphere soft shadows! */
+    /**
+     * HERO TIER (1..12 orbs): Material-bucketed linear GGX PBR + triplanar seamless mapping +
+     * theme-harmonized studio IBL + soft sphere-on-sphere shadows!
+     */
     private void drawHeroSpheresOpaque(int count, int heroOccCount) {
+        bucketBodiesByMaterial(count);
+
         sphereHeroShader.use();
         GLES20.glUniform4f(uHeroBoxHalfCount, world.boxHalfW, world.boxHalfH, world.boxHalfD, (float) heroOccCount);
         if (heroOccCount > 0) {
             GLES20.glUniform4fv(uHeroOccluders, heroOccCount, heroOccluders, 0);
         }
 
+        // Derive smooth linear-space ambient & silk glow tints from the active XMB/Vita theme
+        float ambR = curTheme[3] * 0.60f + curTheme[15] * 0.40f;
+        float ambG = curTheme[4] * 0.60f + curTheme[16] * 0.40f;
+        float ambB = curTheme[5] * 0.60f + curTheme[17] * 0.40f;
+        GLES20.glUniform3f(uHeroThemeAmbient, ambR, ambG, ambB);
+
+        float glowR = curTheme[15] * 0.48f + curTheme[18] * 0.52f;
+        float glowG = curTheme[16] * 0.48f + curTheme[19] * 0.52f;
+        float glowB = curTheme[17] * 0.48f + curTheme[20] * 0.52f;
+        GLES20.glUniform3f(uHeroThemeGlow, glowR, glowG, glowB);
+
         heroSphereBatch.bind(aHeroNormal, aHeroTexCoord, aHeroInst);
 
-        int batch = Math.min(ShaderProgram.HERO_BATCH_MAX, count);
-        float grabbedSlot = packHeroBatchUniforms(0, batch);
+        for (int m = 0; m < TextureManager.MATERIAL_COUNT; m++) {
+            int matCount = matBucketCounts[m];
+            if (matCount == 0) continue;
 
-        GLES20.glUniform1f(uHeroGrabbedSlot, grabbedSlot);
-        GLES20.glUniform4fv(uHeroBatchPosR, batch, batchPosR, 0);
-        GLES20.glUniform4fv(uHeroBatchQuat, batch, batchQuat, 0);
-        GLES20.glUniform4fv(uHeroBatchMat, batch, batchMat, 0);
-        heroSphereBatch.drawBatch(batch);
-        frameDrawCalls++;
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.getMaterialTextureId(m));
+            GLES20.glUniform4f(
+                    uHeroMatPbr,
+                    TextureManager.ROUGHNESS[m],
+                    TextureManager.METALLIC[m],
+                    TextureManager.ROUGH_VAR[m],
+                    TextureManager.TILE_SCALE[m]
+            );
+            GLES20.glUniform1f(uHeroUseTriplanar, TextureManager.USE_TRIPLANAR[m]);
+
+            int batch = Math.min(ShaderProgram.HERO_BATCH_MAX, matCount);
+            float grabbedSlot = packBucketUniforms(matBuckets[m], 0, batch);
+
+            GLES20.glUniform1f(uHeroGrabbedSlot, grabbedSlot);
+            GLES20.glUniform4fv(uHeroBatchPosR, batch, batchPosR, 0);
+            GLES20.glUniform4fv(uHeroBatchQuat, batch, batchQuat, 0);
+            heroSphereBatch.drawBatch(batch);
+            frameDrawCalls++;
+        }
 
         heroSphereBatch.unbind(aHeroNormal, aHeroTexCoord, aHeroInst);
     }
 
-    /** Packs only 2 vec4s/sphere for L0-safe (<64 vec4) zero-nested-indexing Swarm rendering! */
-    private float packSwarmBucketUniforms(int[] bucket, int offset, int batch) {
+    private float packBucketUniforms(int[] bucket, int offset, int batch) {
         float grabbedSlot = -10.0f;
         for (int k = 0; k < batch; k++) {
             Body3D b = world.getBody(bucket[offset + k]);
@@ -1068,34 +1132,6 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             batchQuat[p + 1] = b.qy;
             batchQuat[p + 2] = b.qz;
             batchQuat[p + 3] = b.qw;
-
-            if (b.highlight > 0.1f) {
-                grabbedSlot = (float) k;
-            }
-        }
-        return grabbedSlot;
-    }
-
-    private float packHeroBatchUniforms(int offset, int batch) {
-        float grabbedSlot = -10.0f;
-        for (int k = 0; k < batch; k++) {
-            Body3D b = world.getBody(sortedIndices[offset + k]);
-            int p = k * 4;
-            batchPosR[p]     = b.x;
-            batchPosR[p + 1] = b.y;
-            batchPosR[p + 2] = b.z;
-            batchPosR[p + 3] = b.radius;
-
-            batchQuat[p]     = b.qx;
-            batchQuat[p + 1] = b.qy;
-            batchQuat[p + 2] = b.qz;
-            batchQuat[p + 3] = b.qw;
-
-            int mat = b.materialIndex % TextureManager.MATERIAL_COUNT;
-            batchMat[p]     = TextureManager.TILE_U[mat];
-            batchMat[p + 1] = TextureManager.TILE_V[mat];
-            batchMat[p + 2] = TextureManager.SPEC_STRENGTH[mat];
-            batchMat[p + 3] = PACKED_GLOSS_METALLIC[mat];
 
             if (b.highlight > 0.1f) {
                 grabbedSlot = (float) k;

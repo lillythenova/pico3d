@@ -5,7 +5,7 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
-import android.os.Build;
+import android.hardware.display.DisplayManager;
 import android.os.SystemClock;
 import android.view.Display;
 import android.view.Surface;
@@ -23,12 +23,19 @@ public final class AdaptiveSensorController implements SensorEventListener {
     public interface Listener {
         void onGravityChanged(float gx, float gy, float gz, int activeRateHz);
         void onShakeDetected(float intensity);
+        default void onInertialAccel(float ax, float ay, float az) {}
+        default void onDirectionalShake(float dirX, float dirY, float dirZ, float strength) {
+            onShakeDetected(strength);
+        }
     }
 
     private static final float LOW_PASS_ALPHA = 0.18f;
-    private static final float IDLE_WAKE_DELTA = 0.42f;    // m/s^2 change required to wake from sleep
-    private static final float ACTIVE_EMIT_DELTA = 0.04f;
-    private static final float SHAKE_THRESHOLD = 11.2f;    // linear acceleration spike (m/s^2)
+    private static final float IDLE_WAKE_DELTA = 0.58f;       // m/s^2 intentional tilt required to wake launcher idle
+    private static final float ACTIVE_EMIT_DELTA = 0.16f;     // suppresses hand micro-tremor so spheres settle cleanly
+    private static final float INERTIAL_ACTIVE_DEADZONE = 0.95f; // m/s^2 phone nudge threshold when awake
+    private static final float INERTIAL_IDLE_DEADZONE = 2.15f;   // m/s^2 intentional jolt required to wake idle sleep
+    private static final float INERTIAL_WORLD_SCALE = 1.65f;     // maps m/s^2 to PhysicsWorld units/s^2
+    private static final float SHAKE_THRESHOLD = 11.2f;       // linear acceleration spike (m/s^2)
     private static final long SHAKE_COOLDOWN_MS = 340L;
     private static final int IDLE_BATCH_LATENCY_US = 120_000;
 
@@ -156,7 +163,7 @@ public final class AdaptiveSensorController implements SensorEventListener {
             filteredZ += LOW_PASS_ALPHA * (sz - filteredZ);
         }
 
-        // High-pass linear acceleration for shake detection
+        // High-pass linear acceleration for directional inertial forces & shake detection
         float linX = sx - filteredX;
         float linY = sy - filteredY;
         float linZ = sz - filteredZ;
@@ -167,7 +174,16 @@ public final class AdaptiveSensorController implements SensorEventListener {
             lastShakeMs = now;
             if (listener != null) {
                 float strength = Math.min(16.5f, 7.5f + (linMag - SHAKE_THRESHOLD) * 0.75f);
-                listener.onShakeDetected(strength);
+                // Spheres experience d'Alembert inertial kick opposite phone acceleration (-lin)
+                listener.onDirectionalShake(-linX, -linY, -linZ, strength);
+            }
+        } else {
+            // Smooth soft-deadzoned inertial nudges/drops/jolts (keeps idle battery rock-solid)
+            float inertThresh = idleMode ? INERTIAL_IDLE_DEADZONE : INERTIAL_ACTIVE_DEADZONE;
+            if (linMag > inertThresh && listener != null) {
+                float excess = linMag - inertThresh;
+                float scale = (excess / linMag) * INERTIAL_WORLD_SCALE;
+                listener.onInertialAccel(-linX * scale, -linY * scale, -linZ * scale);
             }
         }
 
@@ -208,6 +224,14 @@ public final class AdaptiveSensorController implements SensorEventListener {
     @SuppressWarnings("deprecation")
     private int getDisplayRotation() {
         try {
+            // DisplayManager works safely from ApplicationContext on all Android versions (API 24-36)
+            DisplayManager dm = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+            if (dm != null) {
+                Display display = dm.getDisplay(Display.DEFAULT_DISPLAY);
+                if (display != null) {
+                    return display.getRotation();
+                }
+            }
             WindowManager wm = (WindowManager) context.getSystemService(Context.WINDOW_SERVICE);
             if (wm != null) {
                 Display display = wm.getDefaultDisplay();

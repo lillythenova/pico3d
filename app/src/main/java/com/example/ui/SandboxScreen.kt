@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -39,13 +40,16 @@ import com.example.engine.Pico3DSurfaceView
 
 @Composable
 fun SandboxScreen(
-    viewModel: SandboxViewModel = viewModel()
+    viewModel: SandboxViewModel = viewModel(),
+    externalSurfaceView: Pico3DSurfaceView? = null
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    var surfaceViewRef by remember { mutableStateOf<Pico3DSurfaceView?>(null) }
+    var surfaceViewRef by remember(externalSurfaceView) {
+        mutableStateOf<Pico3DSurfaceView?>(externalSurfaceView)
+    }
 
     val sensorController = remember(context) {
         AdaptiveSensorController(
@@ -61,33 +65,67 @@ fun SandboxScreen(
                     // HD multi-stage shake burst haptic is fired directly inside triggerShakeImpulse
                     surfaceViewRef?.triggerShakeImpulse(intensity)
                 }
+
+                override fun onInertialAccel(ax: Float, ay: Float, az: Float) {
+                    if (!viewModel.uiState.value.usingVirtualTilt) {
+                        surfaceViewRef?.setInertialAccel(ax, ay, az)
+                    }
+                }
+
+                override fun onDirectionalShake(dirX: Float, dirY: Float, dirZ: Float, strength: Float) {
+                    if (!viewModel.uiState.value.usingVirtualTilt) {
+                        surfaceViewRef?.triggerDirectionalShakeImpulse(dirX, dirY, dirZ, strength)
+                    }
+                }
             }
         )
     }
 
-    DisposableEffect(lifecycleOwner, sensorController, surfaceViewRef) {
+    DisposableEffect(externalSurfaceView, viewModel, sensorController) {
+        if (externalSurfaceView != null) {
+            externalSurfaceView.setSandboxCallback(object : Pico3DSurfaceView.SandboxCallback {
+                override fun onStatsUpdated(stats: EngineStats) {
+                    viewModel.onEngineStats(stats)
+                }
+
+                override fun onSleepStateChanged(sleeping: Boolean) {
+                    sensorController.setIdleMode(sleeping)
+                }
+
+                override fun onSphereGrabbed() {
+                    // Grab detent haptic is fired directly in Tiny3DRenderer via TactileHapticsEngine
+                }
+            })
+        }
+        onDispose {
+            externalSurfaceView?.setSandboxCallback(null)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, sensorController, surfaceViewRef, externalSurfaceView) {
+        val manageSurfaceLifecycle = (externalSurfaceView == null)
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
-                    surfaceViewRef?.resumeEngine()
+                    if (manageSurfaceLifecycle) surfaceViewRef?.resumeEngine()
                     sensorController.start()
                 }
                 Lifecycle.Event.ON_PAUSE -> {
                     sensorController.stop()
-                    surfaceViewRef?.pauseEngine()
+                    if (manageSurfaceLifecycle) surfaceViewRef?.pauseEngine()
                 }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            surfaceViewRef?.resumeEngine()
+            if (manageSurfaceLifecycle) surfaceViewRef?.resumeEngine()
             sensorController.start()
         }
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             sensorController.stop()
-            surfaceViewRef?.pauseEngine()
+            if (manageSurfaceLifecycle) surfaceViewRef?.pauseEngine()
         }
     }
 
@@ -97,13 +135,17 @@ fun SandboxScreen(
             .testTag("sandbox_root")
     ) {
         val isWide = maxWidth >= 600.dp
+        val isCompactLandscape = maxWidth > maxHeight && maxHeight < 520.dp
+        val panelMaxHeight = (maxHeight - 136.dp).coerceAtLeast(160.dp)
 
-        // 1. Full-bleed Pure-Java OpenGL ES 2.0 3D Viewport (isolated from HUD recompositions)
-        GlViewportLayer(
-            onStatsUpdated = viewModel::onEngineStats,
-            onSleepStateChanged = sensorController::setIdleMode,
-            onSurfaceReady = { view -> surfaceViewRef = view }
-        )
+        // 1. Full-bleed Pure-Java OpenGL ES 2.0 3D Viewport (only created inline when not mounted natively by MainActivity)
+        if (externalSurfaceView == null) {
+            GlViewportLayer(
+                onStatsUpdated = viewModel::onEngineStats,
+                onSleepStateChanged = sensorController::setIdleMode,
+                onSurfaceReady = { view -> surfaceViewRef = view }
+            )
+        }
 
         // 2. Top Safe-Area Studio Header & Collapsible Telemetry / 100-Ball Benchmark Card
         Column(
@@ -112,7 +154,7 @@ fun SandboxScreen(
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .displayCutoutPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = if (isCompactLandscape) 6.dp else 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             TopStudioBar(
@@ -163,16 +205,37 @@ fun SandboxScreen(
                         surfaceViewRef?.playUiClick(false)
                         viewModel.onExitBenchmark()
                         surfaceViewRef?.exitBenchmark()
-                    }
+                    },
+                    modifier = Modifier.heightIn(max = panelMaxHeight)
                 )
             }
 
+            if (!isCompactLandscape) {
+                AnimatedVisibility(
+                    visible = state.isDebugVisible && !state.benchmarkMode,
+                    enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
+                        slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { -it / 3 },
+                    exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
+                        slideOutVertically(spring(stiffness = Spring.StiffnessMedium)) { -it / 3 }
+                ) {
+                    EngineDebugOverlay(state = state)
+                }
+            }
+        }
+
+        // In horizontal compact landscape, dock Debug neatly at bottom-left so center viewport stays unobstructed
+        if (isCompactLandscape) {
             AnimatedVisibility(
                 visible = state.isDebugVisible && !state.benchmarkMode,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) +
-                    slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { -it / 3 },
+                    slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it / 2 },
                 exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
-                    slideOutVertically(spring(stiffness = Spring.StiffnessMedium)) { -it / 3 }
+                    slideOutVertically(spring(stiffness = Spring.StiffnessMedium)) { it / 2 }
             ) {
                 EngineDebugOverlay(state = state)
             }
@@ -184,9 +247,9 @@ fun SandboxScreen(
                 .align(if (isWide) Alignment.BottomEnd else Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .displayCutoutPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = if (isCompactLandscape) 8.dp else 12.dp),
             horizontalAlignment = if (isWide) Alignment.End else Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             AnimatedVisibility(
                 visible = state.isTiltPadVisible,
@@ -211,7 +274,8 @@ fun SandboxScreen(
                         viewModel.enableHardwareSensors()
                         surfaceViewRef?.setGravityVector(0f, -1f, 0f, false, sensorController.currentRateHz)
                     },
-                    onClose = { viewModel.closePanels() }
+                    onClose = { viewModel.closePanels() },
+                    modifier = Modifier.heightIn(max = panelMaxHeight)
                 )
             }
 
@@ -256,7 +320,8 @@ fun SandboxScreen(
                         surfaceViewRef?.setRestitution(0.76f)
                         surfaceViewRef?.resetSandbox()
                     },
-                    onClose = { viewModel.closePanels() }
+                    onClose = { viewModel.closePanels() },
+                    modifier = Modifier.heightIn(max = panelMaxHeight)
                 )
             }
 
@@ -276,7 +341,8 @@ fun SandboxScreen(
                 },
                 onShake = {
                     surfaceViewRef?.triggerShakeImpulse(12.5f)
-                }
+                },
+                compact = isCompactLandscape
             )
         }
     }

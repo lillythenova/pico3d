@@ -20,20 +20,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.GridOn
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.ScreenRotation
-import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -184,7 +173,7 @@ fun TopStudioBar(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Speed,
+                        imageVector = PicoIcons.Speed,
                         contentDescription = stringResource(R.string.cd_toggle_benchmark),
                         tint = if (active100) BurnishedCopper else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(16.dp)
@@ -246,7 +235,7 @@ fun TopStudioBar(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.GridOn,
+                        imageVector = PicoIcons.GridOn,
                         contentDescription = stringResource(R.string.cd_toggle_wireframe),
                         tint = if (state.isWireframeEnabled) OpticalCyan else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(18.dp)
@@ -283,15 +272,17 @@ fun BenchmarkTelemetryCard(
 
     Surface(
         modifier = modifier
-            .fillMaxWidth()
             .widthIn(max = 420.dp)
+            .fillMaxWidth()
             .testTag("benchmark_telemetry_card"),
         color = CharcoalGlass,
         shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, BurnishedCopper.copy(alpha = 0.65f))
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -318,7 +309,7 @@ fun BenchmarkTelemetryCard(
                     SmallStudioChip(
                         label = stringResource(R.string.action_rerun),
                         active = false,
-                        icon = Icons.Outlined.Refresh,
+                        icon = PicoIcons.Refresh,
                         onClick = onRunAgain,
                         modifier = Modifier.testTag("benchmark_rerun_button")
                     )
@@ -699,7 +690,9 @@ fun VirtualTiltGimbalCard(
         border = BorderStroke(1.dp, HairlineSteel)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -720,7 +713,7 @@ fun VirtualTiltGimbalCard(
                         .testTag("close_tilt_pad_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = PicoIcons.Close,
                         contentDescription = stringResource(R.string.cd_close_panel),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
@@ -843,15 +836,17 @@ fun PhysicsTuningPanel(
 ) {
     Surface(
         modifier = modifier
-            .fillMaxWidth()
             .widthIn(max = 460.dp)
+            .fillMaxWidth()
             .testTag("physics_tuning_panel"),
         color = CharcoalGlass,
         shape = RoundedCornerShape(22.dp),
         border = BorderStroke(1.dp, HairlineSteel)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
@@ -871,7 +866,7 @@ fun PhysicsTuningPanel(
                         .testTag("close_tuning_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Close,
+                        imageVector = PicoIcons.Close,
                         contentDescription = stringResource(R.string.cd_close_panel),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
@@ -887,7 +882,7 @@ fun PhysicsTuningPanel(
                 SmallStudioChip(
                     label = stringResource(R.string.label_haptics),
                     active = state.hapticsEnabled,
-                    icon = Icons.Rounded.Vibration,
+                    icon = PicoIcons.Vibration,
                     onClick = onToggleHaptics,
                     modifier = Modifier
                         .weight(1f)
@@ -904,7 +899,7 @@ fun PhysicsTuningPanel(
                 SmallStudioChip(
                     label = stringResource(R.string.action_reset),
                     active = false,
-                    icon = Icons.Outlined.Refresh,
+                    icon = PicoIcons.Refresh,
                     onClick = onReset,
                     modifier = Modifier
                         .weight(1f)
@@ -1009,7 +1004,7 @@ fun PhysicsTuningPanel(
                                 .testTag("remove_sphere_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Remove,
+                                imageVector = PicoIcons.Remove,
                                 contentDescription = stringResource(R.string.cd_remove_sphere),
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
@@ -1034,7 +1029,7 @@ fun PhysicsTuningPanel(
                                 .testTag("add_sphere_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Add,
+                                imageVector = PicoIcons.Add,
                                 contentDescription = stringResource(R.string.cd_add_sphere),
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
@@ -1133,19 +1128,19 @@ fun BottomActionDock(
     onToggleTuning: () -> Unit,
     onToggleDebug: () -> Unit,
     onShake: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     Surface(
-        modifier = modifier.widthIn(max = 460.dp),
+        modifier = modifier.widthIn(max = if (compact) 360.dp else 460.dp),
         color = CharcoalGlass,
         shape = RoundedCornerShape(28.dp),
         border = BorderStroke(1.dp, HairlineSteel)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
+            modifier = (if (compact) Modifier else Modifier.fillMaxWidth())
                 .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = if (compact) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
@@ -1153,7 +1148,7 @@ fun BottomActionDock(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 DockToggleButton(
-                    icon = if (state.usingVirtualTilt) Icons.Outlined.Explore else Icons.Rounded.ScreenRotation,
+                    icon = if (state.usingVirtualTilt) PicoIcons.Explore else PicoIcons.ScreenRotation,
                     label = stringResource(R.string.action_tilt_pad),
                     contentDescription = stringResource(R.string.cd_toggle_tilt_pad),
                     active = state.isTiltPadVisible || state.usingVirtualTilt,
@@ -1161,7 +1156,7 @@ fun BottomActionDock(
                     testTag = "tilt_pad_toggle_button"
                 )
                 DockToggleButton(
-                    icon = Icons.Outlined.Tune,
+                    icon = PicoIcons.Tune,
                     label = stringResource(R.string.action_tune),
                     contentDescription = stringResource(R.string.cd_toggle_tuning),
                     active = state.isTuningOpen,
@@ -1169,7 +1164,7 @@ fun BottomActionDock(
                     testTag = "tuning_toggle_button"
                 )
                 DockToggleButton(
-                    icon = Icons.Outlined.BugReport,
+                    icon = PicoIcons.BugReport,
                     label = stringResource(R.string.action_debug),
                     contentDescription = stringResource(R.string.cd_toggle_debug),
                     active = state.isDebugVisible,
@@ -1190,7 +1185,7 @@ fun BottomActionDock(
                     .testTag("shake_button")
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Vibration,
+                    imageVector = PicoIcons.Vibration,
                     contentDescription = stringResource(R.string.cd_shake_spheres),
                     modifier = Modifier.size(18.dp)
                 )

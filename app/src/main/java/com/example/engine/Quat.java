@@ -1,8 +1,8 @@
 package com.example.engine;
 
 /**
- * Zero-allocation pure-Java unit quaternion utilities for smooth, gimbal-lock-free
- * 3D sphere rolling and OpenGL ES rotation matrix conversion.
+ * Zero-allocation pure-Java unit quaternion utilities for accurate, gimbal-lock-free
+ * 3D sphere rolling (exact exponential map) and OpenGL ES rotation matrix conversion.
  */
 public final class Quat {
 
@@ -10,16 +10,41 @@ public final class Quat {
 
     /**
      * Integrates angular velocity (wx, wy, wz) in rad/s over time step dt into a body's
-     * orientation quaternion and re-normalizes it in place using a fast 1st-order Newton-Raphson
-     * reciprocal square root (zero Math.sqrt / division on the 99% normal-spin fast path!).
+     * orientation quaternion using the exact SO(3) exponential map (Rodrigues formula):
+     *   q_new = [sin(theta/2) * axis, cos(theta/2)] * q
+     * Uses a 4th-order Taylor approximation for small angles (zero trig/sqrt on the hot path!)
+     * and exact sin/cos for high-speed flick spins so fast spheres never distort angular rate.
      */
     public static void integrateAngularVelocity(Body3D body, float dt) {
         float wx = body.wx;
         float wy = body.wy;
         float wz = body.wz;
         float speedSq = wx * wx + wy * wy + wz * wz;
-        if (speedSq < 1e-5f) {
+        if (speedSq < 1e-6f) {
             return;
+        }
+
+        float halfDt = 0.5f * dt;
+        float hx = wx * halfDt;
+        float hy = wy * halfDt;
+        float hz = wz * halfDt;
+        float halfAngleSq = hx * hx + hy * hy + hz * hz;
+
+        float dqX, dqY, dqZ, dqW;
+        if (halfAngleSq < 0.04f) {
+            // Exact to < 1e-6 for |halfAngle| < 0.2 rad (up to ~70 rad/s at 5ms substeps), 0 trig!
+            float sinc = 1.0f - halfAngleSq * (1.0f / 6.0f);
+            dqW = 1.0f - halfAngleSq * 0.5f + (halfAngleSq * halfAngleSq) * (1.0f / 24.0f);
+            dqX = hx * sinc;
+            dqY = hy * sinc;
+            dqZ = hz * sinc;
+        } else {
+            float halfAngle = (float) Math.sqrt(halfAngleSq);
+            float s = (float) Math.sin(halfAngle) / halfAngle;
+            dqW = (float) Math.cos(halfAngle);
+            dqX = hx * s;
+            dqY = hy * s;
+            dqZ = hz * s;
         }
 
         float qx = body.qx;
@@ -27,30 +52,49 @@ public final class Quat {
         float qz = body.qz;
         float qw = body.qw;
 
-        // dq/dt = 0.5 * (0, wx, wy, wz) * q
-        float halfDt = 0.5f * dt;
-        float dqx = ( wx * qw + wy * qz - wz * qy) * halfDt;
-        float dqy = (-wx * qz + wy * qw + wz * qx) * halfDt;
-        float dqz = ( wx * qy - wy * qx + wz * qw) * halfDt;
-        float dqw = (-wx * qx - wy * qy - wz * qz) * halfDt;
+        // Left-multiply world-space rotation delta: q_new = dq * q
+        float nx = dqW * qx + dqX * qw + dqY * qz - dqZ * qy;
+        float ny = dqW * qy - dqX * qz + dqY * qw + dqZ * qx;
+        float nz = dqW * qz + dqX * qy - dqY * qx + dqZ * qw;
+        float nw = dqW * qw - dqX * qx - dqY * qy - dqZ * qz;
 
-        qx += dqx;
-        qy += dqy;
-        qz += dqz;
-        qw += dqw;
+        float lenSq = nx * nx + ny * ny + nz * nz + nw * nw;
+        float invLen = (lenSq > 0.96f && lenSq < 1.04f)
+                ? (1.5f - 0.5f * lenSq)
+                : (1.0f / (float) Math.sqrt(lenSq));
 
-        float lenSq = qx * qx + qy * qy + qz * qz + qw * qw;
-        // Fast Taylor/Newton-Raphson invSqrt when already near 1.0 (accurate to < 1e-4, 0 sqrt!)
-        float invLen;
-        if (lenSq > 0.96f && lenSq < 1.04f) {
-            invLen = 1.5f - 0.5f * lenSq;
-        } else {
-            invLen = 1.0f / (float) Math.sqrt(lenSq);
-        }
-        body.qx = qx * invLen;
-        body.qy = qy * invLen;
-        body.qz = qz * invLen;
-        body.qw = qw * invLen;
+        body.qx = nx * invLen;
+        body.qy = ny * invLen;
+        body.qz = nz * invLen;
+        body.qw = nw * invLen;
+    }
+
+    /**
+     * Rotates vector (vx, vy, vz) by unit quaternion (qx, qy, qz, qw) into out[0..2].
+     */
+    public static void rotateVector(
+            float qx, float qy, float qz, float qw,
+            float vx, float vy, float vz,
+            float[] out
+    ) {
+        // t = 2 * (q.xyz x v); v' = v + qw * t + (q.xyz x t)
+        float tx = 2.0f * (qy * vz - qz * vy);
+        float ty = 2.0f * (qz * vx - qx * vz);
+        float tz = 2.0f * (qx * vy - qy * vx);
+        out[0] = vx + qw * tx + (qy * tz - qz * ty);
+        out[1] = vy + qw * ty + (qz * tx - qx * tz);
+        out[2] = vz + qw * tz + (qx * ty - qy * tx);
+    }
+
+    /**
+     * Rotates vector (vx, vy, vz) by the INVERSE (conjugate) of unit quaternion (qx, qy, qz, qw).
+     */
+    public static void rotateVectorInverse(
+            float qx, float qy, float qz, float qw,
+            float vx, float vy, float vz,
+            float[] out
+    ) {
+        rotateVector(-qx, -qy, -qz, qw, vx, vy, vz, out);
     }
 
     /**
