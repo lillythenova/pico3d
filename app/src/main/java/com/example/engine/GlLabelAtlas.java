@@ -42,8 +42,8 @@ public final class GlLabelAtlas {
     private static final int DYN_CELL_H = 28;
 
     // Fixed glyph IDs
-    public static final int FIXED_CAT_BASE = 0;          // 0..4 (Home, All, Talk, Media, Play)
-    public static final int FIXED_AZ_BASE = 5;           // 5..32 (★, A..Z, #)
+    public static final int FIXED_CAT_BASE = 0;          // 0..5 (Home, Games, Social, Media, Tools, Misc)
+    public static final int FIXED_AZ_BASE = 6;           // 6..32 (A..Z, # — zero star!)
     public static final int FIXED_START = 33;            // ▶ START
     public static final int FIXED_SHOTS = 34;            // SHOTS
     public static final int FIXED_DIGIT_BASE = 35;       // 35..44 (0..9)
@@ -129,17 +129,17 @@ public final class GlLabelAtlas {
         p.setColor(Color.WHITE);
         p.setTextAlign(Paint.Align.CENTER);
 
-        // 1. Clean PS Vita category names at y=336..364 (no star prefix on Home!)
-        String[] cats = new String[]{"Home", "Social", "Media", "Games", "Tools"};
-        p.setTextSize(17.5f);
+        // 1. Six Play-Store-aligned category names at y=336..364 (6 * 84 = 504 <= 512!)
+        String[] cats = new String[]{"Home", "Games", "Social", "Media", "Tools", "Misc"};
+        p.setTextSize(17.0f);
         for (int i = 0; i < cats.length; i++) {
-            int x = i * 96;
+            int x = i * 84;
             int y = 336;
-            drawCenteredText(c, p, cats[i], x, y, 96, 28, false);
-            recordFixed(FIXED_CAT_BASE + i, x, y, 96, 28);
+            drawCenteredText(c, p, cats[i], x, y, 82, 28, false);
+            recordFixed(FIXED_CAT_BASE + i, x, y, 82, 28);
         }
 
-        // 2. 28 A-Z ticks at y=366..422 (14 cols x 2 rows of 34x28)
+        // 2. 27 A-Z + # ticks at y=366..422 (14 cols x 2 rows of 34x28, zero star!)
         p.setTextSize(19.0f);
         for (int i = 0; i < LauncherWorld.AZ_TICK_COUNT; i++) {
             int col = i % 14;

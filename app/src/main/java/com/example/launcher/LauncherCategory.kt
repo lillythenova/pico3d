@@ -1,12 +1,13 @@
 package com.example.launcher
 
 /**
- * Five smart looping PlayStation Vita × Material 3 Expressive launcher sections:
- * - HOME: User's hand-picked Home apps (boots straight here on startup!)
- * - SOCIAL: Messaging, calls, email, contacts, social networks
- * - MEDIA: Video, music, camera, gallery, podcasts
- * - GAMES: Games, game streaming, consoles, emulators
- * - TOOLS: Browsers, AI, system settings, productivity, smart-home & utilities
+ * Six Play-Store-aligned launcher categories:
+ * - HOME: User's favorited Home apps (clean/empty on startup; hold any app to favorite)
+ * - GAMES: Play Store Games & game streaming/emulators (ApplicationInfo.CATEGORY_GAME)
+ * - SOCIAL: Social networks, messaging, email, phone & contacts (CATEGORY_SOCIAL)
+ * - MEDIA: Music, audio, video, streaming, camera & gallery (CATEGORY_AUDIO/VIDEO/IMAGE)
+ * - TOOLS: Productivity, browsers, maps, settings, notes & dev tools (CATEGORY_PRODUCTIVITY/MAPS)
+ * - MISC: Shopping, shipping, banking, food, travel, health, news & everything else
  */
 enum class LauncherCategory(
     val index: Int,
@@ -15,13 +16,14 @@ enum class LauncherCategory(
     val pillArgb: Int
 ) {
     HOME(0, "Home", 1, 0xFF1F70E0.toInt()),
-    SOCIAL(1, "Social", 2, 0xFF3E4BC8.toInt()),
-    MEDIA(2, "Media", 6, 0xFF7B3EC8.toInt()),
-    GAMES(3, "Games", 3, 0xFF1F9A58.toInt()),
-    TOOLS(4, "Tools", 0, 0xFF2268B8.toInt());
+    GAMES(1, "Games", 3, 0xFF1F9A58.toInt()),
+    SOCIAL(2, "Social", 2, 0xFF3E4BC8.toInt()),
+    MEDIA(3, "Media", 6, 0xFF7B3EC8.toInt()),
+    TOOLS(4, "Tools", 0, 0xFF2268B8.toInt()),
+    MISC(5, "Misc", 4, 0xFF5A6578.toInt());
 
     companion object {
-        const val COUNT = 5
+        const val COUNT = 6
 
         fun byIndex(idx: Int): LauncherCategory {
             val wrapped = ((idx % COUNT) + COUNT) % COUNT
@@ -30,11 +32,10 @@ enum class LauncherCategory(
 
         fun byNameOrNull(name: String?): LauncherCategory? {
             if (name.isNullOrEmpty()) return null
-            // Backwards-compatible mapping for previously saved overrides
             return when (name) {
                 "TALK" -> SOCIAL
                 "PLAY" -> GAMES
-                "ALL" -> TOOLS
+                "ALL" -> MISC
                 else -> entries.firstOrNull { it.name == name }
             }
         }

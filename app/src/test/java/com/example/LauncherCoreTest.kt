@@ -61,7 +61,7 @@ class LauncherCoreTest {
         )
         assertEquals(
             LauncherCategory.TOOLS,
-            AppClassifier.classify("com.openai.chatgpt", "ChatGPT", ApplicationInfo.CATEGORY_SOCIAL)
+            AppClassifier.classify("com.openai.chatgpt", "ChatGPT", ApplicationInfo.CATEGORY_UNDEFINED)
         )
         assertEquals(
             LauncherCategory.TOOLS,
@@ -70,6 +70,14 @@ class LauncherCoreTest {
         assertEquals(
             LauncherCategory.TOOLS,
             AppClassifier.classify("com.example.calculator", "Calculator", ApplicationInfo.CATEGORY_PRODUCTIVITY)
+        )
+        assertEquals(
+            LauncherCategory.MISC,
+            AppClassifier.classify("com.alibaba.aliexpresshd", "AliExpress", ApplicationInfo.CATEGORY_UNDEFINED)
+        )
+        assertEquals(
+            LauncherCategory.MISC,
+            AppClassifier.classify("pl.inpost.inmobile", "InPost", ApplicationInfo.CATEGORY_UNDEFINED)
         )
 
         val apps = listOf(

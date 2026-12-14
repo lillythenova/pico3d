@@ -24,10 +24,12 @@ public final class Vita3DChromeMesh {
     private int uEnvTop, uEnvMid, uEnvBot;
     private int aPos, aNormal;
 
-    // 1. Unit 3D beveled pill/capsule (built around a stretched superellipsoid/stadium with real Z thickness!)
+    // 1. Unit 3D sleek PS Vita stadium lozenge UI button (flat crystal front + thin chamfered rim!)
     private int pillVbo = 0, pillIbo = 0, pillIdxCount = 0;
-    // 2. Unit 3D vertical glass cylinder tube with hemispherical glass end-caps (height [-1..+1], radius 1)
+    // 2. Unit 3D straight open crystal glass cylinder tube (height [-1..+1], radius 1)
     private int tubeVbo = 0, tubeIbo = 0, tubeIdxCount = 0;
+    // 2B. Unit 3D solid chamfered metallic cylinder end-cap (height [-1..+1], radius 1) for top & bottom of sidebar!
+    private int capVbo = 0, capIbo = 0, capIdxCount = 0;
     // 3. Unit 3D torus ring in XY plane (major R = 1.0, minor r = 0.055)
     private int torusVbo = 0, torusIbo = 0, torusIdxCount = 0;
     // 4. Unit shadow disc quad in XY plane ([-1..+1])
@@ -56,6 +58,7 @@ public final class Vita3DChromeMesh {
         totalGpuBytes = 0;
         buildPillMesh();
         buildGlassTubeMesh();
+        buildCylinderCapMesh();
         buildTorusMesh();
         buildShadowQuad();
     }
@@ -140,6 +143,30 @@ public final class Vita3DChromeMesh {
         GLES20.glCullFace(GLES20.GL_BACK);
     }
 
+    /** Draws a solid machined 3D cylindrical cap (for top & bottom of the 3D sidebar glass tube!). */
+    public void drawCylinderCap(
+            float wx, float wy, float wz,
+            float radiusX, float halfHeightY, float radiusZ,
+            float r, float g, float b, float a,
+            float gloss, float rimBoost
+    ) {
+        Matrix.setIdentityM(modelMat, 0);
+        Matrix.translateM(modelMat, 0, wx, wy, wz);
+        Matrix.scaleM(modelMat, 0, radiusX, halfHeightY, radiusZ);
+
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST);
+        GLES20.glDepthMask(true);
+        GLES20.glEnable(GLES20.GL_CULL_FACE);
+        GLES20.glCullFace(GLES20.GL_BACK);
+        GLES20.glDisable(GLES20.GL_BLEND);
+
+        GLES20.glUniformMatrix4fv(uModel, 1, false, modelMat, 0);
+        GLES20.glUniform4f(uBaseCol, r, g, b, a);
+        GLES20.glUniform4f(uParams, 0.0f, gloss, rimBoost, 0f);
+
+        bindAndDrawIndexed(capVbo, capIbo, capIdxCount);
+    }
+
     /** Draws a tilted glowing 3D torus ring (Orbit orbital track / selection halo). */
     public void draw3DOrbitRing(
             float wx, float wy, float wz,
@@ -207,22 +234,23 @@ public final class Vita3DChromeMesh {
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
     }
 
-    // Crisp chamfered 3D Sony Vita hardware button: flat front/back face + gleaming 45-deg beveled rim + sleek side walls!
+    // Sleek authentic Sony PS Vita stadium lozenge UI button: wide flat glass face + crisp narrow Vita rim!
     private void buildPillMesh() {
-        int segs = 32;
+        int segs = 36;
         // 6 cross-section rings from back center -> back chamfer -> back rim -> front rim -> front chamfer -> front center
-        float[] ringScale = new float[]{ 0.0f, 0.86f, 1.00f, 1.00f, 0.86f, 0.0f };
-        float[] ringZ     = new float[]{ -1.00f, -1.00f, -0.58f, 0.58f, 1.00f, 1.00f };
-        float[] ringNz    = new float[]{ -1.00f, -0.92f, -0.25f, 0.25f, 0.92f, 1.00f };
-        float[] ringNr    = new float[]{  0.00f,  0.39f,  0.97f, 0.97f, 0.39f, 0.00f };
+        float[] ringScale = new float[]{ 0.0f, 0.90f, 1.00f, 1.00f, 0.90f, 0.0f };
+        float[] ringZ     = new float[]{ -1.00f, -1.00f, -0.45f, 0.45f, 1.00f, 1.00f };
+        float[] ringNz    = new float[]{ -1.00f, -0.94f, -0.22f, 0.22f, 0.94f, 1.00f };
+        float[] ringNr    = new float[]{  0.00f,  0.34f,  0.97f, 0.97f, 0.34f, 0.00f };
 
         int rings = ringScale.length;
         int vCount = rings * (segs + 1);
         float[] verts = new float[vCount * FLOATS_PER_VERT];
         short[] idx = new short[(rings - 1) * segs * 6];
 
-        // Rounded-rectangle squircle contour (e = 0.42 gives sleek rounded-rect hardware tiles, NOT puffy eggs!)
-        float exp = 0.42f;
+        // Authentic PS Vita rounded stadium lozenge silhouette (smooth rounded ends, sleek flat top & bottom)
+        float expX = 0.52f;
+        float expY = 0.72f;
         int p = 0;
         for (int r = 0; r < rings; r++) {
             float sc = ringScale[r];
@@ -232,8 +260,8 @@ public final class Vita3DChromeMesh {
             for (int j = 0; j <= segs; j++) {
                 double th = 2.0 * Math.PI * j / segs;
                 double ct = Math.cos(th), st = Math.sin(th);
-                float sx = signedPow(ct, exp);
-                float sy = signedPow(st, exp);
+                float sx = signedPow(ct, expX);
+                float sy = signedPow(st, expY);
                 float gLen = Math.max(1e-5f, (float) Math.hypot(sx, sy));
                 float gx = (sx / gLen) * nr;
                 float gy = (sy / gLen) * nr;
@@ -262,52 +290,32 @@ public final class Vita3DChromeMesh {
         pillVbo = bufs[0]; pillIbo = bufs[1]; pillIdxCount = idx.length;
     }
 
-    // Real 3D Crystal Glass Tube: cylindrical shaft + smooth rounded top & bottom hemispherical caps
+    // Clean straight open-ended 3D crystal glass cylinder tube (seated cleanly between top & bottom solid cylinder caps!)
     private void buildGlassTubeMesh() {
-        int slices = 22;
-        int capRings = 5;
-        int totalRings = capRings * 2 + 2; // bottom cap + cylinder shaft + top cap
-        int vCount = (totalRings + 1) * (slices + 1);
+        int slices = 24;
+        int rings = 3; // y = -1, 0, +1
+        int vCount = rings * (slices + 1);
         float[] verts = new float[vCount * FLOATS_PER_VERT];
-        short[] idx = new short[totalRings * slices * 6];
+        short[] idx = new short[(rings - 1) * slices * 6];
 
-        float capFrac = 0.06f; // compact hemispherical glass end-caps
+        float[] ys = new float[]{-1.0f, 0.0f, 1.0f};
         int p = 0;
-        for (int r = 0; r <= totalRings; r++) {
-            float y, rad, ny, nr;
-            if (r <= capRings) {
-                double a = -Math.PI * 0.5 + (Math.PI * 0.5) * (r / (double) capRings);
-                y = -(1.0f - capFrac) + (float) Math.sin(a) * capFrac;
-                rad = (float) Math.cos(a);
-                ny = (float) Math.sin(a);
-                nr = (float) Math.cos(a);
-            } else if (r == capRings + 1) {
-                y = 0f; rad = 1f; ny = 0f; nr = 1f;
-            } else {
-                int kr = r - (capRings + 2);
-                double a = (Math.PI * 0.5) * (kr / (double) capRings);
-                y = (1.0f - capFrac) + (float) Math.sin(a) * capFrac;
-                rad = (float) Math.cos(a);
-                ny = (float) Math.sin(a);
-                nr = (float) Math.cos(a);
-            }
+        for (int r = 0; r < rings; r++) {
+            float y = ys[r];
             for (int j = 0; j <= slices; j++) {
                 double th = 2.0 * Math.PI * j / slices;
                 float ct = (float) Math.cos(th);
                 float st = (float) Math.sin(th);
-                verts[p++] = rad * ct;
+                verts[p++] = ct;
                 verts[p++] = y;
-                verts[p++] = rad * st;
-                float nx = nr * ct;
-                float nz = nr * st;
-                float nLen = Math.max(1e-5f, (float) Math.sqrt(nx * nx + ny * ny + nz * nz));
-                verts[p++] = nx / nLen;
-                verts[p++] = ny / nLen;
-                verts[p++] = nz / nLen;
+                verts[p++] = st;
+                verts[p++] = ct;
+                verts[p++] = 0f;
+                verts[p++] = st;
             }
         }
         int ix = 0;
-        for (int r = 0; r < totalRings; r++) {
+        for (int r = 0; r < rings - 1; r++) {
             for (int j = 0; j < slices; j++) {
                 short a = (short) (r * (slices + 1) + j);
                 short b = (short) (a + slices + 1);
@@ -319,6 +327,53 @@ public final class Vita3DChromeMesh {
         }
         int[] bufs = uploadIndexed(verts, idx);
         tubeVbo = bufs[0]; tubeIbo = bufs[1]; tubeIdxCount = idx.length;
+    }
+
+    // Solid machined 3D chamfered cylinder end-cap (2 of these cap the top & bottom of the glass sidebar tube!)
+    private void buildCylinderCapMesh() {
+        int slices = 24;
+        // Bottom center -> bottom chamfer -> lower wall -> upper wall -> top chamfer -> top center
+        float[] rads = new float[]{ 0.0f, 0.84f, 1.0f, 1.0f, 0.84f, 0.0f };
+        float[] ys   = new float[]{ -1.0f, -1.0f, -0.72f, 0.72f, 1.0f, 1.0f };
+        float[] nys  = new float[]{ -1.0f, -0.78f, 0.0f, 0.0f, 0.78f, 1.0f };
+        float[] nrs  = new float[]{  0.0f,  0.62f, 1.0f, 1.0f, 0.62f, 0.0f };
+
+        int rings = rads.length;
+        int vCount = rings * (slices + 1);
+        float[] verts = new float[vCount * FLOATS_PER_VERT];
+        short[] idx = new short[(rings - 1) * slices * 6];
+
+        int p = 0;
+        for (int r = 0; r < rings; r++) {
+            float rad = rads[r];
+            float y = ys[r];
+            float ny = nys[r];
+            float nr = nrs[r];
+            for (int j = 0; j <= slices; j++) {
+                double th = 2.0 * Math.PI * j / slices;
+                float ct = (float) Math.cos(th);
+                float st = (float) Math.sin(th);
+                verts[p++] = rad * ct;
+                verts[p++] = y;
+                verts[p++] = rad * st;
+                verts[p++] = nr * ct;
+                verts[p++] = ny;
+                verts[p++] = nr * st;
+            }
+        }
+        int ix = 0;
+        for (int r = 0; r < rings - 1; r++) {
+            for (int j = 0; j < slices; j++) {
+                short a = (short) (r * (slices + 1) + j);
+                short b = (short) (a + slices + 1);
+                short c = (short) (b + 1);
+                short d = (short) (a + 1);
+                idx[ix++] = a; idx[ix++] = c; idx[ix++] = d;
+                idx[ix++] = a; idx[ix++] = b; idx[ix++] = c;
+            }
+        }
+        int[] bufs = uploadIndexed(verts, idx);
+        capVbo = bufs[0]; capIbo = bufs[1]; capIdxCount = idx.length;
     }
 
     // 3D Torus ring for LiveArea Orbit orbital halo

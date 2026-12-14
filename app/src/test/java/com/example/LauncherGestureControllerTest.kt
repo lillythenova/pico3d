@@ -202,7 +202,7 @@ class LauncherGestureControllerTest {
         val slots = IntArray(n) { it }
         world.setCatalog(n, cats, letters, pinned, slots)
 
-        val sY = world.getAzTickNormY(19) // 'S'
+        val sY = world.getAzTickNormY(18) // 'S' (star-free A=0..Z=25)
         // Tap & lift on 'S' on the rail -> keeps scrollable 3D fan open
         ctl.onDown(world.azRailCenterNormX, sY, 0L)
         ctl.onUp(world.azRailCenterNormX, sY, 50L)

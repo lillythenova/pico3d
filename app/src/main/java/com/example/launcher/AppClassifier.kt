@@ -9,12 +9,11 @@ import java.util.Locale
  */
 object AppClassifier {
 
-    // Exact package/word tokens so "line" never falsely matches "offline" and "chatgpt" stays in Tools!
-    private val TOOL_OVERRIDE_HINTS = arrayOf(
-        "chatgpt", "openai", "claude", "gemini", "perplexity",
-        "browser", "brave", "vanadium", "chrome", "firefox", "cromite", "mull", "opera", "edge",
-        "settings", "launcher", "tailscale", "kdeconnect", "wiz", "thermometer",
-        "calculator", "clock", "calendar", "files", "terminal", "termux", "github", "obsidian", "keep", "notes"
+    // Play-Store-aligned fallback hints (only consulted when Android ApplicationInfo.category is CATEGORY_UNDEFINED!)
+    private val GAME_HINTS = arrayOf(
+        "game", "games", "xbox", "xstreaming", "playstation", "steam", "roblox", "minecraft",
+        "clonedrone", "supercell", "clash", "brawl", "genshin", "honkai", "fortnite", "pubg",
+        "retroarch", "dolphin", "ppsspp", "citra", "yuzu", "vita3k", "drastic", "lemuroid", "itch"
     )
 
     private val SOCIAL_HINTS = arrayOf(
@@ -26,16 +25,20 @@ object AppClassifier {
     )
 
     private val MEDIA_HINTS = arrayOf(
-        "camera", "gallery", "photos", "music", "simpmusic", "spotify", "youtube", "tizentube",
+        "camera", "gallery", "photos", "music", "simpmusic", "metrolist", "spotify", "youtube", "tizentube",
         "tiktok", "ytdlnis", "vimeo", "netflix", "twitch", "plex", "jellyfin", "vlc", "mpv",
         "podcast", "audible", "soundcloud", "tidal", "deezer", "recorder", "audio",
-        "video", "media", "cinema", "radio", "bandcamp", "newpipe", "grayjay", "snapseed", "lightroom", "canva"
+        "video", "media", "cinema", "radio", "bandcamp", "newpipe", "grayjay", "snapseed", "lightroom",
+        "canva", "ibispaint", "framed", "mereframe"
     )
 
-    private val GAME_HINTS = arrayOf(
-        "game", "games", "xbox", "xstreaming", "playstation", "steam", "roblox", "minecraft",
-        "clonedrone", "supercell", "clash", "brawl", "genshin", "honkai", "fortnite", "pubg",
-        "retroarch", "dolphin", "ppsspp", "citra", "yuzu", "vita3k", "drastic", "lemuroid", "itch"
+    private val TOOLS_HINTS = arrayOf(
+        "chatgpt", "openai", "claude", "gemini", "perplexity",
+        "browser", "brave", "vanadium", "chrome", "firefox", "cromite", "mull", "opera", "edge",
+        "settings", "launcher", "tailscale", "kdeconnect", "calculator", "clock", "calendar",
+        "files", "zarchiver", "amaze", "terminal", "termux", "github", "obsidian", "keep", "notes",
+        "authenticator", "auditor", "bitwarden", "keepass", "vpn", "wireguard", "maps", "osmand",
+        "waze", "kdrive", "drive", "docs", "sheets", "translate", "weather", "compass"
     )
 
     private val PRIORITY_CORE_HINTS = arrayOf(
@@ -61,34 +64,36 @@ object AppClassifier {
         return false
     }
 
+    /**
+     * Categorizes apps using their real Google Play Store / Android ApplicationInfo.category FIRST,
+     * falling back to clean Play-Store-aligned heuristics when UNDEFINED, and routing shopping,
+     * shipping, finance, food, travel & uncategorized apps cleanly into MISC!
+     */
     fun classify(packageName: String, label: String, appCategory: Int): LauncherCategory {
         val pkg = packageName.lowercase(Locale.ROOT)
         val lbl = label.lowercase(Locale.ROOT)
 
-        // 1. Explicit tool/browser/AI overrides first (prevents ChatGPT/Brave/Settings misrouting!)
-        if (matchesToken(pkg, lbl, TOOL_OVERRIDE_HINTS)) {
-            return LauncherCategory.TOOLS
-        }
-
-        // 2. Android OS category signals
+        // 1. Trust official Google Play / Android ApplicationInfo.category first!
         when (appCategory) {
             ApplicationInfo.CATEGORY_GAME -> return LauncherCategory.GAMES
             ApplicationInfo.CATEGORY_AUDIO,
             ApplicationInfo.CATEGORY_VIDEO,
             ApplicationInfo.CATEGORY_IMAGE -> return LauncherCategory.MEDIA
-            ApplicationInfo.CATEGORY_SOCIAL -> {
-                // TikTok / YouTube sometimes declare SOCIAL; keep video apps in Media
-                return if (matchesToken(pkg, lbl, MEDIA_HINTS)) LauncherCategory.MEDIA else LauncherCategory.SOCIAL
-            }
+            ApplicationInfo.CATEGORY_SOCIAL -> return LauncherCategory.SOCIAL
+            ApplicationInfo.CATEGORY_PRODUCTIVITY,
+            ApplicationInfo.CATEGORY_MAPS -> return LauncherCategory.TOOLS
+            ApplicationInfo.CATEGORY_NEWS -> return LauncherCategory.MISC
         }
 
-        // 3. Smart token hints
+        // 2. Fallback for CATEGORY_UNDEFINED apps (sideloaded / F-Droid / AOSP system apps)
         if (matchesToken(pkg, lbl, GAME_HINTS)) return LauncherCategory.GAMES
         if (matchesToken(pkg, lbl, MEDIA_HINTS)) return LauncherCategory.MEDIA
         if (matchesToken(pkg, lbl, SOCIAL_HINTS)) return LauncherCategory.SOCIAL
         if (pkg.contains("mail") || lbl.contains("mail")) return LauncherCategory.SOCIAL
+        if (matchesToken(pkg, lbl, TOOLS_HINTS)) return LauncherCategory.TOOLS
 
-        return LauncherCategory.TOOLS
+        // 3. Everything else (shopping, shipping, banking, food, health, lifestyle, misc) -> Misc!
+        return LauncherCategory.MISC
     }
 
     fun sortLetterFor(label: String): Char {

@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Authentic AOSP Launcher3 / Pixel Launcher wallpaper window setup:
+         transparent window + windowShowWallpaper lets Android composite the REAL phone wallpaper
+         (static or live) natively behind our OpenGL ES 2.0 SurfaceView with zero zoom distortion! -->
     <style name="Theme.MyApplication" parent="android:Theme.DeviceDefault.NoActionBar">
-        <item name="android:windowBackground">@color/vita_boot_bg</item>
-        <item name="android:colorBackground">@color/vita_boot_bg</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowShowWallpaper">true</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 </resources>

@@ -856,14 +856,17 @@ public final class ShaderProgram {
             "    gl_FragColor = vec4(clamp(glassCol, 0.0, 1.0), alpha);\n" +
             "    return;\n" +
             "  }\n" +
-            // Crisp chamfered 3D Sony Vita hardware tile (flat specular front + bright angled bevels + live env reflection!)
-            "  float bevelMask = 1.0 - smoothstep(0.76, 0.97, abs(N.z));\n" +
-            "  float topBevel = smoothstep(0.25, 0.88, N.y) * bevelMask;\n" +
-            "  float botBevel = smoothstep(0.25, 0.88, -N.y) * bevelMask;\n" +
-            "  vec3 col = uBaseColor.rgb * diff;\n" +
-            "  col = mix(col, envRefl, (0.12 + fresnel * 0.42) * uChromeParams.y);\n" +
-            "  col += vec3(0.95, 0.99, 1.0) * (spec1 * 0.78 * uChromeParams.y + topBevel * 0.48);\n" +
-            "  col += mix(uBaseColor.rgb, uThemeGlow, 0.55) * botBevel * (0.35 + 0.55 * uChromeParams.z);\n" +
+            // Authentic Sony PS Vita System UI button: crisp crystal top-half glass sheen + razor hairline luminous rim!
+            "  float bevelMask = 1.0 - smoothstep(0.72, 0.96, abs(N.z));\n" +
+            "  float topHalfSheen = smoothstep(-0.06, 0.22, vLocalPos.y) * (1.0 - bevelMask) * (0.14 + 0.14 * uChromeParams.y);\n" +
+            "  float vertGrad = 0.88 + 0.18 * vLocalPos.y;\n" +
+            "  float hairlineRim = smoothstep(0.18, 0.88, bevelMask);\n" +
+            "  float topRim = smoothstep(0.10, 0.85, N.y) * bevelMask;\n" +
+            "  vec3 col = uBaseColor.rgb * vertGrad * (0.78 + 0.24 * diff);\n" +
+            "  col = mix(col, envRefl, (0.08 + fresnel * 0.28) * uChromeParams.y);\n" +
+            "  col += vec3(0.94, 0.99, 1.0) * (topHalfSheen + topRim * 0.42 + spec1 * 0.36 * uChromeParams.y);\n" +
+            "  vec3 vitaEdgeCol = mix(vec3(0.74, 0.94, 1.0), uThemeGlow * 0.65 + vec3(0.45), 0.35);\n" +
+            "  col += vitaEdgeCol * hairlineRim * (0.34 + 0.46 * uChromeParams.z);\n" +
             "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), uBaseColor.a);\n" +
             "}\n";
 

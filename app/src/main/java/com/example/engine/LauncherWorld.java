@@ -15,12 +15,12 @@ package com.example.engine;
  */
 public final class LauncherWorld {
 
-    public static final int CATEGORY_COUNT = 5;
+    public static final int CATEGORY_COUNT = 6;
     public static final int ORBS_PER_PAGE = 10;
     public static final int MAX_VISIBLE_ORBS = 16;
     public static final int MAX_ORBIT_SUBS = 4;
     public static final int MAX_SCRUBBER_FAN = 6;
-    public static final int AZ_TICK_COUNT = 28; // 0='★', 1..26='A'..'Z', 27='#'
+    public static final int AZ_TICK_COUNT = 27; // 0..25='A'..'Z', 26='#' (zero star!)
     public static final int MAX_APPS = 256;
 
     public static final float PINCH_ENTER_THRESHOLD = 0.80f;
@@ -33,7 +33,7 @@ public final class LauncherWorld {
             0xFFE84C6E  // Coral (Uninstall / Settings)
     };
 
-    // Staggered 3-2-3-2 normalized grid pattern (fractions of grid width [0..1] and row [0..3])
+    // Staggered 3-2-3-2 portrait grid pattern (fractions of grid width [0..1] and row [0..3])
     private static final float[] SLOT_COL_FRAC = new float[]{
             0.18f, 0.50f, 0.82f,
             0.34f, 0.66f,
@@ -45,6 +45,15 @@ public final class LauncherWorld {
             1, 1,
             2, 2, 2,
             3, 3
+    };
+    // Authentic PS Vita widescreen 5-5 staggered landscape honeycomb (2 rows across wide screen!)
+    private static final float[] SLOT_COL_FRAC_LAND = new float[]{
+            0.10f, 0.29f, 0.48f, 0.67f, 0.86f,
+            0.15f, 0.34f, 0.53f, 0.72f, 0.91f
+    };
+    private static final int[] SLOT_ROW_IDX_LAND = new int[]{
+            0, 0, 0, 0, 0,
+            1, 1, 1, 1, 1
     };
 
     // Viewport geometry (normalized screen coords: X in [0..1] L->R, Y in [0..1] T->B)
@@ -292,30 +301,36 @@ public final class LauncherWorld {
         bottomInsetNorm = clamp(bottomInsetPx / viewportH, 0.015f, 0.10f);
 
         boolean landscape = aspect >= 1.0f;
-        // Flatter, cleaner low-profile top category strip
-        catBarNormY = topInsetNorm + (landscape ? 0.056f : 0.036f);
-        catBarHalfH = landscape ? 0.026f : 0.0155f;
+        // Flatter, cleaner low-profile PS Vita top category strip
+        catBarNormY = topInsetNorm + (landscape ? 0.068f : 0.036f);
+        catBarHalfH = landscape ? 0.034f : 0.0155f;
 
         // Sleek low-profile Settings button aligned cleanly beside the top bar
         cornerOrbNormX = landscape ? 0.955f : 0.946f;
         cornerOrbNormY = catBarNormY;
-        cornerOrbNormR = landscape ? 0.018f : 0.023f;
+        cornerOrbNormR = landscape ? 0.022f : 0.023f;
 
-        gridTopNorm = catBarNormY + catBarHalfH + (landscape ? 0.036f : 0.024f);
-        // Generous bottom breathing room so bottom icons & 3D labels never touch the nav bar!
-        gridBotNorm = 1.0f - bottomInsetNorm - (landscape ? 0.072f : 0.095f);
-        gridLeftNorm = landscape ? 0.075f : 0.058f;
+        gridTopNorm = catBarNormY + catBarHalfH + (landscape ? 0.042f : 0.024f);
+        // Generous bottom breathing room in both portrait and landscape!
+        gridBotNorm = 1.0f - bottomInsetNorm - (landscape ? 0.090f : 0.095f);
+        gridLeftNorm = landscape ? 0.065f : 0.058f;
         // Larger, comfortable Niagara-style right sidebar running full grid height
-        azRailLeftNorm = landscape ? 0.916f : 0.892f;
+        azRailLeftNorm = landscape ? 0.922f : 0.892f;
         azRailCenterNormX = 0.5f * (azRailLeftNorm + 0.992f);
-        azRailTopNorm = gridTopNorm + 0.018f;
-        azRailBotNorm = gridBotNorm - 0.016f;
+        azRailTopNorm = gridTopNorm + (landscape ? 0.032f : 0.022f);
+        azRailBotNorm = gridBotNorm - (landscape ? 0.032f : 0.020f);
 
         float availW = (azRailLeftNorm - 0.024f) - gridLeftNorm;
         float availH = gridBotNorm - gridTopNorm;
-        float maxRByWidth = availW * 0.125f;
-        float maxRByHeight = (availH / 8.9f) / Math.max(0.35f, aspect);
-        baseOrbNormR = clamp(Math.min(maxRByWidth, maxRByHeight), landscape ? 0.028f : 0.046f, 0.092f);
+        if (landscape) {
+            float maxRByWidth = availW * 0.078f;
+            float maxRByHeight = (availH / 4.8f) / Math.max(1.0f, aspect);
+            baseOrbNormR = clamp(Math.min(maxRByWidth, maxRByHeight), 0.032f, 0.062f);
+        } else {
+            float maxRByWidth = availW * 0.125f;
+            float maxRByHeight = (availH / 8.9f) / Math.max(0.35f, aspect);
+            baseOrbNormR = clamp(Math.min(maxRByWidth, maxRByHeight), 0.046f, 0.092f);
+        }
 
         if (orbitOpen) {
             computeOrbitTargets();
@@ -807,8 +822,7 @@ public final class LauncherWorld {
     }
 
     public static char getAzTickChar(int tickIdx) {
-        if (tickIdx <= 0) return '\u2605'; // ★
-        if (tickIdx <= 26) return (char) ('A' + tickIdx - 1);
+        if (tickIdx >= 0 && tickIdx < 26) return (char) ('A' + tickIdx);
         return '#';
     }
 
@@ -850,11 +864,11 @@ public final class LauncherWorld {
                 scrubberLetterIdx = idx;
                 scrubberFanScrollOffset = 0;
                 rebuildLetterApps(idx);
-                if (idx == 0) {
-                    tubeFilterActive = false;
-                    tubeFilterLetterIdx = 0;
-                } else if (scrubberLetterTotalApps > 0) {
+                if (scrubberLetterTotalApps > 0) {
                     tubeFilterActive = true;
+                    tubeFilterLetterIdx = idx;
+                } else {
+                    tubeFilterActive = false;
                     tubeFilterLetterIdx = idx;
                 }
                 pageIndex = 0;
@@ -970,17 +984,10 @@ public final class LauncherWorld {
 
     private void rebuildLetterApps(int tickIdx) {
         scrubberLetterTotalApps = 0;
-        if (tickIdx == 0) {
-            // ★ Favorites
-            for (int i = 0; i < pinnedCount; i++) {
-                letterApps[scrubberLetterTotalApps++] = pinnedIndices[i];
-            }
-        } else {
-            char target = getAzTickChar(tickIdx);
-            for (int i = 0; i < totalApps; i++) {
-                if (appSortLetter[i] == target) {
-                    letterApps[scrubberLetterTotalApps++] = i;
-                }
+        char target = getAzTickChar(tickIdx);
+        for (int i = 0; i < totalApps; i++) {
+            if (appSortLetter[i] == target) {
+                letterApps[scrubberLetterTotalApps++] = i;
             }
         }
         scrubberFanScrollOffset = clampInt(scrubberFanScrollOffset, 0, Math.max(0, scrubberLetterTotalApps - MAX_SCRUBBER_FAN));
@@ -1105,18 +1112,19 @@ public final class LauncherWorld {
     }
 
     private void computeCategoryPillLayout() {
-        // Active pill expands cleanly (~0.115 halfW), inactive pills compact (~0.068 halfW)
+        // 6 Play-Store categories fit cleanly beside the Settings button in both portrait & landscape!
         float totalW = 0f;
-        float gap = 0.018f;
+        float gap = (aspect >= 1.0f) ? 0.016f : 0.010f;
+        float baseHw = (aspect >= 1.0f) ? 0.058f : 0.055f;
+        float activeBoost = (aspect >= 1.0f) ? 0.024f : 0.024f;
         for (int i = 0; i < CATEGORY_COUNT; i++) {
             float d = wrappedDistance(categoryVisualPos, i, CATEGORY_COUNT);
             float activeW = clamp(1.0f - Math.abs(d), 0f, 1f);
-            catHalfWsTmp[i] = 0.064f + activeW * 0.044f;
+            catHalfWsTmp[i] = baseHw + activeW * activeBoost;
             totalW += catHalfWsTmp[i] * 2f;
         }
         totalW += gap * (CATEGORY_COUNT - 1);
-        // Center category pills slightly left of the top-right Vita Settings orb so nothing crowds
-        float cursor = 0.462f - totalW * 0.5f;
+        float cursor = 0.458f - totalW * 0.5f;
         for (int i = 0; i < CATEGORY_COUNT; i++) {
             catCentersTmp[i] = cursor + catHalfWsTmp[i];
             cursor += catHalfWsTmp[i] * 2f + gap;
@@ -1381,7 +1389,7 @@ public final class LauncherWorld {
 
     private void rebuildFilteredCategory() {
         filteredCount = 0;
-        if (tubeFilterActive && tubeFilterLetterIdx > 0) {
+        if (tubeFilterActive) {
             char target = getAzTickChar(tubeFilterLetterIdx);
             for (int i = 0; i < totalApps; i++) {
                 if (appSortLetter[i] == target) {
@@ -1446,24 +1454,28 @@ public final class LauncherWorld {
         int count = Math.min(ORBS_PER_PAGE, Math.max(0, filteredCount - start));
         visibleOrbCount = count;
 
+        boolean landscape = aspect >= 1.0f;
         float gridW = (azRailLeftNorm - 0.030f) - gridLeftNorm;
         float rPadY = baseOrbNormR * aspect;
-        float topCenterY = gridTopNorm + rPadY + 0.022f;
-        float botCenterY = gridBotNorm - rPadY - 0.032f;
-        float rowStepY = (botCenterY - topCenterY) / 3.0f;
+        float topCenterY = gridTopNorm + rPadY + (landscape ? 0.045f : 0.022f);
+        float botCenterY = gridBotNorm - rPadY - (landscape ? 0.065f : 0.032f);
+        float rowStepY = landscape ? Math.max(0.08f, (botCenterY - topCenterY)) : ((botCenterY - topCenterY) / 3.0f);
 
         float pageShiftY = (pageIndex - pageVisualPos) * 0.72f + pullSearchProgress * 0.14f - swipeUpDrawerProgress * 0.12f;
         float catShiftX = wrappedDistance(categoryIndex, categoryVisualPos, CATEGORY_COUNT) * 0.85f;
         float dimFactor = Math.max(orbitProgress * 0.68f, settingsProgress * 0.76f);
         float swipeArcDepth = -0.65f * Math.min(1f, Math.abs(catShiftX) * 1.4f + Math.abs(pageShiftY) * 0.8f);
 
+        float[] colFracs = landscape ? SLOT_COL_FRAC_LAND : SLOT_COL_FRAC;
+        int[] rowIdxs = landscape ? SLOT_ROW_IDX_LAND : SLOT_ROW_IDX;
+
         for (int i = 0; i < count; i++) {
             int appIdx = filteredApps[start + i];
             orbAppIdx[i] = appIdx;
             orbAtlasSlot[i] = appAtlasSlot[appIdx];
 
-            float baseX = gridLeftNorm + SLOT_COL_FRAC[i] * gridW;
-            float baseY = topCenterY + SLOT_ROW_IDX[i] * rowStepY;
+            float baseX = gridLeftNorm + colFracs[i] * gridW;
+            float baseY = topCenterY + rowIdxs[i] * rowStepY;
 
             // Subtle autonomous zero-G floating breath (keeps the 3D orbs alive!)
             float phase = waveTimePulse * 1.35f + i * 0.85f;

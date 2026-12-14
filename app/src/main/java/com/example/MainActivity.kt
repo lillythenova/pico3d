@@ -2,6 +2,7 @@ package com.example
 
 import android.app.WallpaperManager
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -472,14 +473,21 @@ class MainActivity : ComponentActivity() {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        applyZeroWallpaperZoom()
+        applyLauncher3WallpaperOffsets()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        rootLayout?.requestApplyInsets()
+        applyLauncher3WallpaperOffsets()
+        glSurfaceView?.wakeEngine()
     }
 
     override fun onResume() {
         super.onResume()
         isDefaultHomeState = appRepo.isDefaultHome()
         sync3DSettingsVisuals()
-        applyZeroWallpaperZoom()
+        applyLauncher3WallpaperOffsets()
         if (wallpaperModeState == LauncherPrefs.WALLPAPER_SYSTEM) {
             syncSystemWallpaperEnvColors()
         }
@@ -547,37 +555,24 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyWallpaperWindowMode(mode: Int) {
+        // Match Google AOSP Launcher3: always keep FLAG_SHOW_WALLPAPER + transparent window background!
+        // OpenGL renders opaque (alpha=1) for Vita Wave / Photo and transparent (alpha=0) for Real Phone Wallpaper!
+        window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
+        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        rootLayout?.setBackgroundColor(Color.TRANSPARENT)
         if (mode == LauncherPrefs.WALLPAPER_SYSTEM) {
-            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            rootLayout?.setBackgroundColor(Color.TRANSPARENT)
-            applyZeroWallpaperZoom()
+            applyLauncher3WallpaperOffsets()
             syncSystemWallpaperEnvColors()
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
-            window.setBackgroundDrawable(ColorDrawable(0xFF0A1438.toInt()))
-            rootLayout?.setBackgroundColor(0xFF0A1438.toInt())
         }
     }
 
-    /** Sets exact 1:1 screen wallpaper hints & zero parallax offset steps so system wallpaper doesn't zoom in. */
-    private fun applyZeroWallpaperZoom() {
+    /** Google AOSP Launcher3 exact wallpaper offset setup (never calls suggestDesiredDimensions so Android never re-crops!). */
+    private fun applyLauncher3WallpaperOffsets() {
         val decor = window?.decorView ?: return
         decor.post {
             try {
                 val token = decor.windowToken ?: return@post
                 val wm = WallpaperManager.getInstance(this)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    val b = windowManager.currentWindowMetrics.bounds
-                    if (b.width() > 0 && b.height() > 0) {
-                        wm.suggestDesiredDimensions(b.width(), b.height())
-                    }
-                } else {
-                    val dm = resources.displayMetrics
-                    if (dm.widthPixels > 0 && dm.heightPixels > 0) {
-                        wm.suggestDesiredDimensions(dm.widthPixels, dm.heightPixels)
-                    }
-                }
                 wm.setWallpaperOffsetSteps(0f, 0f)
                 wm.setWallpaperOffsets(token, 0.5f, 0.5f)
             } catch (_: Throwable) {

@@ -90,10 +90,11 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     public Pico3DSurfaceView(Context context) {
         super(context);
         setEGLContextClientVersion(2);
-        // Zero-MSAA RGBA8888 + 16-bit depth; starts OPAQUE for direct zero-copy HWC scanout,
-        // switching to TRANSLUCENT only when the user picks Phone System Wallpaper!
+        // Zero-MSAA RGBA8888 + 16-bit depth + TRANSLUCENT matching Google AOSP Launcher3
+        // so Android's real live/static phone wallpaper composites natively with zero black flash!
         setEGLConfigChooser(8, 8, 8, 8, 16, 0);
-        getHolder().setFormat(PixelFormat.OPAQUE);
+        setZOrderOnTop(false);
+        getHolder().setFormat(PixelFormat.TRANSLUCENT);
         setPreserveEGLContextOnPause(true);
 
         this.world = new PhysicsWorld();
@@ -374,9 +375,7 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     }
 
     public void setWallpaperMode(int mode) {
-        getHolder().setFormat(mode == Tiny3DRenderer.WALLPAPER_SYSTEM
-                ? PixelFormat.TRANSLUCENT
-                : PixelFormat.OPAQUE);
+        // Keep TRANSLUCENT surface format cleanly so switching between Real Phone Wallpaper, Vita Wave & Photo never recreates the EGL surface!
         renderer.setWallpaperMode(mode);
         wakeEngine(false);
     }

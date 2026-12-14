@@ -28,8 +28,8 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     public static final int MODE_POOL = 1;
     public static final int MODE_SANDBOX = 2;
 
-    // Matches LauncherCategory (Home=1 Electric Azure, Social=2 Indigo, Media=6 Violet, Games=3 Emerald, Tools=0 Cobalt)
-    private static final int[] CATEGORY_WAVE_THEMES = new int[]{1, 2, 6, 3, 0};
+    // Matches LauncherCategory (Home=1, Games=3, Social=2, Media=6, Tools=0, Misc=4)
+    private static final int[] CATEGORY_WAVE_THEMES = new int[]{1, 3, 2, 6, 0, 4};
 
     public interface FrameListener {
         void onFrameRendered(boolean physicsActive, boolean benchmarkMode, EngineStats maybeStats);
@@ -74,6 +74,10 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     private float curGx = 0f, curGy = -1f, curGz = 0f;
     private float curIx = 0f, curIy = 0f;
     private final int[] poolRackSlotsTmp = new int[PoolPhysics3D.MAX_OBJECT_BALLS];
+    // Seamless Home->Pool orb flight start positions (world x, y, z, r per orb!)
+    private final float[] poolMorphStartPosR = new float[PoolPhysics3D.MAX_OBJECT_BALLS * 4];
+    private final float[] poolMorphTmp4 = new float[4];
+    private float poolMorphProgress = 1.0f;
 
     private ShaderProgram sphereHeroShader;
     private ShaderProgram sphereSwarmShader;
@@ -332,13 +336,41 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     }
 
     public void rackPoolFromCurrentPage() {
+        // Capture exact 3D Home screen orb coordinates BEFORE switching so icons fly continuously onto the table!
+        int visCount = Math.min(launcherWorld.visibleOrbCount, PoolPhysics3D.MAX_OBJECT_BALLS);
+        for (int i = 0; i < PoolPhysics3D.MAX_OBJECT_BALLS; i++) {
+            int p = i * 4;
+            if (i < visCount) {
+                vitaLauncherRenderer.projectNormOrbToWorld(
+                        launcherWorld.orbNormX[i], launcherWorld.orbNormY[i],
+                        launcherWorld.orbDepthZ[i], launcherWorld.orbNormR[i],
+                        poolMorphTmp4
+                );
+                poolMorphStartPosR[p]     = poolMorphTmp4[0];
+                poolMorphStartPosR[p + 1] = poolMorphTmp4[1];
+                poolMorphStartPosR[p + 2] = poolMorphTmp4[2];
+                poolMorphStartPosR[p + 3] = poolMorphTmp4[3];
+            } else {
+                // Graceful floating launch halo if Home had fewer icons than racked balls
+                float ang = (float) (i * Math.PI * 2.0 / Math.max(1, PoolPhysics3D.MAX_OBJECT_BALLS));
+                poolMorphStartPosR[p]     = (float) Math.cos(ang) * worldHalfWAtZ0 * 0.65f;
+                poolMorphStartPosR[p + 1] = (float) Math.sin(ang) * worldHalfHAtZ0 * 0.45f;
+                poolMorphStartPosR[p + 2] = 0.60f;
+                poolMorphStartPosR[p + 3] = 0.18f;
+            }
+        }
+        poolMorphProgress = 0.0f;
+
         int count = launcherWorld.getCurrentPageAppsForPool(poolRackSlotsTmp, PoolPhysics3D.MAX_OBJECT_BALLS);
         if (count == 0) {
             count = 6;
             for (int i = 0; i < count; i++) poolRackSlotsTmp[i] = i;
         }
-        float halfW = Math.max(0.65f, worldHalfWAtZ0 * 0.76f);
-        float halfH = Math.max(1.10f, worldHalfHAtZ0 * 0.68f);
+        // Strict regulation 1:2 tournament pool table proportions in BOTH portrait and landscape!
+        float maxHalfH = Math.max(1.05f, worldHalfHAtZ0 * 0.66f);
+        float maxHalfW = Math.max(0.55f, worldHalfWAtZ0 * 0.72f);
+        float halfW = Math.min(maxHalfW, maxHalfH * 0.50f);
+        float halfH = halfW * 2.0f;
         poolPhysics.rackFromApps(poolRackSlotsTmp, count, halfW, halfH);
     }
 
@@ -1202,25 +1234,30 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             frameDrawCalls++;
         }
 
-        // Fluid 3D camera swoop into elevated tournament pool-table perspective!
+        // Fluid 3D camera swoop + continuous Home-orb-to-Pool-ball morph (ZERO icons disappearing!)
         if (modeTrans < 1.0f) {
-            modeTrans = Math.min(1.0f, modeTrans + dt * 3.1f);
+            modeTrans = Math.min(1.0f, modeTrans + dt * 2.2f);
+        }
+        if (poolMorphProgress < 1.0f) {
+            poolMorphProgress = Math.min(1.0f, poolMorphProgress + dt * 1.95f);
         }
         float pInv = 1.0f - modeTrans;
         float pEase = 1.0f - pInv * pInv * pInv;
         float poolEyeX = Math.max(-0.35f, Math.min(0.35f, waveTiltX * 0.28f));
-        float poolEyeY = -1.48f * pEase;
-        float poolEyeZ = cameraZ * (1.16f - 0.20f * pEase);
+        float poolEyeY = (viewportAspect >= 1.0f ? -1.55f : -1.78f) * pEase;
+        float targetZ = (viewportAspect >= 1.0f) ? (cameraZ * 1.18f) : (cameraZ * 0.98f);
+        float poolEyeZ = cameraZ + (targetZ - cameraZ) * pEase;
         Matrix.setLookAtM(liveViewMatrix, 0,
                 poolEyeX, poolEyeY, poolEyeZ,
-                0f, 0.08f * pEase, 0f,
+                0f, 0.04f * pEase, 0f,
                 0f, 1f, 0f);
         Matrix.multiplyMM(liveVpMatrix, 0, projMatrix, 0, liveViewMatrix, 0);
         vitaLauncherRenderer.updateLiveCamera(liveVpMatrix, poolEyeX, poolEyeY, poolEyeZ);
 
         frameDrawCalls += poolTableMesh.drawPoolScene(
                 poolPhysics, vitaLauncherRenderer, vitaLauncherRenderer.chromeMesh,
-                iconAtlas, liveVpMatrix, poolEyeX, poolEyeY, poolEyeZ, curTheme
+                iconAtlas, liveVpMatrix, poolEyeX, poolEyeY, poolEyeZ, curTheme,
+                poolMorphProgress, poolMorphStartPosR
         );
         if (!useSystemWp && !useCustomWp) {
             drawVitaBackground();
@@ -1244,7 +1281,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         boolean ballsMoving = !poolPhysics.areAllBallsStopped() || poolPhysics.cueStrikeAnim > 0.02f;
         boolean aiming = (gestureController != null && gestureController.isPoolAiming());
         boolean active = ballsMoving || aiming || poolPhysics.powerPull > 0.01f
-                || uploaded > 0 || modeTrans < 0.999f || isThemeTransitioning();
+                || uploaded > 0 || modeTrans < 0.999f || poolMorphProgress < 0.999f || isThemeTransitioning();
         if (frameListener != null) {
             frameListener.onFrameRendered(active, ballsMoving, null);
         }

@@ -92,10 +92,11 @@ class LauncherWorldTest {
         val letters = CharArray(15) { 'S' }
         val w = buildWorldWithApps(15, letters)
 
-        // Locate 'S' y position on A-Z rail ('★' = 0, 'A'=1 ... 'S'=19, 'X'=24)
+        // Locate 'S' and 'X' y positions on star-free A-Z rail ('A'=0 ... 'S'=18, 'X'=23, '#'=26)
+        assertEquals('A', LauncherWorld.getAzTickChar(0))
         val railX = 0.96f
-        val sNormY = w.getAzTickNormY(19) // 'S'
-        val xNormY = w.getAzTickNormY(24) // 'X'
+        val sNormY = w.getAzTickNormY(18) // 'S'
+        val xNormY = w.getAzTickNormY(23) // 'X'
 
         // Touch empty letter 'X' -> 0 apps, no crash
         w.onAzTouchMove(railX, xNormY)
@@ -106,7 +107,7 @@ class LauncherWorldTest {
         // Move to 'S' -> fans out 6 visible orbs out of 15
         w.onAzTouchMove(railX, sNormY)
         repeat(10) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
-        assertEquals(19, w.scrubberLetterIdx)
+        assertEquals(18, w.scrubberLetterIdx)
         assertEquals(6, w.scrubberFanCount)
         assertEquals(15, w.scrubberLetterTotalApps)
 
@@ -115,7 +116,7 @@ class LauncherWorldTest {
         assertTrue("Sliding left into fan must lock active letter", w.scrubberLetterLocked)
         w.onAzTouchMove(0.72f, sNormY + 0.35f)
         w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
-        assertEquals("Letter 'S' must remain locked while scrolling dense fan", 19, w.scrubberLetterIdx)
+        assertEquals("Letter 'S' must remain locked while scrolling dense fan", 18, w.scrubberLetterIdx)
         assertTrue("Scroll offset must advance past first 6 apps (offset=${w.scrubberFanScrollOffset})", w.scrubberFanScrollOffset >= 6)
 
         // Releasing over focused fan orb launches a valid app index in 0..14
@@ -211,7 +212,7 @@ class LauncherWorldTest {
         val slots = IntArray(n) { it }
         w.setCatalog(n, cats, letters, pinned, slots)
 
-        val mY = w.getAzTickNormY(13) // 'M'
+        val mY = w.getAzTickNormY(12) // 'M' (star-free A=0..Z=25)
         w.onAzTouchMove(w.azRailCenterNormX, mY)
         repeat(20) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
 
@@ -267,5 +268,33 @@ class LauncherWorldTest {
         w.onVerticalRelease(1.1f)
         assertFalse("Pulling down at top of 3D drawer must return to Home", w.allAppsDrawerOpen)
         assertEquals("Home should still stay empty after closing 3D drawer", 0, w.visibleOrbCount)
+    }
+
+    @Test
+    fun landscapeHoneycomb_placesTenOrbsInTwoWideStaggeredRowsWithZeroOverlap() {
+        val w = LauncherWorld()
+        w.setViewport(2400f, 1080f, 60f, 40f)
+        val n = 10
+        val cats = IntArray(n) { 1 }
+        val letters = CharArray(n) { ('A'.code + it).toChar() }
+        val pinned = IntArray(n) { it }
+        val atlas = IntArray(n) { it }
+        w.setCatalog(n, cats, letters, pinned, atlas)
+        w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+
+        assertEquals(10, w.visibleOrbCount)
+        // Row 0 has 5 orbs across, Row 1 has 5 orbs below them
+        assertEquals(w.orbNormY[0], w.orbNormY[4], 0.015f)
+        assertEquals(w.orbNormY[5], w.orbNormY[9], 0.015f)
+        assertTrue("Landscape Row 1 must sit cleanly below Row 0", w.orbNormY[5] > w.orbNormY[0] + 0.20f)
+        for (i in 0 until w.visibleOrbCount) {
+            for (j in i + 1 until w.visibleOrbCount) {
+                val dx = (w.orbNormX[j] - w.orbNormX[i]) * 2400f
+                val dy = (w.orbNormY[j] - w.orbNormY[i]) * 1080f
+                val distPx = hypot(dx, dy)
+                val minPx = (w.orbNormR[i] + w.orbNormR[j]) * 2400f
+                assertTrue("Landscape orbs $i and $j overlap (dist=$distPx, min=$minPx)", distPx > minPx * 1.04f)
+            }
+        }
     }
 }

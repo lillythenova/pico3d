@@ -785,10 +785,11 @@ fun CategoryPickerSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf(
+                    LauncherCategory.GAMES,
                     LauncherCategory.SOCIAL,
                     LauncherCategory.MEDIA,
-                    LauncherCategory.GAMES,
-                    LauncherCategory.TOOLS
+                    LauncherCategory.TOOLS,
+                    LauncherCategory.MISC
                 ).forEach { cat ->
                     val selected = app.category == cat
                     Box(
