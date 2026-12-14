@@ -486,7 +486,7 @@ public final class ShaderProgram {
             "  float pulse = 0.45 + 0.55 * sin(uTime * (1.1 + aSeed.z * 28.0) + aSeed.w * 2.1);\n" +
             "  float sz = aSeed.z * (0.85 + 0.35 * pulse);\n" +
             "  vec2 offset = vec2(aCorner.x * sz, aCorner.y * sz * uAspect);\n" +
-            "  gl_Position = vec4(ndcX + offset.x, ndcY + offset.y, 0.0, 1.0);\n" +
+            "  gl_Position = vec4(ndcX + offset.x, ndcY + offset.y, 0.999, 1.0);\n" +
             "  vCorner = aCorner;\n" +
             "  vTwinkle = pulse * pulse;\n" +
             "}\n";

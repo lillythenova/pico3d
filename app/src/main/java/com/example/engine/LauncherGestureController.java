@@ -1,0 +1,405 @@
+package com.example.engine;
+
+/**
+ * Pure-Java, zero-GC multi-gesture state machine for Vita3D Launcher & 3D Pool Table modes.
+ *
+ * Isolates all touch routing, 420ms long-press detection, horizontal category swipe,
+ * vertical paging / pull-down Search, two-zone Niagara A-Z rail, 3D Orbit hit-testing,
+ * pinch-in/out Pool transitions, and Pool felt aiming / power slider firing so everything
+ * is deterministically unit-tested on the JVM.
+ */
+public final class LauncherGestureController {
+
+    public interface Listener {
+        void onOrbTap(int appIdx);
+        void onOrbLongPress(int appIdx);
+        void onLaunchApp(int appIdx);
+        void onOrbitSubAction(int appIdx, int subIdx, boolean systemMode);
+        void onOpenSearch();
+        void onOpenSettings();
+        void onEnterPool();
+        void onExitPool();
+        void onCueStrike(float power01);
+        void onPoolRerack();
+        void onHaptic(boolean heavy);
+    }
+
+    // Matches VitaLauncherRenderer.drawPoolHudGooeyAndLabels exactly
+    public static final float POOL_SLIDER_X = 0.89f;
+    public static final float POOL_SLIDER_CENTER_Y = 0.73f;
+    public static final float POOL_SLIDER_HALF_H = 0.105f;
+    public static final float POOL_SLIDER_TOP_Y = POOL_SLIDER_CENTER_Y - POOL_SLIDER_HALF_H;
+    public static final float POOL_SLIDER_BOT_Y = POOL_SLIDER_CENTER_Y + POOL_SLIDER_HALF_H;
+
+    private static final long LONG_PRESS_MS = 420L;
+    private static final long POOL_RERACK_HOLD_MS = 650L;
+    private static final float DRAG_SLOP_NORM = 0.018f;
+
+    private static final int MODE_NONE = 0;
+    private static final int MODE_PENDING = 1;
+    private static final int MODE_HORIZ = 2;
+    private static final int MODE_VERT = 3;
+    private static final int MODE_AZ_RAIL = 4;
+    private static final int MODE_ORBIT_TAP = 5;
+    private static final int MODE_SCRUBBER_KEEP_OPEN = 6;
+    private static final int MODE_POOL_SLIDER = 7;
+    private static final int MODE_POOL_AIM = 8;
+
+    private final LauncherWorld world;
+    private final PoolPhysics3D pool;
+    private final Listener listener;
+
+    private int gestureMode = MODE_NONE;
+    private float downX, downY;
+    private float lastX, lastY;
+    private long downTimeMs = 0L;
+    private long lastMoveTimeMs = 0L;
+    private float velX = 0f, velY = 0f;
+    private int pressedOrbAppIdx = -1;
+    private boolean longPressFired = false;
+    private boolean pinchActive = false;
+    private boolean poolExitPinchArmed = false;
+
+    // World projection half-extents at z = 0 for Pool felt aiming
+    private float poolWorldHalfW = 1.2f;
+    private float poolWorldHalfH = 2.6f;
+
+    public LauncherGestureController(LauncherWorld world, PoolPhysics3D pool, Listener listener) {
+        this.world = world;
+        this.pool = pool;
+        this.listener = listener;
+    }
+
+    public void setPoolWorldMapping(float worldHalfWAtZ0, float worldHalfHAtZ0) {
+        this.poolWorldHalfW = Math.max(0.2f, worldHalfWAtZ0);
+        this.poolWorldHalfH = Math.max(0.2f, worldHalfHAtZ0);
+    }
+
+    public void onDown(float normX, float normY, long timeMs) {
+        if (pinchActive) return;
+        downX = normX;
+        downY = normY;
+        lastX = normX;
+        lastY = normY;
+        downTimeMs = timeMs;
+        lastMoveTimeMs = timeMs;
+        velX = 0f;
+        velY = 0f;
+        pressedOrbAppIdx = -1;
+        longPressFired = false;
+
+        if (world.poolActive) {
+            handlePoolDown(normX, normY);
+            return;
+        }
+
+        if (world.orbitOpen) {
+            gestureMode = MODE_ORBIT_TAP;
+            return;
+        }
+
+        if (world.scrubberActive && world.scrubberKeepOpen) {
+            if (world.isInsideAzRail(normX, normY)) {
+                gestureMode = MODE_AZ_RAIL;
+                int prev = world.scrubberLetterIdx;
+                world.onAzTouchMove(normX, normY);
+                if (world.scrubberLetterIdx != prev && listener != null) {
+                    listener.onHaptic(false);
+                }
+            } else {
+                gestureMode = MODE_SCRUBBER_KEEP_OPEN;
+            }
+            return;
+        }
+
+        if (world.isInsideAzRail(normX, normY)) {
+            gestureMode = MODE_AZ_RAIL;
+            world.onAzTouchMove(normX, normY);
+            if (listener != null) listener.onHaptic(false);
+            return;
+        }
+
+        gestureMode = MODE_PENDING;
+        int hit = world.hitTestOrb(normX, normY);
+        if (hit >= 0) {
+            pressedOrbAppIdx = hit;
+            world.pressOrbRipple(hit);
+            if (listener != null) listener.onHaptic(false);
+        }
+    }
+
+    public void onMove(float normX, float normY, long timeMs) {
+        if (pinchActive || gestureMode == MODE_NONE) return;
+        float dx = normX - lastX;
+        float dy = normY - lastY;
+        long dtMs = Math.max(1L, timeMs - lastMoveTimeMs);
+        float dtSec = dtMs * 0.001f;
+        velX = velX * 0.45f + (dx / dtSec) * 0.55f;
+        velY = velY * 0.45f + (dy / dtSec) * 0.55f;
+        lastX = normX;
+        lastY = normY;
+        lastMoveTimeMs = timeMs;
+
+        if (gestureMode == MODE_POOL_SLIDER) {
+            updatePoolPowerFromY(normY);
+            return;
+        }
+        if (gestureMode == MODE_POOL_AIM) {
+            float moved = (float) Math.hypot(normX - downX, normY - downY);
+            if (moved > DRAG_SLOP_NORM) {
+                longPressFired = true; // cancel re-rack hold once user aims
+            }
+            aimCueTowardNormalized(normX, normY);
+            return;
+        }
+
+        if (gestureMode == MODE_AZ_RAIL) {
+            int prevLetter = world.scrubberLetterIdx;
+            int prevFocus = world.scrubberFocusedSlot;
+            world.onAzTouchMove(normX, normY);
+            if ((world.scrubberLetterIdx != prevLetter || world.scrubberFocusedSlot != prevFocus) && listener != null) {
+                listener.onHaptic(false);
+            }
+            return;
+        }
+
+        if (gestureMode == MODE_PENDING && !longPressFired) {
+            float totalDx = normX - downX;
+            float totalDy = normY - downY;
+            if (totalDx * totalDx + totalDy * totalDy >= DRAG_SLOP_NORM * DRAG_SLOP_NORM) {
+                if (Math.abs(totalDx) > Math.abs(totalDy) * 1.15f) {
+                    gestureMode = MODE_HORIZ;
+                    world.onHorizontalDrag(totalDx);
+                } else {
+                    gestureMode = MODE_VERT;
+                    world.onVerticalDrag(totalDy);
+                }
+            }
+            return;
+        }
+
+        if (gestureMode == MODE_HORIZ) {
+            world.onHorizontalDrag(dx);
+        } else if (gestureMode == MODE_VERT) {
+            world.onVerticalDrag(dy);
+        }
+    }
+
+    public void onFrame(long nowMs) {
+        if (pinchActive || longPressFired) return;
+
+        if (gestureMode == MODE_PENDING && (nowMs - downTimeMs) >= LONG_PRESS_MS) {
+            longPressFired = true;
+            if (pressedOrbAppIdx >= 0) {
+                world.openOrbit(pressedOrbAppIdx, true, LauncherWorld.MAX_ORBIT_SUBS);
+                if (listener != null) {
+                    listener.onHaptic(true);
+                    listener.onOrbLongPress(pressedOrbAppIdx);
+                }
+            } else if (!world.hitTestCornerOrb(downX, downY) && world.hitTestCategoryBar(downX, downY) < 0) {
+                if (listener != null) {
+                    listener.onHaptic(true);
+                    listener.onOpenSettings();
+                }
+            }
+        } else if (gestureMode == MODE_POOL_AIM && (nowMs - downTimeMs) >= POOL_RERACK_HOLD_MS) {
+            longPressFired = true;
+            if (listener != null) {
+                listener.onHaptic(true);
+                listener.onPoolRerack();
+            }
+        }
+    }
+
+    public void onUp(float normX, float normY, long timeMs) {
+        int mode = gestureMode;
+        gestureMode = MODE_NONE;
+        if (pinchActive) return;
+
+        if (mode == MODE_POOL_SLIDER) {
+            float pulled = pool.powerPull;
+            if (pool.shoot() && listener != null) {
+                listener.onHaptic(pulled > 0.45f);
+                listener.onCueStrike(pulled);
+            }
+            return;
+        }
+        if (mode == MODE_POOL_AIM) {
+            if (!longPressFired && pool.isCleared()
+                    && Math.abs(normX - 0.5f) < 0.28f && Math.abs(normY - 0.48f) < 0.08f) {
+                if (listener != null) {
+                    listener.onHaptic(false);
+                    listener.onPoolRerack();
+                }
+            }
+            return;
+        }
+
+        if (mode == MODE_ORBIT_TAP) {
+            int hit = world.hitTestOrbit(normX, normY);
+            int parent = world.orbitParentAppIdx;
+            boolean sysMode = world.orbitIsSystemMode;
+            if (hit == -2) {
+                world.closeOrbit();
+            } else if (hit == -1) {
+                world.closeOrbit();
+                if (parent >= 0 && listener != null) {
+                    listener.onHaptic(false);
+                    listener.onLaunchApp(parent);
+                }
+            } else {
+                world.closeOrbit();
+                if (parent >= 0 && listener != null) {
+                    listener.onHaptic(false);
+                    listener.onOrbitSubAction(parent, hit, sysMode);
+                }
+            }
+            return;
+        }
+
+        if (mode == MODE_SCRUBBER_KEEP_OPEN) {
+            int res = world.hitTestScrubberKeepOpenTap(normX, normY);
+            if (res >= 0 && listener != null) {
+                listener.onHaptic(false);
+                listener.onLaunchApp(res);
+            }
+            return;
+        }
+
+        if (mode == MODE_AZ_RAIL) {
+            int launched = world.onAzTouchUp(normX, normY);
+            if (launched >= 0 && listener != null) {
+                listener.onHaptic(false);
+                listener.onLaunchApp(launched);
+            }
+            return;
+        }
+
+        if (mode == MODE_HORIZ) {
+            int prevCat = world.categoryIndex;
+            world.onHorizontalRelease(velX);
+            if (world.categoryIndex != prevCat && listener != null) {
+                listener.onHaptic(false);
+            }
+            return;
+        }
+
+        if (mode == MODE_VERT) {
+            if (world.onVerticalRelease(velY) && listener != null) {
+                listener.onHaptic(false);
+                listener.onOpenSearch();
+            }
+            return;
+        }
+
+        if (mode == MODE_PENDING && !longPressFired) {
+            if (world.hitTestCornerOrb(normX, normY)) {
+                if (listener != null) {
+                    listener.onHaptic(false);
+                    listener.onOpenSettings();
+                }
+                return;
+            }
+            int catHit = world.hitTestCategoryBar(normX, normY);
+            if (catHit >= 0) {
+                world.setCategory(catHit);
+                if (listener != null) listener.onHaptic(false);
+                return;
+            }
+            if (pressedOrbAppIdx >= 0 && listener != null) {
+                listener.onOrbTap(pressedOrbAppIdx);
+            }
+        }
+    }
+
+    public void onCancel() {
+        if (gestureMode == MODE_HORIZ) {
+            world.onHorizontalRelease(0f);
+        } else if (gestureMode == MODE_VERT) {
+            world.onVerticalRelease(0f);
+        } else if (gestureMode == MODE_AZ_RAIL) {
+            world.closeScrubber();
+        } else if (gestureMode == MODE_POOL_SLIDER) {
+            pool.setPowerPull(0f);
+        }
+        gestureMode = MODE_NONE;
+        pressedOrbAppIdx = -1;
+        longPressFired = false;
+    }
+
+    public void onPinch(float cumulativeScale) {
+        if (!pinchActive) {
+            onCancel();
+            pinchActive = true;
+            poolExitPinchArmed = false;
+        }
+        if (world.poolActive) {
+            if (cumulativeScale >= 1.32f) {
+                poolExitPinchArmed = true;
+            }
+        } else {
+            // Pinching IN (scale < 1.0) progresses from 0..1 cleanly
+            float prog = Math.max(0f, Math.min(1f, (1.0f - cumulativeScale) / 0.42f));
+            world.onPinchProgress(prog);
+        }
+    }
+
+    public void onPinchEnd() {
+        if (!pinchActive) return;
+        pinchActive = false;
+        if (world.poolActive) {
+            if (poolExitPinchArmed) {
+                poolExitPinchArmed = false;
+                world.exitPoolMode();
+                if (listener != null) {
+                    listener.onHaptic(true);
+                    listener.onExitPool();
+                }
+            }
+        } else {
+            if (world.onPinchRelease() && listener != null) {
+                listener.onHaptic(true);
+                listener.onEnterPool();
+            }
+        }
+    }
+
+    private void handlePoolDown(float normX, float normY) {
+        // Top-left Home exit pill tap
+        if (normX <= 0.30f && normY <= 0.115f) {
+            gestureMode = MODE_NONE;
+            world.exitPoolMode();
+            if (listener != null) {
+                listener.onHaptic(false);
+                listener.onExitPool();
+            }
+            return;
+        }
+        if (normX >= (POOL_SLIDER_X - 0.085f)
+                && normY >= (POOL_SLIDER_TOP_Y - 0.06f)
+                && normY <= (POOL_SLIDER_BOT_Y + 0.06f)) {
+            gestureMode = MODE_POOL_SLIDER;
+            updatePoolPowerFromY(normY);
+            if (listener != null) listener.onHaptic(false);
+        } else {
+            gestureMode = MODE_POOL_AIM;
+            aimCueTowardNormalized(normX, normY);
+        }
+    }
+
+    private void updatePoolPowerFromY(float normY) {
+        float t = (normY - POOL_SLIDER_TOP_Y) / Math.max(0.01f, POOL_SLIDER_BOT_Y - POOL_SLIDER_TOP_Y);
+        pool.setPowerPull(Math.max(0f, Math.min(1f, t)));
+    }
+
+    private void aimCueTowardNormalized(float normX, float normY) {
+        if (pool.isCueBallScratched() || !pool.areAllBallsStopped()) return;
+        float wx = (normX * 2.0f - 1.0f) * poolWorldHalfW;
+        float wy = (1.0f - normY * 2.0f) * poolWorldHalfH;
+        float dx = wx - pool.cueBall.x;
+        float dy = wy - pool.cueBall.y;
+        if (dx * dx + dy * dy > 0.0004f) {
+            pool.setCueAngle((float) Math.atan2(dy, dx));
+        }
+    }
+}

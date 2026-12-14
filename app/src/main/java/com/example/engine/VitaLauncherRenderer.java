@@ -203,8 +203,9 @@ public final class VitaLauncherRenderer {
     }
 
     public void drawSparkles(float waveTimeSec, float parallaxX, float[] curTheme) {
-        GLES20.glDisable(GLES20.GL_DEPTH_TEST);
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(false);
+        GLES20.glDisable(GLES20.GL_CULL_FACE);
         GLES20.glEnable(GLES20.GL_BLEND);
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE);
 
@@ -494,6 +495,9 @@ public final class VitaLauncherRenderer {
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
 
         int p = 0;
+        // Top-left M3E Home exit pill
+        packGooeyPrim(p++, 0.17f, 0.072f, 0.072f, 0.002f, 0.032f, 0f, 0.8f, 0.90f,
+                0.14f, 0.30f, 0.58f, 0.65f);
         // Top-right M3E SHOTS pill
         packGooeyPrim(p++, 0.80f, 0.072f, 0.095f, 0.002f, 0.032f, 0f, 0.7f, 0.90f,
                 0.24f, 0.14f, 0.09f, 0.55f);
@@ -525,8 +529,9 @@ public final class VitaLauncherRenderer {
         }
         drawGooeyPass(p, -1.0f, -1.0f, 1.0f, 1.0f);
 
-        // Draw SHOTS + digits (and Cleared! banner) via GlLabelAtlas
+        // Draw Home + SHOTS + digits (and Cleared! banner) via GlLabelAtlas
         quadCount = 0;
+        emitFixedLabel(GlLabelAtlas.FIXED_CAT_BASE, 0.17f, 0.072f, 0.024f, 0.92f, 0.98f, 1.0f, 0.96f);
         emitFixedLabel(GlLabelAtlas.FIXED_SHOTS, 0.765f, 0.072f, 0.024f, 0.98f, 0.94f, 0.86f, 0.95f);
         int tens = (shots / 10) % 10;
         int ones = shots % 10;

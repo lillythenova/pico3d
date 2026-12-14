@@ -5,6 +5,7 @@ import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
 import android.opengl.Matrix;
 import android.os.Debug;
+import android.os.SystemClock;
 
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
@@ -22,8 +23,16 @@ import javax.microedition.khronos.opengles.GL10;
  */
 public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
+    public static final int MODE_LAUNCHER = 0;
+    public static final int MODE_POOL = 1;
+    public static final int MODE_SANDBOX = 2;
+
+    // Matches LauncherCategory (Home=1 Electric Azure, All=0 Cobalt, Talk=2 Indigo, Media=6 Violet, Play=3 Emerald)
+    private static final int[] CATEGORY_WAVE_THEMES = new int[]{1, 0, 2, 6, 3};
+
     public interface FrameListener {
         void onFrameRendered(boolean physicsActive, boolean benchmarkMode, EngineStats maybeStats);
+        default void onSurfaceRecreated() {}
     }
 
     private static final float PORTRAIT_FOV_Y_DEG = 42.0f;
@@ -31,8 +40,25 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
     private final Context appContext;
     public final PhysicsWorld world;
+    public final LauncherWorld launcherWorld;
+    public final PoolPhysics3D poolPhysics;
+    public final AppIconAtlas iconAtlas;
+    public final GlLabelAtlas labelAtlas;
+    public final VitaLauncherRenderer vitaLauncherRenderer;
+    public final PoolSoundEngine poolSoundEngine;
+    private final LauncherGestureController gestureController;
     private final FrameListener frameListener;
     private final TactileHapticsEngine haptics;
+
+    private volatile int engineMode = MODE_LAUNCHER;
+    private volatile int waveThemeLock = -1; // -1 = auto per category, 0..7 = locked preset
+    private float topInsetPx = 110f;
+    private float bottomInsetPx = 56f;
+    private float worldHalfWAtZ0 = 1.2f;
+    private float worldHalfHAtZ0 = 2.6f;
+    private float curGx = 0f, curGy = -1f, curGz = 0f;
+    private float curIx = 0f, curIy = 0f;
+    private final int[] poolRackSlotsTmp = new int[PoolPhysics3D.MAX_OBJECT_BALLS];
 
     private ShaderProgram sphereHeroShader;
     private ShaderProgram sphereSwarmShader;
@@ -41,13 +67,14 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     private ShaderProgram shadowQuadShader;
     private ShaderProgram lineShader;
 
-    private BatchedSphereMesh heroSphereBatch;     // 28x40 smooth high-detail spheres
-    private BatchedSphereMesh swarmSphereBatch;    // 6x10 smooth compact spheres, 25/call
+    private BatchedSphereMesh heroSphereBatch;     // 16x24 smooth high-detail spheres (shared: 16 Vita orbs or 12 Hero)
+    private BatchedSphereMesh swarmSphereBatch;    // 4x8 smooth compact spheres, 25/call
     private ImpostorQuadBatch shadowQuadBatch;     // 50 soft shadow quads / draw call
     private SphereMesh highWireMesh;
     private SphereMesh lowWireMesh;
     private GlassBoxMesh glassBoxMesh;
     private VitaWaveMesh vitaWaveMesh;
+    private PoolTableMesh poolTableMesh;
     private final TextureManager textures = new TextureManager();
 
     // Hero Batched Sphere PBR shader locations
@@ -188,21 +215,85 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     public Tiny3DRenderer(
             Context context,
             PhysicsWorld world,
+            LauncherWorld launcherWorld,
+            PoolPhysics3D poolPhysics,
+            AppIconAtlas iconAtlas,
+            LauncherGestureController gestureController,
+            PoolSoundEngine poolSoundEngine,
             TactileHapticsEngine haptics,
             FrameListener frameListener
     ) {
         this.appContext = context.getApplicationContext();
         this.world = world;
+        this.launcherWorld = launcherWorld;
+        this.poolPhysics = poolPhysics;
+        this.iconAtlas = iconAtlas;
+        this.labelAtlas = new GlLabelAtlas();
+        this.vitaLauncherRenderer = new VitaLauncherRenderer();
+        this.poolSoundEngine = poolSoundEngine;
+        this.gestureController = gestureController;
         this.haptics = haptics;
         this.frameListener = frameListener;
         for (int i = 0; i < sortedIndices.length; i++) {
             sortedIndices[i] = i;
         }
-        snapThemeColors(VitaWaveTheme.byId(0));
+        targetWaveThemeId = CATEGORY_WAVE_THEMES[0];
+        snapThemeColors(VitaWaveTheme.byId(targetWaveThemeId));
+    }
+
+    public int getEngineMode() {
+        return engineMode;
+    }
+
+    public void setEngineMode(int mode) {
+        this.engineMode = mode;
+        if (mode == MODE_POOL) {
+            launcherWorld.poolActive = true;
+            poolSoundEngine.ensureInitialized(appContext);
+            rackPoolFromCurrentPage();
+        } else {
+            launcherWorld.poolActive = false;
+        }
+        resetFrameClock();
+        forceStatsRefresh();
+    }
+
+    public void rackPoolFromCurrentPage() {
+        int count = launcherWorld.getCurrentPageAppsForPool(poolRackSlotsTmp, PoolPhysics3D.MAX_OBJECT_BALLS);
+        if (count == 0) {
+            count = 6;
+            for (int i = 0; i < count; i++) poolRackSlotsTmp[i] = i;
+        }
+        float halfW = Math.max(0.65f, worldHalfWAtZ0 * 0.76f);
+        float halfH = Math.max(1.10f, worldHalfHAtZ0 * 0.68f);
+        poolPhysics.rackFromApps(poolRackSlotsTmp, count, halfW, halfH);
+    }
+
+    public void setSystemInsetsPx(float topPx, float bottomPx) {
+        this.topInsetPx = Math.max(0f, topPx);
+        this.bottomInsetPx = Math.max(0f, bottomPx);
+        launcherWorld.setViewport(viewportWidth, viewportHeight, this.topInsetPx, this.bottomInsetPx);
+    }
+
+    public void setWaveThemeLock(int themeMode) {
+        this.waveThemeLock = themeMode;
+        if (themeMode >= 0) {
+            this.targetWaveThemeId = themeMode;
+        } else {
+            this.targetWaveThemeId = CATEGORY_WAVE_THEMES[launcherWorld.categoryIndex % CATEGORY_WAVE_THEMES.length];
+        }
     }
 
     public void setWaveTheme(int themeId) {
         this.targetWaveThemeId = themeId;
+    }
+
+    private boolean isThemeTransitioning() {
+        VitaWaveTheme t = VitaWaveTheme.byId(targetWaveThemeId);
+        return Math.abs(t.waveBodyR - curTheme[15]) > 0.008f
+                || Math.abs(t.waveBodyG - curTheme[16]) > 0.008f
+                || Math.abs(t.waveBodyB - curTheme[17]) > 0.008f
+                || Math.abs(t.skyMidR - curTheme[3]) > 0.008f;
     }
 
     private void snapThemeColors(VitaWaveTheme t) {
@@ -313,11 +404,89 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         GLES20.glFrontFace(GLES20.GL_CCW);
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
 
-        // Reset lazy benchmark/wireframe resources on GL context (re)creation
+        // Reset lazy sandbox / pool / benchmark / wireframe resources on GL context (re)creation
+        sphereHeroShader = null;
+        chamberFastShader = null;
+        shadowQuadShader = null;
         sphereSwarmShader = null;
         swarmSphereBatch = null;
+        shadowQuadBatch = null;
+        glassBoxMesh = null;
         highWireMesh = null;
         lowWireMesh = null;
+        poolTableMesh = null;
+
+        // Core instant-boot shaders ONLY (~2ms compile): Vita silk wave + line + VitaLauncher suite
+        vitaBgShader = ShaderProgram.compile(
+                ShaderProgram.VITA_BACKGROUND_VERTEX_SHADER,
+                ShaderProgram.VITA_BACKGROUND_FRAGMENT_SHADER
+        );
+        lineShader = ShaderProgram.compile(
+                ShaderProgram.LINE_VERTEX_SHADER,
+                ShaderProgram.LINE_FRAGMENT_SHADER
+        );
+
+        uVitaBgWaveTex = vitaBgShader.getUniform("uWaveTex");
+        uVitaBgTime = vitaBgShader.getUniform("uTime");
+        uVitaBgAspect = vitaBgShader.getUniform("uAspect");
+        uVitaBgTilt = vitaBgShader.getUniform("uTilt");
+        uVitaBgSkyBot = vitaBgShader.getUniform("uSkyBot");
+        uVitaBgSkyMid = vitaBgShader.getUniform("uSkyMid");
+        uVitaBgSkyTop = vitaBgShader.getUniform("uSkyTop");
+        uVitaBgBloomCol = vitaBgShader.getUniform("uBloomCol");
+        uVitaBgWaveDeep = vitaBgShader.getUniform("uWaveDeep");
+        uVitaBgWaveBody = vitaBgShader.getUniform("uWaveBody");
+        uVitaBgWaveEdge = vitaBgShader.getUniform("uWaveEdge");
+        aVitaBgPos = vitaBgShader.getAttrib("aPos");
+
+        uLineMvp = lineShader.getUniform("uMvpMatrix");
+        uLineColor = lineShader.getUniform("uColor");
+        aLinePos = lineShader.getAttrib("aPosition");
+
+        // Only detect genuine CPU software rasterizers (modern Android phones use hardware ANGLE!)
+        String glRenderer = GLES20.glGetString(GLES20.GL_RENDERER);
+        String glVendor = GLES20.glGetString(GLES20.GL_VENDOR);
+        String gpuDesc = ((glRenderer != null ? glRenderer : "") + " " + (glVendor != null ? glVendor : "")).toLowerCase();
+        isSoftwareGl = gpuDesc.contains("swiftshader")
+                || gpuDesc.contains("llvmpipe")
+                || gpuDesc.contains("softpipe")
+                || gpuDesc.contains("subzero")
+                || gpuDesc.contains("software");
+
+        // Single shared sphere batch (capacity 16 serves both Vita Orbs [16] and Sandbox Hero [12]!)
+        heroSphereBatch = isSoftwareGl
+                ? new BatchedSphereMesh(12, 18, ShaderProgram.VITA_ORB_BATCH_MAX)
+                : new BatchedSphereMesh(16, 24, ShaderProgram.VITA_ORB_BATCH_MAX);
+        vitaWaveMesh = new VitaWaveMesh();
+
+        // Ultra-lean launcher boot: upload ONLY 85KB silk wave + icon/label atlases!
+        textures.loadWaveOnly(appContext);
+        iconAtlas.initGl();
+        iconAtlas.markAllForReupload();
+        labelAtlas.initGl(appContext);
+        vitaLauncherRenderer.onSurfaceCreated(appContext, heroSphereBatch, iconAtlas, labelAtlas);
+
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        vitaBgShader.use();
+        GLES20.glUniform1i(uVitaBgWaveTex, 0);
+
+        recomputeGpuVramKb();
+        resetFrameClock();
+        if (frameListener != null) {
+            frameListener.onSurfaceRecreated();
+        }
+    }
+
+    private void ensurePoolResources() {
+        if (poolTableMesh != null) return;
+        poolTableMesh = new PoolTableMesh();
+        poolTableMesh.onSurfaceCreated(lineShader);
+        recomputeGpuVramKb();
+    }
+
+    private void ensureSandboxResources() {
+        textures.ensureSandboxMaterialsLoaded(appContext);
+        if (sphereHeroShader != null) return;
 
         sphereHeroShader = ShaderProgram.compile(
                 ShaderProgram.HERO_SPHERE_VERTEX_SHADER,
@@ -327,17 +496,9 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
                 ShaderProgram.CHAMBER_FAST_VERTEX_SHADER,
                 ShaderProgram.CHAMBER_FAST_FRAGMENT_SHADER
         );
-        vitaBgShader = ShaderProgram.compile(
-                ShaderProgram.VITA_BACKGROUND_VERTEX_SHADER,
-                ShaderProgram.VITA_BACKGROUND_FRAGMENT_SHADER
-        );
         shadowQuadShader = ShaderProgram.compile(
                 ShaderProgram.SHADOW_QUAD_BATCH_VERTEX_SHADER,
                 ShaderProgram.SHADOW_QUAD_FRAGMENT_SHADER
-        );
-        lineShader = ShaderProgram.compile(
-                ShaderProgram.LINE_VERTEX_SHADER,
-                ShaderProgram.LINE_FRAGMENT_SHADER
         );
 
         uHeroVp = sphereHeroShader.getUniform("uVpMatrix");
@@ -365,19 +526,6 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         aChFastPos = chamberFastShader.getAttrib("aPosition");
         aChFastNorm = chamberFastShader.getAttrib("aNormal");
 
-        uVitaBgWaveTex = vitaBgShader.getUniform("uWaveTex");
-        uVitaBgTime = vitaBgShader.getUniform("uTime");
-        uVitaBgAspect = vitaBgShader.getUniform("uAspect");
-        uVitaBgTilt = vitaBgShader.getUniform("uTilt");
-        uVitaBgSkyBot = vitaBgShader.getUniform("uSkyBot");
-        uVitaBgSkyMid = vitaBgShader.getUniform("uSkyMid");
-        uVitaBgSkyTop = vitaBgShader.getUniform("uSkyTop");
-        uVitaBgBloomCol = vitaBgShader.getUniform("uBloomCol");
-        uVitaBgWaveDeep = vitaBgShader.getUniform("uWaveDeep");
-        uVitaBgWaveBody = vitaBgShader.getUniform("uWaveBody");
-        uVitaBgWaveEdge = vitaBgShader.getUniform("uWaveEdge");
-        aVitaBgPos = vitaBgShader.getAttrib("aPos");
-
         uShVp = shadowQuadShader.getUniform("uVpMatrix");
         uShOrigin = shadowQuadShader.getUniform("uPlaneOrigin");
         uShAxisU = shadowQuadShader.getUniform("uPlaneAxisU");
@@ -387,42 +535,47 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         aShCorner = shadowQuadShader.getAttrib("aCorner");
         aShInst = shadowQuadShader.getAttrib("aInstanceId");
 
-        uLineMvp = lineShader.getUniform("uMvpMatrix");
-        uLineColor = lineShader.getUniform("uColor");
-        aLinePos = lineShader.getAttrib("aPosition");
-
-        // Only detect genuine CPU software rasterizers (modern Android phones use hardware ANGLE!)
-        String glRenderer = GLES20.glGetString(GLES20.GL_RENDERER);
-        String glVendor = GLES20.glGetString(GLES20.GL_VENDOR);
-        String gpuDesc = ((glRenderer != null ? glRenderer : "") + " " + (glVendor != null ? glVendor : "")).toLowerCase();
-        isSoftwareGl = gpuDesc.contains("swiftshader")
-                || gpuDesc.contains("llvmpipe")
-                || gpuDesc.contains("softpipe")
-                || gpuDesc.contains("subzero")
-                || gpuDesc.contains("software");
-
-        heroSphereBatch = isSoftwareGl
-                ? new BatchedSphereMesh(12, 18, ShaderProgram.HERO_BATCH_MAX)
-                : new BatchedSphereMesh(16, 24, ShaderProgram.HERO_BATCH_MAX);
         shadowQuadBatch = new ImpostorQuadBatch(ShaderProgram.SHADOW_QUAD_BATCH_MAX);
         glassBoxMesh = new GlassBoxMesh();
-        vitaWaveMesh = new VitaWaveMesh();
-        textures.loadAll(appContext);
 
-        recomputeGpuVramKb();
-
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         sphereHeroShader.use();
         GLES20.glUniform1i(uHeroTex, 0);
+        syncSandboxCameraUniforms();
+        recomputeGpuVramKb();
+    }
 
-        vitaBgShader.use();
-        GLES20.glUniform1i(uVitaBgWaveTex, 0);
-
-        resetFrameClock();
+    private void syncSandboxCameraUniforms() {
+        if (sphereHeroShader != null) {
+            sphereHeroShader.use();
+            GLES20.glUniformMatrix4fv(uHeroVp, 1, false, vpMatrix, 0);
+            GLES20.glUniform3f(uHeroCamPos, 0f, 0f, cameraZ);
+            GLES20.glUniform3f(uHeroLightDir, lightDirX, lightDirY, lightDirZ);
+        }
+        if (sphereSwarmShader != null) {
+            sphereSwarmShader.use();
+            GLES20.glUniformMatrix4fv(uSwarmVp, 1, false, vpMatrix, 0);
+            GLES20.glUniform3f(uSwarmLightDir, lightDirX, lightDirY, lightDirZ);
+            GLES20.glUniform3f(uSwarmHalfDir, halfDirX, halfDirY, halfDirZ);
+        }
+        if (chamberFastShader != null) {
+            chamberFastShader.use();
+            GLES20.glUniformMatrix4fv(uChFastMvp, 1, false, chamberMvpMatrix, 0);
+            GLES20.glUniformMatrix4fv(uChFastModel, 1, false, chamberModelMatrix, 0);
+            GLES20.glUniform3f(uChFastLightPos, lightPosX, lightPosY, lightPosZ);
+            GLES20.glUniform3f(uChFastLightDir, lightDirX, lightDirY, lightDirZ);
+        }
+        if (shadowQuadShader != null) {
+            shadowQuadShader.use();
+            GLES20.glUniformMatrix4fv(uShVp, 1, false, vpMatrix, 0);
+        }
     }
 
     private void recomputeGpuVramKb() {
         int totalGpuBytes = textures.getGpuBytes()
+                + iconAtlas.getGpuBytes()
+                + labelAtlas.getGpuBytes()
+                + vitaLauncherRenderer.getGpuBytes()
+                + (poolTableMesh != null ? poolTableMesh.getGpuBytes() : 0)
                 + (heroSphereBatch != null ? heroSphereBatch.gpuBytes : 0)
                 + (swarmSphereBatch != null ? swarmSphereBatch.gpuBytes : 0)
                 + (shadowQuadBatch != null ? shadowQuadBatch.gpuBytes : 0)
@@ -556,26 +709,18 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         Matrix.scaleM(chamberModelMatrix, 0, boxHalfW, boxHalfH, halfD);
         Matrix.multiplyMM(chamberMvpMatrix, 0, vpMatrix, 0, chamberModelMatrix, 0);
 
-        sphereHeroShader.use();
-        GLES20.glUniformMatrix4fv(uHeroVp, 1, false, vpMatrix, 0);
-        GLES20.glUniform3f(uHeroCamPos, 0f, 0f, cameraZ);
-        GLES20.glUniform3f(uHeroLightDir, lightDirX, lightDirY, lightDirZ);
-
-        if (sphereSwarmShader != null) {
-            sphereSwarmShader.use();
-            GLES20.glUniformMatrix4fv(uSwarmVp, 1, false, vpMatrix, 0);
-            GLES20.glUniform3f(uSwarmLightDir, lightDirX, lightDirY, lightDirZ);
-            GLES20.glUniform3f(uSwarmHalfDir, halfDirX, halfDirY, halfDirZ);
+        // World half-extents at z = 0 for exact 3D Vita orb projection & Pool felt aiming
+        worldHalfHAtZ0 = cameraZ * tanHalfFovY;
+        worldHalfWAtZ0 = worldHalfHAtZ0 * aspect;
+        vitaLauncherRenderer.onSurfaceChanged(
+                viewportWidth, viewportHeight, vpMatrix, cameraZ, worldHalfWAtZ0, worldHalfHAtZ0
+        );
+        launcherWorld.setViewport(viewportWidth, viewportHeight, topInsetPx, bottomInsetPx);
+        if (gestureController != null) {
+            gestureController.setPoolWorldMapping(worldHalfWAtZ0, worldHalfHAtZ0);
         }
 
-        chamberFastShader.use();
-        GLES20.glUniformMatrix4fv(uChFastMvp, 1, false, chamberMvpMatrix, 0);
-        GLES20.glUniformMatrix4fv(uChFastModel, 1, false, chamberModelMatrix, 0);
-        GLES20.glUniform3f(uChFastLightPos, lightPosX, lightPosY, lightPosZ);
-        GLES20.glUniform3f(uChFastLightDir, lightDirX, lightDirY, lightDirZ);
-
-        shadowQuadShader.use();
-        GLES20.glUniformMatrix4fv(uShVp, 1, false, vpMatrix, 0);
+        syncSandboxCameraUniforms();
     }
 
     @Override
@@ -614,10 +759,15 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
         if (gravityDirty) {
             gravityDirty = false;
+            curGx = pendingGx;
+            curGy = pendingGy;
+            curGz = pendingGz;
             world.setGravityVector(pendingGx, pendingGy, pendingGz);
         }
         if (inertialDirty) {
             inertialDirty = false;
+            curIx = pendingIx;
+            curIy = pendingIy;
             world.setInertialAccel(pendingIx, pendingIy, pendingIz);
         }
 
@@ -626,8 +776,20 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             waveTimeSec -= 6283.185f;
         }
         float tiltLerp = Math.min(1.0f, dt * 5.0f);
-        waveTiltX += (world.gx - waveTiltX) * tiltLerp;
-        waveTiltY += ((world.gy + 1.0f) - waveTiltY) * tiltLerp;
+        waveTiltX += (curGx - waveTiltX) * tiltLerp;
+        waveTiltY += ((curGy + 1.0f) - waveTiltY) * tiltLerp;
+
+        int mode = this.engineMode;
+        if (mode == MODE_LAUNCHER) {
+            drawLauncherModeFrame(dt);
+            return;
+        }
+        if (mode == MODE_POOL) {
+            drawPoolModeFrame(dt);
+            return;
+        }
+
+        ensureSandboxResources();
         updateThemeColorsSmooth(dt);
 
         // 1. Step 3D rigid-body physics
@@ -783,6 +945,113 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         }
     }
 
+    private void drawLauncherModeFrame(float dt) {
+        if (gestureController != null) {
+            gestureController.onFrame(SystemClock.uptimeMillis());
+        }
+        int uploaded = iconAtlas.uploadPendingBatchOnGlThread(8);
+
+        int desiredTheme = (waveThemeLock >= 0)
+                ? waveThemeLock
+                : CATEGORY_WAVE_THEMES[launcherWorld.categoryIndex % CATEGORY_WAVE_THEMES.length];
+        targetWaveThemeId = desiredTheme;
+        updateThemeColorsSmooth(dt);
+
+        launcherWorld.step(dt, curGx, curGy, curGz, curIx, curIy);
+
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST);
+        GLES20.glDepthMask(true);
+        GLES20.glEnable(GLES20.GL_CULL_FACE);
+        GLES20.glDisable(GLES20.GL_BLEND);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
+
+        frameDrawCalls = 0;
+        // Pass 1 (Opaque Early-Z): 3D PS Vita jewel app orbs (Home + Orbit + A-Z fan)
+        frameDrawCalls += vitaLauncherRenderer.drawLauncherOrbsPass(launcherWorld, waveTiltX, waveTiltY, curTheme);
+
+        // Pass 2 (Depth GL_LEQUAL behind orbs): Native-res FP16 PS Vita silk wave + twinkling bokeh motes
+        drawVitaBackground();
+        vitaLauncherRenderer.drawSparkles(waveTimeSec, launcherWorld.waveParallaxX, curTheme);
+        frameDrawCalls++;
+
+        // Pass 3 (Blended 0-frame-locked M3E Gooey Chrome & GL Label Atlas batch)
+        frameDrawCalls += vitaLauncherRenderer.drawLauncherChromeAndLabels(launcherWorld, waveTimeSec);
+
+        GLES20.glDisable(GLES20.GL_BLEND);
+        GLES20.glDepthMask(true);
+
+        boolean active = !launcherWorld.isIdleSettled()
+                || iconAtlas.hasPendingUploads()
+                || uploaded > 0
+                || isThemeTransitioning();
+        if (frameListener != null) {
+            frameListener.onFrameRendered(active, false, null);
+        }
+    }
+
+    private void drawPoolModeFrame(float dt) {
+        ensurePoolResources();
+        if (gestureController != null) {
+            gestureController.onFrame(SystemClock.uptimeMillis());
+        }
+        int uploaded = iconAtlas.uploadPendingBatchOnGlThread(4);
+        updateThemeColorsSmooth(dt);
+
+        poolPhysics.step(dt);
+
+        // Dispatch Pool audio & HD haptics cleanly
+        if (poolPhysics.frameCueStrike > 0.01f) {
+            poolSoundEngine.playCueStrike(poolPhysics.frameCueStrike);
+            poolPhysics.frameCueStrike = 0f;
+        }
+        if (poolPhysics.frameClackSpeed > 0.22f) {
+            poolSoundEngine.playClack(poolPhysics.frameClackSpeed);
+            if (haptics != null) {
+                haptics.onPhysicsFrame(0f, 0, poolPhysics.frameClackSpeed, 0, 0f, false);
+            }
+        }
+        if (poolPhysics.frameCushionSpeed > 0.22f) {
+            poolSoundEngine.playCushion(poolPhysics.frameCushionSpeed);
+            if (haptics != null) {
+                haptics.onPhysicsFrame(poolPhysics.frameCushionSpeed, 1, 0f, 0, 0f, false);
+            }
+        }
+        if (poolPhysics.framePocketDrop) {
+            poolSoundEngine.playPocketDrop();
+            if (haptics != null) {
+                haptics.playUiClick(true);
+            }
+        }
+
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST);
+        GLES20.glDepthMask(true);
+        GLES20.glEnable(GLES20.GL_CULL_FACE);
+        GLES20.glDisable(GLES20.GL_BLEND);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
+
+        frameDrawCalls = 0;
+        frameDrawCalls += poolTableMesh.drawPoolScene(
+                poolPhysics, vitaLauncherRenderer, iconAtlas, vpMatrix, cameraZ, curTheme
+        );
+        drawVitaBackground();
+        vitaLauncherRenderer.drawPoolHudGooeyAndLabels(
+                poolPhysics.powerPull,
+                !poolPhysics.areAllBallsStopped(),
+                poolPhysics.getShots(),
+                poolPhysics.isCleared()
+        );
+        frameDrawCalls += 2;
+
+        GLES20.glDisable(GLES20.GL_BLEND);
+        GLES20.glDepthMask(true);
+
+        boolean ballsMoving = !poolPhysics.areAllBallsStopped() || poolPhysics.cueStrikeAnim > 0.02f;
+        boolean active = ballsMoving || poolPhysics.powerPull > 0.01f || uploaded > 0 || isThemeTransitioning();
+        if (frameListener != null) {
+            frameListener.onFrameRendered(active, ballsMoving, null);
+        }
+    }
+
     /**
      * Temporally-coherent zero-allocation insertion sort FRONT-TO-BACK by view-space depth
      * (-b.z ascending = closest to camera first) for Hardware Early-Z rejection.
@@ -813,6 +1082,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     }
 
     private void drawVitaBackground() {
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(false);
         GLES20.glDisable(GLES20.GL_CULL_FACE);
         GLES20.glDisable(GLES20.GL_BLEND);

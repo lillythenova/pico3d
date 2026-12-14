@@ -1,0 +1,729 @@
+package com.example.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.engine.VitaWaveTheme
+import com.example.launcher.AppShortcutInfo
+import com.example.launcher.LauncherApp
+import com.example.launcher.LauncherCategory
+
+enum class LauncherModal {
+    NONE,
+    SEARCH,
+    SETTINGS,
+    CATEGORY_PICKER
+}
+
+private val VitaSapphireSurface = Color(0xEE0B1C42)
+private val VitaSapphireCard = Color(0xFF132A5E)
+private val VitaCyan = Color(0xFF7BE8FF)
+private val VitaPillActive = Color(0xFFE3F7FF)
+private val VitaNavyInk = Color(0xFF0A1D42)
+private val VitaRimBorder = Color(0x5588D8FF)
+
+@Composable
+fun SearchIslandOverlay(
+    allApps: List<LauncherApp>,
+    queryShortcuts: (String) -> List<AppShortcutInfo>,
+    onLaunchApp: (LauncherApp) -> Unit,
+    onLaunchShortcut: (AppShortcutInfo) -> Unit,
+    onWebSearch: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        try {
+            focusRequester.requestFocus()
+        } catch (_: Throwable) {
+        }
+    }
+
+    val trimmed = query.trim()
+    val results = remember(trimmed, allApps) {
+        if (trimmed.isEmpty()) {
+            allApps.take(12)
+        } else {
+            val lower = trimmed.lowercase()
+            val prefix = allApps.filter { it.label.lowercase().startsWith(lower) }
+            val contains = allApps.filter {
+                !it.label.lowercase().startsWith(lower) &&
+                    (it.label.lowercase().contains(lower) || it.packageName.lowercase().contains(lower))
+            }
+            (prefix + contains).take(24)
+        }
+    }
+
+    val topHit = results.firstOrNull()
+    val topShortcuts = remember(topHit?.packageName, trimmed) {
+        if (topHit != null && trimmed.isNotEmpty()) queryShortcuts(topHit.packageName) else emptyList()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x99040B1F))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .statusBarsPadding()
+            .imePadding()
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .clip(RoundedCornerShape(28.dp))
+                .background(VitaSapphireSurface)
+                .border(1.dp, VitaRimBorder, RoundedCornerShape(28.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // M3E sculpted search capsule
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(VitaSapphireCard)
+                    .border(1.2.dp, VitaCyan.copy(alpha = 0.55f), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = PicoIcons.Search,
+                    contentDescription = "Search",
+                    tint = VitaCyan,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Search apps, URLs, or web...",
+                            color = Color(0x99C4E4FF),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        cursorBrush = SolidColor(VitaCyan),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                if (topHit != null && trimmed.isNotEmpty()) {
+                                    onLaunchApp(topHit)
+                                } else if (trimmed.isNotEmpty()) {
+                                    onWebSearch(trimmed)
+                                }
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                    )
+                }
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = PicoIcons.Settings,
+                        contentDescription = "Launcher Settings",
+                        tint = VitaCyan,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Top-hit shortcuts row (when default Home grants permission)
+            if (topShortcuts.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    topShortcuts.forEach { sc ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(VitaPillActive)
+                                .clickable { onLaunchShortcut(sc) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = sc.shortLabel,
+                                color = VitaNavyInk,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Fuzzy app match list
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(290.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(results, key = { it.key }) { app ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(VitaSapphireCard.copy(alpha = 0.72f))
+                            .clickable { onLaunchApp(app) }
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.radialGradient(
+                                            listOf(
+                                                Color(app.category.pillArgb).copy(alpha = 0.95f),
+                                                Color(0xFF0C2250)
+                                            )
+                                        )
+                                    )
+                                    .border(1.dp, VitaCyan.copy(alpha = 0.55f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = app.sortLetter.toString(),
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = app.label,
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = app.category.label,
+                            color = VitaCyan.copy(alpha = 0.85f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+                if (trimmed.isNotEmpty()) {
+                    item(key = "__web_search__") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(VitaPillActive)
+                                .clickable { onWebSearch(trimmed) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = PicoIcons.Search,
+                                contentDescription = null,
+                                tint = VitaNavyInk,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Open \"$trimmed\" on web",
+                                color = VitaNavyInk,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun LauncherSettingsSheet(
+    isDefaultHome: Boolean,
+    waveThemeMode: Int,
+    showHomeLabels: Boolean,
+    tiltEnabled: Boolean,
+    hapticsEnabled: Boolean,
+    poolSoundsEnabled: Boolean,
+    onSetDefaultHome: () -> Unit,
+    onSelectWaveThemeMode: (Int) -> Unit,
+    onToggleShowLabels: (Boolean) -> Unit,
+    onToggleTilt: (Boolean) -> Unit,
+    onToggleHaptics: (Boolean) -> Unit,
+    onTogglePoolSounds: (Boolean) -> Unit,
+    onOpenPoolMode: () -> Unit,
+    onOpenPhysicsChamber: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x99040B1F))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .navigationBarsPadding()
+            .statusBarsPadding()
+            .padding(16.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .clip(RoundedCornerShape(30.dp))
+                .background(VitaSapphireSurface)
+                .border(1.2.dp, VitaRimBorder, RoundedCornerShape(30.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = "Vita3D Launcher",
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "PlayStation Vita × Material 3 Expressive",
+                        color = VitaCyan.copy(alpha = 0.85f),
+                        fontSize = 12.sp
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (isDefaultHome) Color(0xFF1F9A58) else VitaPillActive)
+                        .clickable { onSetDefaultHome() }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = if (isDefaultHome) "Default Home ✓" else "Set Default Home",
+                        color = if (isDefaultHome) Color.White else VitaNavyInk,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            // Quick-launch 3D experiences (Pool Table + preserved Physics Chamber)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFF126B56))
+                        .border(1.dp, VitaCyan.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+                        .clickable { onOpenPoolMode() }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = PicoIcons.SportsEsports,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "3D Pool Table",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFF2858C8))
+                        .border(1.dp, VitaCyan.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+                        .clickable { onOpenPhysicsChamber() }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = PicoIcons.Speed,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "3D Physics Box",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            // Wave Theme presets (Auto per Category vs Locked Vita preset)
+            Text(
+                text = "Silk Wave Atmosphere",
+                color = VitaCyan,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ThemeChip(
+                    label = "Auto (Category)",
+                    dotColor = VitaCyan,
+                    selected = waveThemeMode < 0,
+                    onClick = { onSelectWaveThemeMode(-1) }
+                )
+                for (id in 0 until VitaWaveTheme.PRESETS.size) {
+                    val preset = VitaWaveTheme.byId(id)
+                    ThemeChip(
+                        label = preset.name,
+                        dotColor = Color(preset.waveEdgeR, preset.waveEdgeG, preset.waveEdgeB),
+                        selected = waveThemeMode == id,
+                        onClick = { onSelectWaveThemeMode(id) }
+                    )
+                }
+            }
+
+            SettingsToggleRow("Home Orb Labels", showHomeLabels, onToggleShowLabels)
+            SettingsToggleRow("Tilt & Inertia Sway", tiltEnabled, onToggleTilt)
+            SettingsToggleRow("HD Tactile Haptics", hapticsEnabled, onToggleHaptics)
+            SettingsToggleRow("3D Pool Sound Effects", poolSoundsEnabled, onTogglePoolSounds)
+        }
+    }
+}
+
+@Composable
+private fun ThemeChip(
+    label: String,
+    dotColor: Color,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(if (selected) VitaPillActive else VitaSapphireCard)
+            .border(
+                width = 1.dp,
+                color = if (selected) Color.White else VitaRimBorder,
+                shape = RoundedCornerShape(18.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+        Text(
+            text = label,
+            color = if (selected) VitaNavyInk else Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(VitaSapphireCard.copy(alpha = 0.72f))
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = VitaNavyInk,
+                checkedTrackColor = VitaCyan,
+                uncheckedThumbColor = Color(0xFFB4D0FF),
+                uncheckedTrackColor = Color(0xFF0A1738)
+            )
+        )
+    }
+}
+
+@Composable
+fun CategoryPickerSheet(
+    app: LauncherApp,
+    isPinned: Boolean,
+    onTogglePin: () -> Unit,
+    onSelectCategory: (LauncherCategory) -> Unit,
+    onAppInfo: () -> Unit,
+    onUninstall: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x99040B1F))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .navigationBarsPadding()
+            .padding(18.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .clip(RoundedCornerShape(28.dp))
+                .background(VitaSapphireSurface)
+                .border(1.2.dp, VitaRimBorder, RoundedCornerShape(28.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = app.label,
+                color = Color.White,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            // Pin to ★ Home button
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(if (isPinned) VitaPillActive else VitaSapphireCard)
+                    .clickable { onTogglePin() }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = PicoIcons.Star,
+                    contentDescription = null,
+                    tint = if (isPinned) VitaNavyInk else VitaCyan,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = if (isPinned) "Pinned on ★ Home (tap to unpin)" else "Pin to ★ Home",
+                    color = if (isPinned) VitaNavyInk else Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Text(
+                text = "Move to Category",
+                color = VitaCyan,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(LauncherCategory.TALK, LauncherCategory.MEDIA, LauncherCategory.PLAY).forEach { cat ->
+                    val selected = app.category == cat
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(if (selected) VitaPillActive else Color(cat.pillArgb))
+                            .border(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) Color.White else VitaRimBorder,
+                                shape = RoundedCornerShape(20.dp)
+                            )
+                            .clickable { onSelectCategory(cat) }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = cat.label,
+                            color = if (selected) VitaNavyInk else Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(VitaSapphireCard)
+                        .clickable { onAppInfo() }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(PicoIcons.Info, null, tint = VitaCyan, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("App Info", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (!app.isSystemApp) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0xFF5A1A28))
+                            .clickable { onUninstall() }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(PicoIcons.Delete, null, tint = Color(0xFFFFB0BC), modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Uninstall", color = Color(0xFFFFD8DE), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
