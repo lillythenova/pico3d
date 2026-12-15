@@ -40,6 +40,12 @@ android {
     }
   }
 
+  val resolvedDebugSigning = if (file("${rootDir}/debug.keystore").exists()) {
+    signingConfigs.getByName("debugConfig")
+  } else {
+    signingConfigs.getByName("debug")
+  }
+
   buildTypes {
     release {
       isCrunchPngs = false
@@ -52,14 +58,14 @@ android {
     debug {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
-      signingConfig = signingConfigs.getByName("debugConfig")
+      signingConfig = resolvedDebugSigning
     }
     create("fast") {
       initWith(getByName("release"))
       isDebuggable = false
       isMinifyEnabled = true
       isShrinkResources = true
-      signingConfig = signingConfigs.getByName("debugConfig")
+      signingConfig = resolvedDebugSigning
       matchingFallbacks += listOf("release")
     }
   }

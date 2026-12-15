@@ -174,7 +174,7 @@ public final class ShaderProgram {
             "  float keyCard = smoothstep(0.74 - rSoft * 0.32, 0.97, dot(R, L)) * mix(0.50, 0.08, roughness);\n" +
             "  float horDist = R.y - 0.06;\n" +
             "  float ribbonBand = (1.0 / (1.0 + (horDist * horDist) * mix(22.0, 3.2, roughness))) * mix(0.46, 0.18, roughness);\n" +
-            "  float floorRefl = smoothstep(0.15, -0.78, R.y) * 0.42;\n" +
+            "  float floorRefl = (1.0 - smoothstep(-0.78, 0.15, R.y)) * 0.42;\n" +
             "  vec3 envSpec = envTop * topBox\n" +
             "               + vec3(1.04, 0.99, 0.93) * keyCard\n" +
             "               + uThemeGlow * ribbonBand\n" +

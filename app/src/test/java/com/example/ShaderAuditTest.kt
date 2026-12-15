@@ -1,0 +1,60 @@
+package com.example
+
+import com.example.engine.ShaderProgram
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ShaderAuditTest {
+
+    private fun auditPair(name: String, vs: String, fs: String) {
+        assertTrue(
+            "$name FS must declare float precision",
+            fs.contains("precision mediump float;") || fs.contains("precision highp float;")
+        )
+
+        val varyingRegex = Regex("""varying\s+(?:lowp|mediump|highp)?\s*(float|vec2|vec3|vec4)\s+(\w+)\s*;""")
+        val vsVaryings = varyingRegex.findAll(vs).associate { it.groupValues[2] to it.groupValues[1] }
+        val fsVaryings = varyingRegex.findAll(fs).associate { it.groupValues[2] to it.groupValues[1] }
+        for ((vName, fsType) in fsVaryings) {
+            assertTrue("$name FS varying '$vName' missing from VS", vsVaryings.containsKey(vName))
+            assertTrue("$name varying '$vName' type mismatch (VS=${vsVaryings[vName]} FS=$fsType)", vsVaryings[vName] == fsType)
+        }
+
+        val uniformRegex = Regex("""uniform\s+(lowp|mediump|highp)?\s*(float|vec2|vec3|vec4|mat2|mat3|mat4)\s+(\w+)""")
+        val vsDefaultPrec = if (vs.contains("precision mediump float;") && !vs.contains("GL_FRAGMENT_PRECISION_HIGH")) "mediump" else "highp"
+        val fsDefaultPrec = if (fs.contains("GL_FRAGMENT_PRECISION_HIGH")) "highp" else "mediump"
+        val vsUniforms = uniformRegex.findAll(vs).associate {
+            it.groupValues[3] to (it.groupValues[1].ifEmpty { vsDefaultPrec })
+        }
+        val fsUniforms = uniformRegex.findAll(fs).associate {
+            it.groupValues[3] to (it.groupValues[1].ifEmpty { fsDefaultPrec })
+        }
+        for ((uName, fsPrec) in fsUniforms) {
+            val vsPrec = vsUniforms[uName] ?: continue
+            assertTrue(
+                "$name shared uniform '$uName' precision mismatch (VS=$vsPrec FS=$fsPrec) fails strict GLES 2.0 link",
+                vsPrec == fsPrec
+            )
+        }
+
+        // GLSL ES 1.00 requires edge0 < edge1 in smoothstep(edge0, edge1, x)
+        val smoothRegex = Regex("""smoothstep\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,""")
+        for ((stage, src) in listOf("VS" to vs, "FS" to fs)) {
+            for (m in smoothRegex.findAll(src)) {
+                val a = m.groupValues[1].toFloat()
+                val b = m.groupValues[2].toFloat()
+                assertTrue("$name $stage invalid smoothstep($a, $b, ...) with a >= b", a < b)
+            }
+        }
+    }
+
+    @Test
+    fun allCoreEngineShaders_passStaticGlslAudit() {
+        auditPair("HERO_SPHERE", ShaderProgram.HERO_SPHERE_VERTEX_SHADER, ShaderProgram.HERO_SPHERE_FRAGMENT_SHADER)
+        auditPair("SWARM_SPHERE", ShaderProgram.SWARM_SPHERE_VERTEX_SHADER, ShaderProgram.SWARM_SPHERE_FRAGMENT_SHADER)
+        auditPair("CHAMBER_FAST", ShaderProgram.CHAMBER_FAST_VERTEX_SHADER, ShaderProgram.CHAMBER_FAST_FRAGMENT_SHADER)
+        auditPair("VITA_BG", ShaderProgram.VITA_BACKGROUND_VERTEX_SHADER, ShaderProgram.VITA_BACKGROUND_FRAGMENT_SHADER)
+        auditPair("SHADOW_QUAD", ShaderProgram.SHADOW_QUAD_BATCH_VERTEX_SHADER, ShaderProgram.SHADOW_QUAD_FRAGMENT_SHADER)
+        auditPair("LINE", ShaderProgram.LINE_VERTEX_SHADER, ShaderProgram.LINE_FRAGMENT_SHADER)
+    }
+}
