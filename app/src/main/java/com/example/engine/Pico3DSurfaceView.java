@@ -57,9 +57,12 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     private final ScaleGestureDetector scaleDetector;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    private static final float FPS_IDLE = 30.0f;
-    private static final float FPS_ACTIVE = 120.0f;
+    // Authentic PS Vita 60Hz active / 20Hz wave idle / 0-FPS static LTPO sleep (120Hz strictly for Pool/Bench!)
+    private static final float FPS_IDLE = 20.0f;
+    private static final float FPS_STATIC_SLEEP = 1.0f;
+    private static final float FPS_ACTIVE = 60.0f;
     private static final float FPS_BENCHMARK = 120.0f;
+    private static final int VITA_MAX_SHORT_EDGE_PX = 900;
 
     private SandboxCallback callback;
     private LauncherCallback launcherCallback;
@@ -67,6 +70,8 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     private volatile boolean continuousActive = false;
     private volatile boolean idleWaveLoopActive = false;
     private float currentSurfaceFps = 0.0f;
+    private float surfaceRenderScale = 1.0f;
+    private float rawTopInsetPx = 0f, rawBottomInsetPx = 0f;
     private float lastWakeGx = 0f, lastWakeGy = -1f;
     private long lastIdleRenderNs = 0L;
 
@@ -74,12 +79,17 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     private float cumulativePinchScale = 1.0f;
     private volatile boolean blockSurfaceTouches = false;
 
-    // Exact VSync-aligned Choreographer callback for silky zero-jitter 30Hz idle wave!
+    // Exact VSync-aligned Choreographer callback for ultra-cool 20Hz PS Vita idle wave (0 FPS on static wallpaper!)
     private final Choreographer.FrameCallback idleChoreographerCb = new Choreographer.FrameCallback() {
         @Override
         public void doFrame(long frameTimeNanos) {
             if (!isResumed || !idleWaveLoopActive || continuousActive) return;
-            if (frameTimeNanos - lastIdleRenderNs >= 31_000_000L) {
+            if (!renderer.needsIdleAnimation()) {
+                idleWaveLoopActive = false;
+                applySurfaceFrameRate(FPS_STATIC_SLEEP);
+                return;
+            }
+            if (frameTimeNanos - lastIdleRenderNs >= 48_000_000L) {
                 lastIdleRenderNs = frameTimeNanos;
                 requestRender();
             }
@@ -214,12 +224,17 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
                     @Override
                     public void onFrameRendered(boolean physicsActive, boolean benchmarkMode, EngineStats maybeStats) {
                         if (!physicsActive && !benchmarkMode && continuousActive) {
-                            // Settled: drop immediately to ultra-cool 30 FPS launcher idle + 15Hz sensors!
+                            // Settled: drop to 0-FPS true LTPO sleep on static wallpapers, or cool 20Hz on Vita Wave!
                             continuousActive = false;
                             setRenderMode(RENDERMODE_WHEN_DIRTY);
                             mainHandler.post(() -> {
-                                applySurfaceFrameRate(FPS_IDLE);
-                                startIdleWaveLoop();
+                                if (renderer.needsIdleAnimation()) {
+                                    applySurfaceFrameRate(FPS_IDLE);
+                                    startIdleWaveLoop();
+                                } else {
+                                    stopIdleWaveLoop();
+                                    applySurfaceFrameRate(FPS_STATIC_SLEEP);
+                                }
                                 if (callback != null) callback.onSleepStateChanged(true);
                                 if (launcherCallback != null) launcherCallback.onIdleStateChanged(true);
                             });
@@ -280,9 +295,30 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     }
 
     @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (w <= 0 || h <= 0) return;
+        int shortEdge = Math.min(w, h);
+        if (shortEdge > VITA_MAX_SHORT_EDGE_PX) {
+            // Classic PS Vita handheld HWC scaling: halves QHD+ fragment fillrate while HWC upscales for free!
+            float scale = (float) VITA_MAX_SHORT_EDGE_PX / (float) shortEdge;
+            surfaceRenderScale = scale;
+            int scaledW = Math.max(1, Math.round(w * scale));
+            int scaledH = Math.max(1, Math.round(h * scale));
+            getHolder().setFixedSize(scaledW, scaledH);
+        } else {
+            surfaceRenderScale = 1.0f;
+            getHolder().setSizeFromLayout();
+        }
+        final float st = rawTopInsetPx * surfaceRenderScale;
+        final float sb = rawBottomInsetPx * surfaceRenderScale;
+        queueEvent(() -> renderer.setSystemInsetsPx(st, sb));
+    }
+
+    @Override
     public void surfaceCreated(SurfaceHolder holder) {
         super.surfaceCreated(holder);
-        applySurfaceFrameRate(continuousActive ? FPS_ACTIVE : FPS_IDLE);
+        applySurfaceFrameRate(continuousActive ? FPS_ACTIVE : (renderer.needsIdleAnimation() ? FPS_IDLE : FPS_STATIC_SLEEP));
     }
 
     private void applySurfaceFrameRate(float fps) {
@@ -350,7 +386,11 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     }
 
     public void setSystemInsetsPx(float topPx, float bottomPx) {
-        queueEvent(() -> renderer.setSystemInsetsPx(topPx, bottomPx));
+        rawTopInsetPx = topPx;
+        rawBottomInsetPx = bottomPx;
+        final float st = topPx * surfaceRenderScale;
+        final float sb = bottomPx * surfaceRenderScale;
+        queueEvent(() -> renderer.setSystemInsetsPx(st, sb));
         if (isResumed) requestRender();
     }
 
@@ -417,7 +457,7 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
 
     public void setShowSparkles(boolean show) {
         renderer.setShowSparkles(show);
-        renderSingleFrame();
+        wakeEngine(false);
     }
 
     public void setCustomWallpaperBitmap(Bitmap bmp) {

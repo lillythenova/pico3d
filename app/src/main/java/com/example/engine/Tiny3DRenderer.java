@@ -302,6 +302,15 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         forceStatsRefresh();
     }
 
+    public boolean needsIdleAnimation() {
+        if (engineMode == MODE_POOL) return false;
+        if (engineMode == MODE_SANDBOX) {
+            return wallpaperMode == WALLPAPER_VITA_WAVE;
+        }
+        // Launcher Home: true 0-FPS LTPO static sleep on Photo / Phone Wall when sparkles are off!
+        return wallpaperMode == WALLPAPER_VITA_WAVE || showSparkles;
+    }
+
     public void setWallpaperMode(int mode) {
         this.wallpaperMode = mode;
         this.launcherWorld.settingsWallpaperMode = mode;
@@ -546,10 +555,8 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
                 || gpuDesc.contains("subzero")
                 || gpuDesc.contains("software");
 
-        // Single shared sphere batch (capacity 16 serves both Vita Orbs [16] and Sandbox Hero [12]!)
-        heroSphereBatch = isSoftwareGl
-                ? new BatchedSphereMesh(12, 18, ShaderProgram.VITA_ORB_BATCH_MAX)
-                : new BatchedSphereMesh(16, 24, ShaderProgram.VITA_ORB_BATCH_MAX);
+        // Authentic 2011 PS Vita hardware orb tessellation (12x18 = 44% fewer tris & vertex shading ops!)
+        heroSphereBatch = new BatchedSphereMesh(12, 18, ShaderProgram.VITA_ORB_BATCH_MAX);
         vitaWaveMesh = new VitaWaveMesh();
 
         // Ultra-lean launcher boot: upload ONLY 85KB silk wave + icon/label atlases!
@@ -1165,8 +1172,9 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
                 || uploaded > 0
                 || modeTrans < 0.999f
                 || isThemeTransitioning();
+        // Authentic PS Vita 60Hz active launcher pacing (never pins Tensor GPU to 120Hz for simple UI glides!)
         if (frameListener != null) {
-            frameListener.onFrameRendered(active, active, null);
+            frameListener.onFrameRendered(active, false, null);
         }
     }
 
