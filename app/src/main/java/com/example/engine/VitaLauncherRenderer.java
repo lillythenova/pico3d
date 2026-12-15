@@ -427,17 +427,17 @@ public final class VitaLauncherRenderer {
             );
         }
 
-        // 3. 3D LiveArea Orbit glossy jewel sub-orbs (solid 3D spheres at z = +0.96)
+        // 3. 3D LiveArea Orbit glossy jewel sub-orbs (solid 3D spheres at z = +1.18f, cleanly in front of ring & level with parent!)
         if (world.orbitProgress > 0.02f) {
             for (int s = 0; s < world.orbitSubCount && batchCount < MAX_RENDER_ORBS; s++) {
                 float p = world.orbitSubProgress[s];
                 if (p < 0.04f) continue;
-                float bob = (float) Math.sin(waveTimeSec * 2.6f + s * 1.4f) * 0.06f;
+                float bob = (float) Math.sin(waveTimeSec * 2.6f + s * 1.4f) * 0.045f;
                 packNormOrbQuat(
                         batchCount++,
-                        world.orbitSubNormX[s], world.orbitSubNormY[s], 0.96f + bob,
+                        world.orbitSubNormX[s], world.orbitSubNormY[s], 1.18f + bob,
                         world.orbitSubNormR[s] * Math.min(1.06f, p),
-                        -1, world.orbitSubColorArgb[s], 1.55f,
+                        -1, world.orbitSubColorArgb[s], 1.65f,
                         0f, 0f, 0f, 1f
                 );
             }
@@ -610,34 +610,33 @@ public final class VitaLauncherRenderer {
             }
         }
 
-        // D. Real 3D LiveArea Orbit: Tilted Glowing 3D Orbital Rings (BEHIND sub-orbs!) + Real 3D ▶ START Capsule!
+        // D. Real 3D LiveArea Orbit: Glowing 3D Orbital Ring matching the sub-orbs' EXACT track + sleek CAD ▶ START capsule!
         if (world.orbitProgress > 0.02f) {
             float op = world.orbitProgress;
-            // Real 3D extruded beveled ▶ START button below lifted orb
-            normToWorld(world.orbitStartNormX, world.orbitStartNormY, 0.98f * op, worldTmp);
-            float sw = normRadiusToWorld(world.orbitStartNormHalfW * op, 0.98f * op);
-            float sh = normRadiusToWorld(world.orbitStartNormHalfH * (viewportH / (float) viewportW) * op * 1.15f, 0.98f * op);
+            normToWorld(world.orbitStartNormX, world.orbitStartNormY, 1.06f * op, worldTmp);
+            float sw = normRadiusToWorld(world.orbitStartNormHalfW * op, 1.06f * op);
+            float sh = normRadiusToWorld(world.orbitStartNormHalfH * (viewportH / (float) viewportW) * op * 1.05f, 1.06f * op);
             chromeMesh.draw3DCapsule(
-                    worldTmp[0], worldTmp[1], 0.98f * op,
-                    sw, sh, sh * 0.48f,
-                    -5f, (float) Math.sin(waveTimeSec * 1.4f) * 6f,
-                    0.86f, 0.96f, 1.00f, 1.0f, 0.95f, 0.95f
+                    worldTmp[0], worldTmp[1], 1.06f * op,
+                    sw, sh, sh * 0.24f,
+                    -3f, (float) Math.sin(waveTimeSec * 1.4f) * 4f,
+                    0.88f, 0.96f, 1.00f, 1.0f, 0.80f, 0.95f
             );
             calls++;
 
-            // Tilted glowing 3D holographic orbital rings around lifted parent orb (z = 0.72, BEHIND sub-orbs!)
-            normToWorld(world.orbitCenterNormX, world.orbitCenterNormY, 0.72f * op, worldTmp);
-            float outerR = normRadiusToWorld(world.baseOrbNormR * 2.15f * op, 0.72f * op);
-            float innerR = normRadiusToWorld(world.orbitCenterNormR * 1.24f * op, 0.86f * op);
+            // Clean flat-faced holographic orbital track passing right through the 4 orbiting action jewels!
+            normToWorld(world.orbitCenterNormX, world.orbitCenterNormY, 0.92f * op, worldTmp);
+            float outerR = normRadiusToWorld(world.orbitRingNormR * op, 0.92f * op);
+            float innerR = normRadiusToWorld(world.orbitCenterNormR * 1.24f * op, 0.96f * op);
             chromeMesh.draw3DOrbitRing(
-                    worldTmp[0], worldTmp[1], 0.72f * op,
-                    outerR, 26f, -14f, waveTimeSec * 22f,
-                    0.35f, 0.86f, 1.0f, 0.78f * op
+                    worldTmp[0], worldTmp[1], 0.92f * op,
+                    outerR, 10f, -6f, waveTimeSec * 18f,
+                    0.40f, 0.88f, 1.0f, 0.62f * op
             );
             chromeMesh.draw3DOrbitRing(
-                    worldTmp[0], worldTmp[1], 0.86f * op,
-                    innerR, -18f, 16f, -waveTimeSec * 32f,
-                    0.75f, 0.96f, 1.0f, 0.88f * op
+                    worldTmp[0], worldTmp[1], 0.96f * op,
+                    innerR, -8f, 8f, -waveTimeSec * 24f,
+                    0.78f, 0.96f, 1.0f, 0.72f * op
             );
             calls += 2;
         }
@@ -935,12 +934,14 @@ public final class VitaLauncherRenderer {
         // Gear icon centered on top-right Settings orb
         emit3DExtrudedFixedLabel(GlLabelAtlas.FIXED_SYM_GEAR, world.cornerOrbNormX, world.cornerOrbNormY, 0.44f, 0.020f, 0.06f, 0.16f, 0.38f, fade);
 
-        // 2. True 3D Extruded PS Vita app labels beneath each circular 3D app icon!
+        // 2. True 3D Extruded PS Vita app labels beneath each circular 3D app icon (fade background labels cleanly while Orbit is open!)
         if (showHomeLabels && world.pinchProgress < 0.25f && world.settingsProgress < 0.4f) {
             for (int i = 0; i < world.visibleOrbCount; i++) {
                 int appIdx = world.orbAppIdx[i];
                 if (appIdx < 0 || appIdx >= labels.length) continue;
-                float a = world.orbAlpha[i] * fade;
+                boolean isOrbitParent = (world.orbitProgress > 0.02f && appIdx == world.orbitParentAppIdx);
+                float orbitFade = isOrbitParent ? 1.0f : (1.0f - Math.min(1.0f, world.orbitProgress * 1.6f));
+                float a = world.orbAlpha[i] * fade * orbitFade;
                 if (a < 0.08f) continue;
                 float labelY = world.orbNormY[i] + world.orbNormR[i] * world.aspect + 0.017f;
                 emit3DExtrudedDynamicLabel(labels[appIdx], world.orbNormX[i], labelY, world.orbDepthZ[i] + 0.14f, 0.0205f, 1f, 1f, 1f, a);
@@ -974,10 +975,10 @@ public final class VitaLauncherRenderer {
             emit3DExtrudedDynamicLabel("All Apps (3D)", 0.47f, 0.915f, 0.80f * da, 0.0185f, 0.82f, 0.95f, 1.0f, da);
         }
 
-        // 4. 3D LiveArea Orbit: 3D extruded icon glyph on each sub-orb + crisp 3D label underneath + ▶ START!
+        // 4. 3D LiveArea Orbit: 3D extruded icon glyph on each sub-orb + crisp non-overlapping 3D label underneath + ▶ START!
         if (world.orbitProgress > 0.15f) {
             float op = world.orbitProgress;
-            emit3DExtrudedFixedLabel(GlLabelAtlas.FIXED_START, world.orbitStartNormX, world.orbitStartNormY, 1.08f * op,
+            emit3DExtrudedFixedLabel(GlLabelAtlas.FIXED_START, world.orbitStartNormX, world.orbitStartNormY, 1.14f * op,
                     0.022f * op, 0.06f, 0.14f, 0.34f, op);
 
             int[] sysSyms = new int[]{
@@ -991,12 +992,16 @@ public final class VitaLauncherRenderer {
                 float sp = world.orbitSubProgress[s];
                 if (sp < 0.25f) continue;
                 int sym = world.orbitIsSystemMode ? sysSyms[s % sysSyms.length] : GlLabelAtlas.FIXED_SYM_STAR;
-                emit3DExtrudedFixedLabel(sym, world.orbitSubNormX[s], world.orbitSubNormY[s], 1.12f, 0.026f * Math.min(1f, sp), 1f, 1f, 1f, op * Math.min(1f, sp));
+                emit3DExtrudedFixedLabel(sym, world.orbitSubNormX[s], world.orbitSubNormY[s], 1.28f, 0.024f * Math.min(1f, sp), 1f, 1f, 1f, op * Math.min(1f, sp));
 
                 String txt = (subLabels != null && s < subLabels.length) ? subLabels[s] : null;
                 if (txt != null && !txt.isEmpty()) {
-                    float ly = world.orbitSubNormY[s] + world.orbitSubNormR[s] * world.aspect + 0.017f;
-                    emit3DExtrudedDynamicLabel(txt, world.orbitSubNormX[s], ly, 1.04f, 0.019f, 1f, 1f, 1f, op * Math.min(1f, sp));
+                    // Place top-arc labels cleanly ABOVE the top sub-orbs & side labels cleanly BELOW so zero text ever collides!
+                    boolean labelAbove = (world.orbitSubNormY[s] < world.orbitCenterNormY - world.orbitCenterNormR * world.aspect * 1.15f);
+                    float ly = labelAbove
+                            ? (world.orbitSubNormY[s] - world.orbitSubNormR[s] * world.aspect - 0.015f)
+                            : (world.orbitSubNormY[s] + world.orbitSubNormR[s] * world.aspect + 0.016f);
+                    emit3DExtrudedDynamicLabel(txt, world.orbitSubNormX[s], ly, 1.26f, 0.0175f, 1f, 1f, 1f, op * Math.min(1f, sp));
                 }
             }
         }

@@ -252,6 +252,7 @@ public final class LauncherWorld {
     public float orbitStartNormY = 0.65f;
     public float orbitStartNormHalfW = 0.135f;
     public float orbitStartNormHalfH = 0.023f;
+    public float orbitRingNormR = 0.23f;
 
     // Right-edge Niagara A-Z scrubber state (two-zone + lift-to-keep-open)
     public boolean scrubberActive = false;
@@ -779,86 +780,76 @@ public final class LauncherWorld {
     }
 
     /**
-     * Computes guaranteed safe-bounds positions for the lifted Orbit parent orb, up to 4 sub-orbs,
-     * and the ▶ START pill underneath — even for orbs in extreme corners adjacent to the A-Z rail!
+     * Computes clean, spacious, zero-overlap positions for the lifted Orbit parent orb, up to 4 sub-orbs
+     * placed symmetrically RIGHT ON the glowing 3D orbital track, and the ▶ START pill cleanly below the app label!
      */
     private void computeOrbitTargets() {
+        boolean landscape = aspect >= 1.0f;
         float minX = 0.045f;
-        float maxX = azRailLeftNorm - 0.030f;
-        float minY = gridTopNorm + 0.018f;
-        float maxY = 0.945f;
+        float maxX = azRailLeftNorm - 0.032f;
+        float minY = gridTopNorm + 0.015f;
+        float maxY = gridBotNorm + 0.045f;
 
-        orbitCenterNormR = baseOrbNormR * 1.18f;
-        float subR = baseOrbNormR * 0.62f;
+        orbitCenterNormR = baseOrbNormR * 1.15f;
+        float subR = baseOrbNormR * 0.56f;
         float subRy = subR * aspect;
         float parentRy = orbitCenterNormR * aspect;
 
-        orbitStartNormHalfW = Math.min(0.135f, (maxX - minX) * 0.24f);
-        orbitStartNormHalfH = Math.min(0.024f, 0.052f * aspect);
+        // Generous orbital radius so 4 sub-orbs sit cleanly ON the glowing 3D ring with zero overlap!
+        float maxAvailR = (maxX - minX) * 0.5f - subR - 0.018f;
+        float distNormX = Math.min(maxAvailR, baseOrbNormR * (landscape ? 2.35f : 2.72f));
+        float distNormY = distNormX * aspect;
+        orbitRingNormR = distNormX;
 
-        // Gently pull extreme corner orbs inward enough so ▶ START + sub-orbs fit comfortably inside safe bounds
-        float safeCxMin = minX + Math.max(orbitCenterNormR, orbitStartNormHalfW) + 0.01f;
-        float safeCxMax = maxX - Math.max(orbitCenterNormR, orbitStartNormHalfW) - 0.01f;
-        float safeCyMin = minY + parentRy + 0.01f;
-        float safeCyMax = maxY - parentRy - orbitStartNormHalfH * 2.6f - 0.02f;
+        orbitStartNormHalfW = Math.min(landscape ? 0.115f : 0.145f, (maxX - minX) * 0.24f);
+        orbitStartNormHalfH = Math.min(landscape ? 0.036f : 0.025f, 0.055f * aspect);
+
+        // Pull lifted icon smoothly into a roomy central safe zone so all 4 orbiting orbs & labels have full 360° clearance!
+        float safeCxMin = minX + distNormX + subR + 0.012f;
+        float safeCxMax = maxX - distNormX - subR - 0.012f;
+        if (safeCxMin > safeCxMax) {
+            float midX = 0.5f * (minX + maxX);
+            safeCxMin = midX;
+            safeCxMax = midX;
+        }
+        float safeCyMin = minY + distNormY + subRy + 0.024f;
+        float safeCyMax = maxY - parentRy - orbitStartNormHalfH * 2.0f - (landscape ? 0.095f : 0.072f);
+        if (safeCyMin > safeCyMax) {
+            float midY = 0.5f * (minY + maxY);
+            safeCyMin = midY;
+            safeCyMax = midY;
+        }
 
         orbitCenterNormX = clamp(orbitOriginNormX, safeCxMin, safeCxMax);
         orbitCenterNormY = clamp(orbitOriginNormY, safeCyMin, safeCyMax);
 
+        // Place ▶ START cleanly below the lifted app's title label (zero label overlap!)
+        float labelGapY = landscape ? 0.078f : 0.062f;
         orbitStartNormX = clamp(orbitCenterNormX, minX + orbitStartNormHalfW + 0.005f, maxX - orbitStartNormHalfW - 0.005f);
         orbitStartNormY = clamp(
-                orbitCenterNormY + parentRy + orbitStartNormHalfH + 0.022f,
+                orbitCenterNormY + parentRy + labelGapY + orbitStartNormHalfH,
                 minY + orbitStartNormHalfH,
-                maxY - orbitStartNormHalfH - 0.005f
+                maxY - orbitStartNormHalfH
         );
 
         if (orbitSubCount == 0) return;
 
-        // Try 8 arc center angles (radians, screen coords where +Y is down, -PI/2 is straight up)
-        // Pick the arc whose sub-orbs stay 100% inside safe bounds and farthest from edges
-        float distNormX = orbitCenterNormR + subR + 0.055f;
-        float distNormY = distNormX * aspect;
-        float spreadRad = (orbitSubCount <= 2) ? 0.72f : (orbitSubCount == 3 ? 0.62f : 0.56f);
-
-        float[] candidateCenters = new float[]{
-                -1.95f, -1.18f, -1.57f, -2.55f, -0.58f, 3.14f, 0.0f, 1.57f
-        };
-
-        float bestScore = -1e9f;
-        float bestCenterAngle = -1.57f;
-        for (float centerAngle : candidateCenters) {
-            float score = 0f;
-            float startA = centerAngle - spreadRad * (orbitSubCount - 1) * 0.5f;
-            for (int i = 0; i < orbitSubCount; i++) {
-                float a = startA + i * spreadRad;
-                float sx = orbitCenterNormX + (float) Math.cos(a) * distNormX;
-                float sy = orbitCenterNormY + (float) Math.sin(a) * distNormY;
-                float mL = (sx - subR) - minX;
-                float mR = maxX - (sx + subR);
-                float mT = (sy - subRy) - minY;
-                float mB = maxY - (sy + subRy);
-                float minMargin = Math.min(Math.min(mL, mR), Math.min(mT, mB));
-                // Penalize clipping heavily, also avoid covering the START pill
-                if (minMargin < 0f) score += minMargin * 40.0f;
-                else score += Math.min(minMargin, 0.08f);
-
-                float dxS = Math.abs(sx - orbitStartNormX);
-                float dyS = Math.abs(sy - orbitStartNormY);
-                if (dxS < orbitStartNormHalfW + subR && dyS < orbitStartNormHalfH + subRy) {
-                    score -= 5.0f;
-                }
-            }
-            if (score > bestScore) {
-                bestScore = score;
-                bestCenterAngle = centerAngle;
-            }
+        // Symmetrical wide upper-horizon fan: huge horizontal & vertical breathing room for every sphere + label!
+        float[] anglesDeg;
+        if (orbitSubCount == 1) {
+            anglesDeg = new float[]{-90f};
+        } else if (orbitSubCount == 2) {
+            anglesDeg = new float[]{-128f, -52f};
+        } else if (orbitSubCount == 3) {
+            anglesDeg = new float[]{-148f, -90f, -32f};
+        } else {
+            anglesDeg = new float[]{-162f, -114f, -66f, -18f};
         }
 
-        float startA = bestCenterAngle - spreadRad * (orbitSubCount - 1) * 0.5f;
         for (int i = 0; i < orbitSubCount; i++) {
-            float a = startA + i * spreadRad;
-            float sx = orbitCenterNormX + (float) Math.cos(a) * distNormX;
-            float sy = orbitCenterNormY + (float) Math.sin(a) * distNormY;
+            double rad = Math.toRadians(anglesDeg[i]);
+            float sx = orbitCenterNormX + (float) Math.cos(rad) * distNormX;
+            float sy = orbitCenterNormY + (float) Math.sin(rad) * distNormY;
             orbitSubTargetX[i] = clamp(sx, minX + subR, maxX - subR);
             orbitSubTargetY[i] = clamp(sy, minY + subRy, maxY - subRy);
             orbitSubNormR[i] = subR;

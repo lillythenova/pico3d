@@ -78,6 +78,18 @@ class LauncherWorldTest {
                 assertTrue("Corner $cornerIdx sub $s right clip ($sx+$sr vs rail ${w.azRailLeftNorm})", sx + sr <= w.azRailLeftNorm)
                 assertTrue("Corner $cornerIdx sub $s top clip ($sy-$sry vs ${w.gridTopNorm})", sy - sry >= w.gridTopNorm)
                 assertTrue("Corner $cornerIdx sub $s bottom clip ($sy+$sry)", sy + sry <= 0.96f)
+
+                // Sub-orb must stay cleanly separated from the lifted center icon (zero swallowing behind center orb!)
+                val cDistPx = hypot((sx - w.orbitCenterNormX) * 1080f, (sy - w.orbitCenterNormY) * 2400f)
+                val cMinPx = (sr + w.orbitCenterNormR) * 1080f
+                assertTrue("Corner $cornerIdx sub $s overlaps center icon (dist=$cDistPx, min=$cMinPx)", cDistPx > cMinPx * 1.15f)
+
+                // Pairwise separation between all 4 orbiting action jewels (zero bunching!)
+                for (k in s + 1 until w.orbitSubCount) {
+                    val sDistPx = hypot((w.orbitSubNormX[k] - sx) * 1080f, (w.orbitSubNormY[k] - sy) * 2400f)
+                    val sMinPx = (sr + w.orbitSubNormR[k]) * 1080f
+                    assertTrue("Corner $cornerIdx subs $s & $k overlap (dist=$sDistPx, min=$sMinPx)", sDistPx > sMinPx * 1.15f)
+                }
             }
             // Start pill also inside viewport
             assertTrue("START pill left clip", w.orbitStartNormX - w.orbitStartNormHalfW >= 0.01f)

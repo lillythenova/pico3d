@@ -678,39 +678,43 @@ class MainActivity : ComponentActivity() {
     private fun customWallpaperFile(): File = File(filesDir, "vita_custom_wallpaper.jpg")
 
     private fun importCustomWallpaperAsync(uri: Uri) {
-        iconLoaderExecutor.execute {
-            try {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
-                var sample = 1
-                while (maxDim / sample > 1600) sample *= 2
+        if (iconLoaderExecutor.isShutdown || isFinishing || isDestroyed) return
+        try {
+            iconLoaderExecutor.execute {
+                try {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                    val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+                    var sample = 1
+                    while (maxDim / sample > 1600) sample *= 2
 
-                val opts = BitmapFactory.Options().apply {
-                    inSampleSize = sample
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                }
-                val bmp = contentResolver.openInputStream(uri)?.use {
-                    BitmapFactory.decodeStream(it, null, opts)
-                } ?: return@execute
+                    val opts = BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                    val bmp = contentResolver.openInputStream(uri)?.use {
+                        BitmapFactory.decodeStream(it, null, opts)
+                    } ?: return@execute
 
-                // Sample live 3-band environment reflection colors BEFORE handing bitmap to GL thread!
-                val env9 = sampleBitmapEnvColors(bmp)
-                // Persist compressed copy to filesDir so wallpaper survives reboots without URI grants
-                FileOutputStream(customWallpaperFile()).use { fos ->
-                    bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                    // Sample live 3-band environment reflection colors BEFORE handing bitmap to GL thread!
+                    val env9 = sampleBitmapEnvColors(bmp)
+                    // Persist compressed copy to filesDir so wallpaper survives reboots without URI grants
+                    FileOutputStream(customWallpaperFile()).use { fos ->
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                    }
+                    runOnUiThread {
+                        wallpaperModeState = LauncherPrefs.WALLPAPER_CUSTOM_PHOTO
+                        prefs.wallpaperMode = LauncherPrefs.WALLPAPER_CUSTOM_PHOTO
+                        applyWallpaperWindowMode(LauncherPrefs.WALLPAPER_CUSTOM_PHOTO)
+                        glSurfaceView?.setExternalEnvColors(env9)
+                        glSurfaceView?.setCustomWallpaperBitmap(bmp)
+                        glSurfaceView?.setWallpaperMode(LauncherPrefs.WALLPAPER_CUSTOM_PHOTO)
+                        sync3DSettingsVisuals()
+                    }
+                } catch (_: Throwable) {
                 }
-                runOnUiThread {
-                    wallpaperModeState = LauncherPrefs.WALLPAPER_CUSTOM_PHOTO
-                    prefs.wallpaperMode = LauncherPrefs.WALLPAPER_CUSTOM_PHOTO
-                    applyWallpaperWindowMode(LauncherPrefs.WALLPAPER_CUSTOM_PHOTO)
-                    glSurfaceView?.setExternalEnvColors(env9)
-                    glSurfaceView?.setCustomWallpaperBitmap(bmp)
-                    glSurfaceView?.setWallpaperMode(LauncherPrefs.WALLPAPER_CUSTOM_PHOTO)
-                    sync3DSettingsVisuals()
-                }
-            } catch (_: Throwable) {
             }
+        } catch (_: Throwable) {
         }
     }
 
@@ -807,43 +811,51 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun loadSavedCustomWallpaperAsync() {
-        iconLoaderExecutor.execute {
-            try {
-                val f = customWallpaperFile()
-                if (!f.exists()) return@execute
-                val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-                val bmp = BitmapFactory.decodeFile(f.absolutePath, opts) ?: return@execute
-                val env9 = sampleBitmapEnvColors(bmp)
-                runOnUiThread {
-                    glSurfaceView?.setExternalEnvColors(env9)
-                    glSurfaceView?.setCustomWallpaperBitmap(bmp)
+        if (iconLoaderExecutor.isShutdown || isFinishing || isDestroyed) return
+        try {
+            iconLoaderExecutor.execute {
+                try {
+                    val f = customWallpaperFile()
+                    if (!f.exists()) return@execute
+                    val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+                    val bmp = BitmapFactory.decodeFile(f.absolutePath, opts) ?: return@execute
+                    val env9 = sampleBitmapEnvColors(bmp)
+                    runOnUiThread {
+                        glSurfaceView?.setExternalEnvColors(env9)
+                        glSurfaceView?.setCustomWallpaperBitmap(bmp)
+                    }
+                } catch (_: Throwable) {
                 }
-            } catch (_: Throwable) {
             }
+        } catch (_: Throwable) {
         }
     }
 
     private fun enqueueAppIconsAsync(all: List<LauncherApp>, pinned: List<LauncherApp>) {
+        if (iconLoaderExecutor.isShutdown || isFinishing || isDestroyed) return
         val sv = glSurfaceView ?: return
         val pinnedKeys = HashSet<String>(pinned.size * 2)
         for (p in pinned) pinnedKeys.add(p.key)
 
-        iconLoaderExecutor.execute {
-            // Priority 1: ★ Home pinned favorites upload FIRST so Page 1 is crisp on Frame 1-2!
-            for (p in pinned) {
-                val drawable = appRepo.loadAppIconDrawable(p.key)
-                if (drawable != null) {
-                    sv.enqueueAppIcon(p.key, drawable, true)
+        try {
+            iconLoaderExecutor.execute {
+                // Priority 1: ★ Home pinned favorites upload FIRST so Page 1 is crisp on Frame 1-2!
+                for (p in pinned) {
+                    val drawable = appRepo.loadAppIconDrawable(p.key)
+                    if (drawable != null) {
+                        sv.enqueueAppIcon(p.key, drawable, true)
+                    }
+                }
+                // Priority 2: remaining installed apps stream progressively in the background
+                for (app in all) {
+                    if (pinnedKeys.contains(app.key)) continue
+                    val drawable = appRepo.loadAppIconDrawable(app.key)
+                    if (drawable != null) {
+                        sv.enqueueAppIcon(app.key, drawable, false)
+                    }
                 }
             }
-            // Priority 2: remaining installed apps stream progressively in the background
-            for (app in all) {
-                if (pinnedKeys.contains(app.key)) continue
-                val drawable = appRepo.loadAppIconDrawable(app.key)
-                if (drawable != null) {
-                    sv.enqueueAppIcon(app.key, drawable, false)
-                }
-            }
+        } catch (_: Throwable) {
         }
     }
 }

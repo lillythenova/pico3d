@@ -927,6 +927,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             GLES20.glClearColor(0.042f, 0.030f, 0.155f, 1.0f);
         }
 
+        boolean renderedAsAppOrbs = false;
         if (!wireframeMode) {
             GLES20.glEnable(GLES20.GL_DEPTH_TEST);
             GLES20.glDepthMask(true);
@@ -945,6 +946,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             // PASS 1: Front-to-back OPAQUE 3D App Icon Spheres (supports 1..64+ app orbs seamlessly!)
             sortBodiesFrontToBackCoherent(count);
             if (!world.isBenchmarkMode() && (launcherWorld.visibleOrbCount > 0 || launcherWorld.getTotalAppCount() > 0)) {
+                renderedAsAppOrbs = true;
                 drawAllSandboxAppOrbs(count);
             } else if (isSwarm) {
                 drawSwarmSpheresOpaque(count);
@@ -1022,7 +1024,10 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
                 SphereMesh wm = ensureWireMesh(isSwarm);
                 totalTris = vitaWaveMesh.triangleCount + count * wm.triangleCount;
             } else {
-                int sphereTris = count * (isSwarm ? swarmSphereBatch.trianglesPerSphere : heroSphereBatch.trianglesPerSphere);
+                int trisPerSphere = (isSwarm && !renderedAsAppOrbs && swarmSphereBatch != null)
+                        ? swarmSphereBatch.trianglesPerSphere
+                        : (heroSphereBatch != null ? heroSphereBatch.trianglesPerSphere : 0);
+                int sphereTris = count * trisPerSphere;
                 totalTris = vitaWaveMesh.triangleCount + 8 + sphereTris + drawnShadowQuads * 2;
             }
             int avgFps = (benchFpsSamples > 0) ? (int) (benchFpsSum / benchFpsSamples) : measuredFps;
