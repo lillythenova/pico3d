@@ -169,8 +169,8 @@ class LauncherWorldTest {
         w.onHorizontalRelease(-1.5f)
         assertFalse("Active spring motion must not report idle", w.isIdleSettled())
 
-        repeat(180) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
-        assertTrue("Launcher springs must converge to idle sleep within ~2.9s", w.isIdleSettled())
+        repeat(240) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        assertTrue("Launcher wobbly springs must still converge to idle sleep within ~3.8s", w.isIdleSettled())
         assertTrue("Horizontal swipe left must advance category", abs(w.categoryIndex - 1) == 0)
     }
 
@@ -202,7 +202,7 @@ class LauncherWorldTest {
     }
 
     @Test
-    fun shakeAndTilt_produceCalmBoundedVitaShimmer() {
+    fun shakeAndTilt_produceFunBouncyVitaWobble() {
         val w = buildWorldWithApps(10)
         repeat(60) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
         val restX = w.orbNormX[0]
@@ -211,9 +211,9 @@ class LauncherWorldTest {
         repeat(8) { w.step(0.016f, 0.65f, -0.75f, 0f, 3.0f, 1.0f) }
 
         val movedDx = abs(w.orbNormX[0] - restX)
-        assertTrue("Orbs should gently shimmer on tilt/shake (dx=$movedDx)", movedDx in 0.008f..0.045f)
+        assertTrue("Orbs should visibly wobble on tilt/shake (dx=$movedDx)", movedDx > 0.022f)
         val rotMag = abs(w.orbQuat[0]) + abs(w.orbQuat[1]) + abs(w.orbQuat[2])
-        assertTrue("Orbs should subtly rotate without chaotic spinning (rot=$rotMag)", rotMag in 0.03f..0.38f)
+        assertTrue("Orbs should rock playfully in 3D when wobbling (rot=$rotMag)", rotMag > 0.08f)
     }
 
     @Test

@@ -30,14 +30,14 @@ public final class AdaptiveSensorController implements SensorEventListener {
     }
 
     private static final float LOW_PASS_ALPHA = 0.18f;
-    private static final float IDLE_WAKE_DELTA = 1.15f;       // m/s^2 intentional tilt required to wake launcher idle
-    private static final float ACTIVE_EMIT_DELTA = 0.16f;     // suppresses hand micro-tremor so spheres settle cleanly
-    private static final float INERTIAL_ACTIVE_DEADZONE = 0.95f; // m/s^2 phone nudge threshold when awake
-    private static final float INERTIAL_IDLE_DEADZONE = 3.20f;   // m/s^2 intentional jolt required to wake idle sleep
+    private static final float IDLE_WAKE_DELTA = 0.70f;       // m/s^2 intentional tilt required to wake launcher idle
+    private static final float ACTIVE_EMIT_DELTA = 0.14f;     // responsive wobble while awake, suppresses micro-jitter
+    private static final float INERTIAL_ACTIVE_DEADZONE = 0.85f; // m/s^2 phone nudge threshold when awake
+    private static final float INERTIAL_IDLE_DEADZONE = 2.45f;   // m/s^2 intentional jolt required to wake idle sleep
     private static final float INERTIAL_WORLD_SCALE = 1.65f;     // maps m/s^2 to PhysicsWorld units/s^2
-    private static final float SHAKE_THRESHOLD = 13.5f;       // deliberate shake spike (m/s^2)
-    private static final long SHAKE_COOLDOWN_MS = 460L;
-    private static final int IDLE_BATCH_LATENCY_US = 500_000; // 500ms hardware FIFO batching -> near-zero idle CPU wakeups!
+    private static final float SHAKE_THRESHOLD = 11.4f;       // playful shake jiggle spike (m/s^2)
+    private static final long SHAKE_COOLDOWN_MS = 380L;
+    private static final int IDLE_BATCH_LATENCY_US = 400_000; // 400ms hardware FIFO batching -> ultra-low idle CPU wakeups!
 
     private final Context context;
     private final SensorManager sensorManager;

@@ -471,6 +471,8 @@ public final class LauncherWorld {
         rebuildFilteredCategory();
         if (clearingTube || closingDrawer) {
             popVisibleOrbsCascade();
+        } else {
+            wobbleAllOrbs(wrapped > categoryIndex ? -0.45f : 0.45f, 0f, 0.85f);
         }
         rebuildVisibleOrbs();
         settledTimerSec = 0f;
@@ -647,25 +649,41 @@ public final class LauncherWorld {
         return SET_NONE;
     }
 
-    /** Subtle, composed PS Vita bubble ripple on shake (smooth synchronized shimmer, zero chaotic flailing!). */
+    /** Playful bouncy jelly wobble impulse across all visible menu orbs! */
+    private void wobbleAllOrbs(float dirX, float dirY, float strength) {
+        for (int i = 0; i < ORBS_PER_PAGE; i++) {
+            float phase = (i % 4) * 0.14f;
+            float sign = ((i & 1) == 0) ? 1.0f : -0.82f;
+            slotVelX[i] = clamp(slotVelX[i] + dirX * (0.28f + phase) * strength, -0.55f, 0.55f);
+            slotVelY[i] = clamp(slotVelY[i] + dirY * (0.24f + phase) * strength, -0.48f, 0.48f);
+            slotVelZ[i] = clamp(slotVelZ[i] + (0.45f + (i % 3) * 0.22f) * strength * sign, -1.2f, 1.2f);
+            slotRotVelY[i] = clamp(slotRotVelY[i] + dirX * (5.2f + phase * 6f) * strength, -9.5f, 9.5f);
+            slotRotVelX[i] = clamp(slotRotVelX[i] - dirY * (5.2f + phase * 6f) * strength, -9.5f, 9.5f);
+            slotScaleVel[i] = clamp(slotScaleVel[i] + (1.35f * sign) * strength, -4.5f, 4.5f);
+        }
+    }
+
+    /** Super bouncy, joyful PS Vita jelly-wobble on shake (wiggles & jiggles playfully without chaotic pinballing!). */
     public void applyShakeImpulse(float dirX, float dirY, float strength) {
         if (poolActive || settingsOpen) return;
-        float s = clamp(strength * 0.45f, 0.18f, 0.85f);
+        float s = clamp(strength * 0.85f, 0.45f, 1.65f);
         float len = (float) Math.hypot(dirX, dirY);
-        float nx = (len > 1e-4f) ? (dirX / len) : 0.7f;
-        float ny = (len > 1e-4f) ? (dirY / len) : 0.4f;
+        float nx = (len > 1e-4f) ? (dirX / len) : 0.75f;
+        float ny = (len > 1e-4f) ? (dirY / len) : 0.45f;
         for (int i = 0; i < ORBS_PER_PAGE; i++) {
-            float vary = 0.88f + (i % 3) * 0.08f;
-            slotVelX[i] = clamp(slotVelX[i] + nx * 0.14f * s * vary, -0.22f, 0.22f);
-            slotVelY[i] = clamp(slotVelY[i] - ny * 0.10f * s * vary, -0.18f, 0.18f);
-            slotVelZ[i] = clamp(slotVelZ[i] + 0.28f * s * vary, -0.35f, 0.35f);
-            slotRotVelY[i] = clamp(slotRotVelY[i] + nx * 1.9f * s * vary, -2.4f, 2.4f);
-            slotRotVelX[i] = clamp(slotRotVelX[i] + ny * 1.6f * s * vary, -2.2f, 2.2f);
+            float vary = 0.82f + ((i * 29) % 7) * 0.065f;
+            float alt = ((i & 1) == 0) ? 1.0f : -1.0f;
+            slotVelX[i] = clamp(slotVelX[i] + nx * 0.36f * s * vary, -0.58f, 0.58f);
+            slotVelY[i] = clamp(slotVelY[i] - ny * 0.28f * s * vary, -0.48f, 0.48f);
+            slotVelZ[i] = clamp(slotVelZ[i] + (0.65f + (i % 3) * 0.25f) * s * alt, -1.35f, 1.35f);
+            slotRotVelY[i] = clamp(slotRotVelY[i] + nx * 5.8f * s * vary, -9.5f, 9.5f);
+            slotRotVelX[i] = clamp(slotRotVelX[i] + ny * 5.4f * s * vary, -9.5f, 9.5f);
+            slotScaleVel[i] = clamp(slotScaleVel[i] + 2.2f * s * alt, -5.0f, 5.0f);
         }
         settledTimerSec = 0f;
     }
 
-    /** Gentle finger-proximity sway when gliding across Home. */
+    /** Juicy elastic finger-proximity wobble wave so brushing across Home makes every icon jiggle & tilt! */
     public void nudgeOrbsNear(float normX, float normY, float dx, float dy) {
         if (orbitOpen || settingsOpen || poolActive) return;
         int n = Math.min(visibleOrbCount, ORBS_PER_PAGE);
@@ -673,13 +691,14 @@ public final class LauncherWorld {
             float ox = orbNormX[i] - normX;
             float oy = (orbNormY[i] - normY) / Math.max(0.35f, aspect);
             float d = (float) Math.sqrt(ox * ox + oy * oy);
-            if (d < 0.28f) {
-                float w = (1.0f - d / 0.28f);
-                slotVelX[i] = clamp(slotVelX[i] + dx * 0.85f * w, -0.18f, 0.18f);
-                slotVelY[i] = clamp(slotVelY[i] + dy * 0.85f * w, -0.15f, 0.15f);
-                slotVelZ[i] = clamp(slotVelZ[i] - 0.18f * w, -0.28f, 0.28f);
-                slotRotVelY[i] = clamp(slotRotVelY[i] + dx * 7.5f * w, -2.0f, 2.0f);
-                slotRotVelX[i] = clamp(slotRotVelX[i] - dy * 7.5f * w, -2.0f, 2.0f);
+            if (d < 0.38f) {
+                float w = (1.0f - d / 0.38f);
+                slotVelX[i] = clamp(slotVelX[i] + dx * 3.4f * w + (d > 0.005f ? (ox / d) * 0.09f * w : 0f), -0.52f, 0.52f);
+                slotVelY[i] = clamp(slotVelY[i] + dy * 3.4f * w + (d > 0.005f ? (oy / d) * 0.09f * w * aspect : 0f), -0.45f, 0.45f);
+                slotVelZ[i] = clamp(slotVelZ[i] - 0.55f * w, -1.10f, 1.10f);
+                slotRotVelY[i] = clamp(slotRotVelY[i] + dx * 30.0f * w, -9.0f, 9.0f);
+                slotRotVelX[i] = clamp(slotRotVelX[i] - dy * 30.0f * w, -9.0f, 9.0f);
+                slotScaleVel[i] = clamp(slotScaleVel[i] - (Math.abs(dx) + Math.abs(dy)) * 12.0f * w, -4.0f, 4.0f);
                 settledTimerSec = 0f;
             }
         }
@@ -729,6 +748,7 @@ public final class LauncherWorld {
             pageVisualPos = 0f;
             pageVel = 0f;
             rebuildFilteredCategory();
+            wobbleAllOrbs(-step * 0.65f, 0f, 1.0f);
             rebuildVisibleOrbs();
         }
         settledTimerSec = 0f;
@@ -824,6 +844,7 @@ public final class LauncherWorld {
             } else if (delta < -0.20f || velocityNormY > 0.60f) {
                 pageIndex = (pageIndex > 0) ? (pageIndex - 1) : 0;
             }
+            wobbleAllOrbs(0f, (velocityNormY < 0f) ? -0.55f : 0.55f, 0.90f);
             rebuildVisibleOrbs();
         }
         return false;
@@ -832,8 +853,8 @@ public final class LauncherWorld {
     public void pressOrbRipple(int appIdx) {
         int slot = findVisibleSlotForApp(appIdx);
         if (slot < 0 || slot >= ORBS_PER_PAGE) return;
-        slotScaleVel[slot] -= 3.8f;
-        slotVelZ[slot] -= 2.2f;
+        slotScaleVel[slot] -= 4.4f;
+        slotVelZ[slot] -= 2.6f;
         float cx = orbNormX[slot];
         float cy = orbNormY[slot];
         for (int i = 0; i < Math.min(visibleOrbCount, ORBS_PER_PAGE); i++) {
@@ -841,10 +862,14 @@ public final class LauncherWorld {
             float dx = orbNormX[i] - cx;
             float dy = (orbNormY[i] - cy) / Math.max(0.35f, aspect);
             float d = (float) Math.sqrt(dx * dx + dy * dy);
-            if (d > 0.01f && d < 0.45f) {
-                float push = (1.0f - d / 0.45f) * 0.45f;
+            if (d > 0.01f && d < 0.52f) {
+                float w = 1.0f - d / 0.52f;
+                float push = w * 0.52f;
                 slotVelX[i] += (dx / d) * push;
                 slotVelY[i] += (dy / d) * push * aspect;
+                slotRotVelY[i] += (dx / d) * 6.5f * w;
+                slotRotVelX[i] -= (dy / d) * 6.5f * w;
+                slotScaleVel[i] += 1.6f * w;
             }
         }
         settledTimerSec = 0f;
@@ -1340,10 +1365,10 @@ public final class LauncherWorld {
         float dt = clamp(rawDt, 0.001f, 0.033f);
         waveTimePulse += dt;
 
-        // 1. Subtle, silky PS Vita depth parallax sway (zero wild loose-jelly drift!)
-        float targetSwayX = clamp(gx * 0.026f + inertX * 0.0012f, -0.032f, 0.032f);
-        float targetSwayY = clamp((gy + 1.0f) * 0.020f + inertY * 0.0010f, -0.024f, 0.024f);
-        float swayAlpha = Math.min(1f, dt * 8.0f);
+        // 1. Lively, playful 3D tilt parallax sway
+        float targetSwayX = clamp(gx * 0.042f + inertX * 0.0028f, -0.056f, 0.056f);
+        float targetSwayY = clamp((gy + 1.0f) * 0.032f + inertY * 0.0022f, -0.044f, 0.044f);
+        float swayAlpha = Math.min(1f, dt * 10.5f);
         swayX += (targetSwayX - swayX) * swayAlpha;
         swayY += (targetSwayY - swayY) * swayAlpha;
 
@@ -1402,56 +1427,58 @@ public final class LauncherWorld {
             toastTimerSec = Math.max(0f, toastTimerSec - dt);
         }
 
-        // 4. Composed, critically-damped PS Vita 3D elastic tethers + directional scroll-bar pitching!
+        // 4. Fun, super wobbly under-damped PS Vita jelly-orb 3D springs + bouncy squash-pop!
         boolean anySlotMoving = false;
-        scrollPitchDrive *= (float) Math.exp(-dt * (scrubberActive || vertDragging ? 4.4f : 8.0f));
+        scrollPitchDrive *= (float) Math.exp(-dt * (scrubberActive || vertDragging ? 4.4f : 7.5f));
         if (Math.abs(scrollPitchDrive) < 0.002f) scrollPitchDrive = 0f;
-        float scrollDirPitch = clamp(scrollPitchDrive + tubeBallVelY * 0.36f - pageVel * 0.18f, -0.58f, 0.58f);
+        float scrollDirPitch = clamp(scrollPitchDrive + tubeBallVelY * 0.42f - pageVel * 0.24f, -0.64f, 0.64f);
 
-        float gravForceX = clamp(gx, -1.0f, 1.0f) * 1.45f + clamp(inertX, -5f, 5f) * 0.08f;
-        float gravForceY = clamp(gy + 1.0f, -1.0f, 1.0f) * 1.05f + clamp(inertY, -5f, 5f) * 0.06f;
-        boolean hasExternalAccel = Math.abs(gx) > 0.18f || Math.abs(gy + 1.0f) > 0.18f
-                || Math.abs(inertX) > 1.2f || Math.abs(inertY) > 1.2f;
+        float gravForceX = clamp(gx, -1.2f, 1.2f) * 3.8f + clamp(inertX, -8f, 8f) * 0.24f;
+        float gravForceY = clamp(gy + 1.0f, -1.2f, 1.2f) * 2.8f + clamp(inertY, -8f, 8f) * 0.18f;
+        boolean hasExternalAccel = Math.abs(gx) > 0.10f || Math.abs(gy + 1.0f) > 0.10f
+                || Math.abs(inertX) > 0.65f || Math.abs(inertY) > 0.65f;
 
         for (int i = 0; i < ORBS_PER_PAGE; i++) {
-            float k = 148.0f + (i % 3) * 12.0f;
-            float c = 16.5f + (i % 3) * 1.2f;
-            float massScale = 0.92f + (i % 4) * 0.05f;
+            // Under-damped jelly spring constants -> juicy 3-4 playful wobbles that still converge cleanly!
+            float k = 138.0f + (i % 4) * 18.0f;
+            float c = 6.8f + (i % 3) * 0.7f;
+            float massScale = 0.82f + (i % 5) * 0.09f;
 
             float fx = hasExternalAccel ? (gravForceX * massScale) : 0f;
             float fy = hasExternalAccel ? (gravForceY * massScale * aspect) : 0f;
             float ax = (fx - slotOffX[i] * k) - slotVelX[i] * c;
             float ay = (fy - slotOffY[i] * k) - slotVelY[i] * c;
-            float az = -slotOffZ[i] * 210f - slotVelZ[i] * 18f;
+            float az = -slotOffZ[i] * 175f - slotVelZ[i] * 7.8f;
 
             slotVelX[i] += ax * dt;
-            slotOffX[i] = clamp(slotOffX[i] + slotVelX[i] * dt, -0.024f, 0.024f);
+            slotOffX[i] = clamp(slotOffX[i] + slotVelX[i] * dt, -0.056f, 0.056f);
             slotVelY[i] += ay * dt;
-            slotOffY[i] = clamp(slotOffY[i] + slotVelY[i] * dt, -0.020f, 0.020f);
+            slotOffY[i] = clamp(slotOffY[i] + slotVelY[i] * dt, -0.044f, 0.044f);
             slotVelZ[i] += az * dt;
-            slotOffZ[i] = clamp(slotOffZ[i] + slotVelZ[i] * dt, -0.22f, 0.22f);
+            slotOffZ[i] = clamp(slotOffZ[i] + slotVelZ[i] * dt, -0.45f, 0.45f);
 
-            float targetRotY = clamp(gx * 0.22f + slotVelX[i] * 0.95f, -0.26f, 0.26f);
-            float targetRotX = clamp(-(gy + 1.0f) * 0.12f + slotVelY[i] * 0.95f + scrollDirPitch, -0.58f, 0.58f);
-            float rAccY = (targetRotY - slotRotY[i]) * 145f - slotRotVelY[i] * 15.0f;
-            float rAccX = (targetRotX - slotRotX[i]) * 160f - slotRotVelX[i] * 14.5f;
+            float targetRotY = clamp(gx * 0.44f + slotVelX[i] * 2.4f, -0.62f, 0.62f);
+            float targetRotX = clamp(-(gy + 1.0f) * 0.24f + slotVelY[i] * 2.4f + scrollDirPitch, -0.68f, 0.68f);
+            float rAccY = (targetRotY - slotRotY[i]) * 165f - slotRotVelY[i] * 6.4f;
+            float rAccX = (targetRotX - slotRotX[i]) * 175f - slotRotVelX[i] * 6.6f;
             slotRotVelY[i] += rAccY * dt;
-            slotRotY[i] = clamp(slotRotY[i] + slotRotVelY[i] * dt, -0.32f, 0.32f);
+            slotRotY[i] = clamp(slotRotY[i] + slotRotVelY[i] * dt, -0.74f, 0.74f);
             slotRotVelX[i] += rAccX * dt;
-            slotRotX[i] = clamp(slotRotX[i] + slotRotVelX[i] * dt, -0.60f, 0.60f);
+            slotRotX[i] = clamp(slotRotX[i] + slotRotVelX[i] * dt, -0.74f, 0.74f);
 
-            float sAcc = (1.0f - slotScale[i]) * 360f - slotScaleVel[i] * 20f;
+            // Bouncy jelly squash-and-stretch scale wobble!
+            float sAcc = (1.0f - slotScale[i]) * 310f - slotScaleVel[i] * 9.5f;
             slotScaleVel[i] += sAcc * dt;
-            slotScale[i] += slotScaleVel[i] * dt;
+            slotScale[i] = clamp(slotScale[i] + slotScaleVel[i] * dt, 0.78f, 1.24f);
 
-            if (!hasExternalAccel && Math.abs(slotOffX[i]) < 0.0005f && Math.abs(slotVelX[i]) < 0.003f) { slotOffX[i] = 0f; slotVelX[i] = 0f; }
-            if (!hasExternalAccel && Math.abs(slotOffY[i]) < 0.0005f && Math.abs(slotVelY[i]) < 0.003f) { slotOffY[i] = 0f; slotVelY[i] = 0f; }
-            if (Math.abs(slotOffZ[i]) < 0.0005f && Math.abs(slotVelZ[i]) < 0.003f) { slotOffZ[i] = 0f; slotVelZ[i] = 0f; }
-            if (Math.abs(1f - slotScale[i]) < 0.001f && Math.abs(slotScaleVel[i]) < 0.005f) { slotScale[i] = 1f; slotScaleVel[i] = 0f; }
+            if (!hasExternalAccel && Math.abs(slotOffX[i]) < 0.0006f && Math.abs(slotVelX[i]) < 0.004f) { slotOffX[i] = 0f; slotVelX[i] = 0f; }
+            if (!hasExternalAccel && Math.abs(slotOffY[i]) < 0.0006f && Math.abs(slotVelY[i]) < 0.004f) { slotOffY[i] = 0f; slotVelY[i] = 0f; }
+            if (Math.abs(slotOffZ[i]) < 0.0008f && Math.abs(slotVelZ[i]) < 0.005f) { slotOffZ[i] = 0f; slotVelZ[i] = 0f; }
+            if (Math.abs(1f - slotScale[i]) < 0.0012f && Math.abs(slotScaleVel[i]) < 0.006f) { slotScale[i] = 1f; slotScaleVel[i] = 0f; }
 
-            if (Math.abs(slotVelX[i]) > 0.004f || Math.abs(slotVelY[i]) > 0.004f
-                    || Math.abs(slotOffZ[i]) > 0.002f || Math.abs(1f - slotScale[i]) > 0.003f
-                    || Math.abs(slotRotVelX[i]) > 0.02f) {
+            if (Math.abs(slotVelX[i]) > 0.005f || Math.abs(slotVelY[i]) > 0.005f
+                    || Math.abs(slotOffZ[i]) > 0.003f || Math.abs(1f - slotScale[i]) > 0.004f
+                    || Math.abs(slotRotVelX[i]) > 0.03f || Math.abs(slotRotVelY[i]) > 0.03f) {
                 anySlotMoving = true;
             }
         }
@@ -1696,11 +1723,11 @@ public final class LauncherWorld {
             float baseX = gridLeftNorm + colFracs[i] * gridW;
             float baseY = topCenterY + rowIdxs[i] * rowStepY;
 
-            // Gentle PS Vita zero-G floating breath (calm & dignified)
-            float phase = waveTimePulse * 1.15f + i * 0.85f;
-            float floatX = (float) Math.sin(phase) * 0.0024f * (1f - dimFactor);
-            float floatY = (float) Math.cos(phase * 0.82f) * 0.0020f * (1f - dimFactor);
-            float floatZ = (float) Math.sin(phase * 0.90f + 1.1f) * 0.042f * (1f - dimFactor);
+            // Playful, lively zero-G PS Vita bubble float & continuous 3D wobble!
+            float phase = waveTimePulse * 1.95f + i * 1.05f;
+            float floatX = (float) Math.sin(phase) * 0.0058f * (1f - dimFactor);
+            float floatY = (float) Math.cos(phase * 0.86f) * 0.0042f * (1f - dimFactor);
+            float floatZ = (float) Math.sin(phase * 1.15f + 1.1f) * 0.095f * (1f - dimFactor);
 
             // Pinch-in pulls orbs gently toward upper rack cluster
             float rackX = 0.5f + (baseX - 0.5f) * 0.52f;
@@ -1765,8 +1792,8 @@ public final class LauncherWorld {
                 float pinchScale = 1.0f - 0.48f * pinchProgress;
                 orbScale[outIdx] = sScale * pinchScale * (1.0f - 0.08f * dimFactor);
                 orbAlpha[outIdx] = (1.0f - dimFactor) * edgeAlpha;
-                rxRad = slotRotX[i] + (float) Math.sin(phase * 0.8f) * 0.035f;
-                ryRad = (isPrimaryPage ? slotRotY[i] : 0f) + (float) Math.cos(phase * 0.7f) * 0.042f - clamp(catShiftX * 0.45f, -0.45f, 0.45f);
+                rxRad = slotRotX[i] + (float) Math.sin(phase * 1.05f) * 0.095f;
+                ryRad = (isPrimaryPage ? slotRotY[i] : 0f) + (float) Math.cos(phase * 0.92f) * 0.115f - clamp(catShiftX * 0.58f, -0.55f, 0.55f);
             }
             orbNormR[outIdx] = baseOrbNormR * orbScale[outIdx];
             orbTiltX[outIdx] = swayX * 14f;

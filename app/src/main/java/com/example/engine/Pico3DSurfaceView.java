@@ -665,9 +665,9 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         if (renderer.getEngineMode() == Tiny3DRenderer.MODE_SANDBOX) {
             if (!continuousActive) wakeEngine();
         } else {
-            // Only wake Launcher idle on intentional tilt (>0.18g) so resting hand tremor never breaks 0-FPS LTPO sleep!
+            // Wake smoothly on playful phone tilt (>0.10g) so 3D orbs immediately wobble & dance in your hand!
             float delta = Math.abs(gx - lastWakeGx) + Math.abs(gy - lastWakeGy);
-            if (delta > 0.18f) {
+            if (delta > 0.10f) {
                 lastWakeGx = gx;
                 lastWakeGy = gy;
                 if (!continuousActive) wakeEngine(false);
@@ -680,7 +680,7 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         if (!isResumed) return;
         if (renderer.getEngineMode() == Tiny3DRenderer.MODE_SANDBOX) {
             if (!continuousActive) wakeEngine();
-        } else if ((Math.abs(ax) + Math.abs(ay)) > 2.4f && !continuousActive) {
+        } else if ((Math.abs(ax) + Math.abs(ay)) > 1.5f && !continuousActive) {
             wakeEngine(false);
         }
     }
