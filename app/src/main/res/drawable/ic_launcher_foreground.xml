@@ -1,8 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/img_launcher_pico3d_1797114179999"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle PS Vita silk wave ribbon sweeping behind the glossy orb -->
+    <path
+        android:fillColor="#488BE8FF"
+        android:pathData="M0,62 C26,44 50,74 78,52 C92,41 100,45 108,40 L108,58 C94,65 82,72 68,78 C42,88 22,68 0,78 Z" />
+    <path
+        android:fillColor="#66C2F6FF"
+        android:pathData="M0,56 C28,39 54,67 80,47 C93,37 101,41 108,37 L108,43 C96,49 84,56 70,64 C46,77 24,57 0,65 Z" />
+    <!-- Glossy 3D PS Vita Sapphire Orb centerpiece -->
+    <path
+        android:fillColor="#22D3FF"
+        android:pathData="M54,28 A26,26 0 1,0 54,80 A26,26 0 1,0 54,28 Z" />
+    <path
+        android:fillColor="#0B5ED7"
+        android:pathData="M54,31 A23,23 0 1,0 54,77 A23,23 0 1,0 54,31 Z" />
+    <!-- Top crystal specular arc -->
+    <path
+        android:fillColor="#B8F4FF"
+        android:pathData="M37,45 C40,34 68,34 71,45 C63,40 45,40 37,45 Z" />
+    <!-- Clean minimalist Vita V glyph -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M43,43 L49,43 L54,59 L59,43 L65,43 L56.8,66 L51.2,66 Z" />
+</vector>

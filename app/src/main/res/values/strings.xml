@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">Pico3D</string>
-    <string name="hud_engine_badge">PICO3D • VITA WAVE</string>
+    <string name="app_name">Vita3D</string>
+    <string name="hud_engine_badge">VITA3D • SANDBOX</string>
     <string name="hud_bench_badge">STRESS BENCH • %1$d ORBS</string>
     <string name="status_active_fps">ACTIVE • %1$d FPS</string>
     <string name="status_idle_sleep">VITA IDLE • %1$d FPS</string>
