@@ -25,12 +25,16 @@ public final class LauncherGestureController {
         void onHaptic(boolean heavy);
     }
 
-    // Matches VitaLauncherRenderer.drawPoolHudGooeyAndLabels exactly
+    // Matches VitaLauncherRenderer.drawPoolHudGooeyAndLabels exactly (portrait defaults + landscape helpers!)
     public static final float POOL_SLIDER_X = 0.89f;
     public static final float POOL_SLIDER_CENTER_Y = 0.73f;
     public static final float POOL_SLIDER_HALF_H = 0.105f;
     public static final float POOL_SLIDER_TOP_Y = POOL_SLIDER_CENTER_Y - POOL_SLIDER_HALF_H;
     public static final float POOL_SLIDER_BOT_Y = POOL_SLIDER_CENTER_Y + POOL_SLIDER_HALF_H;
+
+    public static float getPoolSliderX(boolean landscape) { return landscape ? 0.920f : POOL_SLIDER_X; }
+    public static float getPoolSliderCenterY(boolean landscape) { return landscape ? 0.580f : POOL_SLIDER_CENTER_Y; }
+    public static float getPoolSliderHalfH(boolean landscape) { return landscape ? 0.215f : POOL_SLIDER_HALF_H; }
 
     private static final long LONG_PRESS_MS = 420L;
     private static final long POOL_RERACK_HOLD_MS = 650L;
@@ -441,8 +445,9 @@ public final class LauncherGestureController {
     }
 
     private void handlePoolDown(float normX, float normY) {
+        boolean landscape = world.aspect >= 1.0f;
         // Top-left Home exit pill tap
-        if (normX <= 0.30f && normY <= 0.115f) {
+        if (normX <= (landscape ? 0.22f : 0.30f) && normY <= (landscape ? 0.165f : 0.115f)) {
             gestureMode = MODE_NONE;
             world.exitPoolMode();
             if (listener != null) {
@@ -451,9 +456,12 @@ public final class LauncherGestureController {
             }
             return;
         }
-        if (normX >= (POOL_SLIDER_X - 0.085f)
-                && normY >= (POOL_SLIDER_TOP_Y - 0.06f)
-                && normY <= (POOL_SLIDER_BOT_Y + 0.06f)) {
+        float sx = getPoolSliderX(landscape);
+        float sy = getPoolSliderCenterY(landscape);
+        float sh = getPoolSliderHalfH(landscape);
+        if (normX >= (sx - (landscape ? 0.065f : 0.085f))
+                && normY >= (sy - sh - 0.06f)
+                && normY <= (sy + sh + 0.06f)) {
             gestureMode = MODE_POOL_SLIDER;
             updatePoolPowerFromY(normY);
             if (listener != null) listener.onHaptic(false);
@@ -464,7 +472,12 @@ public final class LauncherGestureController {
     }
 
     private void updatePoolPowerFromY(float normY) {
-        float t = (normY - POOL_SLIDER_TOP_Y) / Math.max(0.01f, POOL_SLIDER_BOT_Y - POOL_SLIDER_TOP_Y);
+        boolean landscape = world.aspect >= 1.0f;
+        float sy = getPoolSliderCenterY(landscape);
+        float sh = getPoolSliderHalfH(landscape);
+        float topY = sy - sh;
+        float botY = sy + sh;
+        float t = (normY - topY) / Math.max(0.01f, botY - topY);
         pool.setPowerPull(Math.max(0f, Math.min(1f, t)));
     }
 

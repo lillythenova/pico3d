@@ -389,14 +389,20 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
             boolean tiltEnabled,
             boolean hapticsEnabled,
             boolean poolSoundsEnabled,
+            float iconSpecular,
             boolean isDefaultHome
     ) {
         launcherWorld.settingsWallpaperMode = wallpaperMode;
         renderer.vitaLauncherRenderer.syncSettingsVisuals(
                 wallpaperMode, waveThemeLock, customWaveColorArgb, showSparkles, showHomeLabels,
-                tiltEnabled, hapticsEnabled, poolSoundsEnabled, isDefaultHome
+                tiltEnabled, hapticsEnabled, poolSoundsEnabled, iconSpecular, isDefaultHome
         );
         if (isResumed) requestRender();
+    }
+
+    public void setIconSpecular(float specular) {
+        renderer.vitaLauncherRenderer.setIconSpecular(specular);
+        renderSingleFrame();
     }
 
     public void open3DSettings() {

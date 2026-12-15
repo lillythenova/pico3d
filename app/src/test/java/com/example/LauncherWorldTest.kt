@@ -386,4 +386,79 @@ class LauncherWorldTest {
         assertEquals(10, w.visibleOrbCount)
         assertTrue("Settled Page 1 should show apps 10..19", (0 until w.visibleOrbCount).all { w.orbAppIdx[it] in 10..19 })
     }
+
+    @Test
+    fun verticalScrollNearTopBar_recessesOrbsBehindCategoryBarWithoutClipping() {
+        val w = LauncherWorld()
+        w.setViewport(1080f, 2400f, 140f, 80f)
+        val n = 20
+        val cats = IntArray(n) { 4 }
+        val letters = CharArray(n) { ('A'.code + it).toChar() }
+        val atlas = IntArray(n) { it }
+        w.setCatalog(n, cats, letters, IntArray(0), atlas)
+        w.setCategory(4)
+        repeat(90) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+
+        // Scroll upward so Row 0 orbs glide directly behind the top Category Bar (~catBarNormY)
+        w.onVerticalDrag(-0.14f)
+        w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+        var checkedBehindBar = 0
+        for (i in 0 until w.visibleOrbCount) {
+            if (w.orbNormY[i] < w.gridTopNorm) {
+                checkedBehindBar++
+                assertTrue(
+                    "Scrolling orb crossing top bar must recess in depth behind bar (ny=${w.orbNormY[i]}, z=${w.orbDepthZ[i]})",
+                    w.orbDepthZ[i] < 0.05f
+                )
+            }
+        }
+        assertTrue("Expected at least one scrolling orb passing behind top bar", checkedBehindBar > 0)
+    }
+
+    @Test
+    fun settings3DDeck_glossTileVisibleAndLandscapeLayoutHasZeroOverlap() {
+        for (landscape in booleanArrayOf(false, true)) {
+            val w = LauncherWorld()
+            if (landscape) {
+                w.setViewport(2856f, 1280f, 50f, 40f)
+            } else {
+                w.setViewport(1280f, 2856f, 140f, 80f)
+            }
+            w.openSettings()
+            for (wpMode in intArrayOf(0, 2)) {
+                w.settingsWallpaperMode = wpMode
+                assertTrue("Icon Gloss setting must be visible (land=$landscape, wp=$wpMode)",
+                    w.isSettingControlVisible(LauncherWorld.SET_ICON_GLOSS))
+
+                val glossX = w.getSettingControlCenterX(LauncherWorld.SET_ICON_GLOSS)
+                val glossY = w.getSettingControlCenterY(LauncherWorld.SET_ICON_GLOSS)
+                assertEquals("Tapping Gloss tile must hit SET_ICON_GLOSS",
+                    LauncherWorld.SET_ICON_GLOSS, w.hitTestSettingsDeck(glossX, glossY))
+
+                val panelHw = w.getSettingsPanelHalfW()
+                val panelCy = w.getSettingsPanelCenterY()
+                val panelHh = w.getSettingsPanelHalfH()
+                for (i in 0 until LauncherWorld.SET_TOTAL) {
+                    if (!w.isSettingControlVisible(i)) continue
+                    val cx = w.getSettingControlCenterX(i)
+                    val cy = w.getSettingControlCenterY(i)
+                    val hw = w.getSettingControlHalfW(i)
+                    val hh = w.getSettingControlHalfH(i)
+                    assertTrue("Control $i exceeds panel X (land=$landscape, wp=$wpMode)",
+                        cx - hw >= 0.50f - panelHw - 0.005f && cx + hw <= 0.50f + panelHw + 0.005f)
+                    assertTrue("Control $i exceeds panel Y (land=$landscape, wp=$wpMode)",
+                        cy - hh >= panelCy - panelHh - 0.005f && cy + hh <= panelCy + panelHh + 0.005f)
+                    for (j in i + 1 until LauncherWorld.SET_TOTAL) {
+                        if (!w.isSettingControlVisible(j)) continue
+                        val dx = abs(cx - w.getSettingControlCenterX(j))
+                        val dy = abs(cy - w.getSettingControlCenterY(j))
+                        val overlapX = dx < (hw + w.getSettingControlHalfW(j)) * 0.96f
+                        val overlapY = dy < (hh + w.getSettingControlHalfH(j)) * 0.96f
+                        assertFalse("Settings controls $i and $j overlap (land=$landscape, wp=$wpMode)",
+                            overlapX && overlapY)
+                    }
+                }
+            }
+        }
+    }
 }

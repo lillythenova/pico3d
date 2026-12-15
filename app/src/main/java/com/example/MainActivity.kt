@@ -22,6 +22,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import java.io.File
 import java.io.FileOutputStream
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -88,6 +89,7 @@ class MainActivity : ComponentActivity() {
     private var tiltEnabledState by mutableStateOf(true)
     private var hapticsEnabledState by mutableStateOf(true)
     private var poolSoundsEnabledState by mutableStateOf(true)
+    private var iconSpecularState by mutableFloatStateOf(0.65f)
 
     @Volatile
     private var currentAppsSnapshot: List<LauncherApp> = emptyList()
@@ -109,6 +111,7 @@ class MainActivity : ComponentActivity() {
         tiltEnabledState = prefs.tiltEnabled
         hapticsEnabledState = prefs.hapticsEnabled
         poolSoundsEnabledState = prefs.poolSoundsEnabled
+        iconSpecularState = prefs.iconSpecular
 
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -128,6 +131,7 @@ class MainActivity : ComponentActivity() {
         surfaceView.setShowHomeLabels(showHomeLabelsState)
         surfaceView.setHapticsEnabled(hapticsEnabledState)
         surfaceView.setPoolSoundsEnabled(poolSoundsEnabledState)
+        surfaceView.setIconSpecular(iconSpecularState)
         applyWallpaperWindowMode(wallpaperModeState)
         sync3DSettingsVisuals()
         if (wallpaperModeState == LauncherPrefs.WALLPAPER_CUSTOM_PHOTO) {
@@ -728,6 +732,7 @@ class MainActivity : ComponentActivity() {
             tiltEnabledState,
             hapticsEnabledState,
             poolSoundsEnabledState,
+            iconSpecularState,
             isDefaultHomeState
         )
     }
@@ -794,6 +799,17 @@ class MainActivity : ComponentActivity() {
                 poolSoundsEnabledState = !poolSoundsEnabledState
                 prefs.poolSoundsEnabled = poolSoundsEnabledState
                 sv.setPoolSoundsEnabled(poolSoundsEnabledState)
+            }
+            LauncherWorld.SET_ICON_GLOSS -> {
+                val nextGloss = when {
+                    iconSpecularState <= 0.05f -> 0.35f
+                    iconSpecularState <= 0.45f -> 0.65f
+                    iconSpecularState <= 0.80f -> 1.00f
+                    else -> 0.00f
+                }
+                iconSpecularState = nextGloss
+                prefs.iconSpecular = nextGloss
+                sv.setIconSpecular(nextGloss)
             }
             LauncherWorld.SET_DEFAULT_HOME -> {
                 appRepo.openDefaultHomeSettings()

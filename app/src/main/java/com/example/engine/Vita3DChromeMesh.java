@@ -69,14 +69,25 @@ public final class Vita3DChromeMesh {
     }
 
     public void beginFrame(float[] vpMatrix, float camX, float camY, float camZ, float[] curTheme, float[] env9) {
+        beginFrame(vpMatrix, camX, camY, camZ, curTheme, env9, false);
+    }
+
+    public void beginFrame(
+            float[] vpMatrix, float camX, float camY, float camZ,
+            float[] curTheme, float[] env9, boolean useEnvGlow
+    ) {
         chromeShader.use();
         GLES20.glUniformMatrix4fv(uVp, 1, false, vpMatrix, 0);
         GLES20.glUniform3f(uCam, camX, camY, camZ);
-        GLES20.glUniform3f(uThemeGlow,
-                curTheme[15] * 0.45f + curTheme[18] * 0.55f,
-                curTheme[16] * 0.45f + curTheme[19] * 0.55f,
-                curTheme[17] * 0.45f + curTheme[20] * 0.55f
-        );
+        if (useEnvGlow && env9 != null && env9.length >= 9) {
+            GLES20.glUniform3f(uThemeGlow, env9[3], env9[4], env9[5]);
+        } else {
+            GLES20.glUniform3f(uThemeGlow,
+                    curTheme[15] * 0.45f + curTheme[18] * 0.55f,
+                    curTheme[16] * 0.45f + curTheme[19] * 0.55f,
+                    curTheme[17] * 0.45f + curTheme[20] * 0.55f
+            );
+        }
         if (env9 != null && env9.length >= 9) {
             GLES20.glUniform3f(uEnvTop, env9[0], env9[1], env9[2]);
             GLES20.glUniform3f(uEnvMid, env9[3], env9[4], env9[5]);

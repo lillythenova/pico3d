@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.Shader;
 import android.graphics.drawable.AdaptiveIconDrawable;
@@ -232,40 +233,56 @@ public final class AppIconAtlas {
     private static PendingUpload rasterizeToVitaTile(int slot, Drawable icon) {
         Bitmap bmp = Bitmap.createBitmap(TILE_SIZE, TILE_SIZE, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bmp);
+        int fallback = defaultPaletteForSlot(slot);
+        int rimColor;
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && icon instanceof AdaptiveIconDrawable) {
             AdaptiveIconDrawable adaptive = (AdaptiveIconDrawable) icon;
-            // Adaptive icons sit on a 108dp canvas with a 72dp circular safe zone -> clean canonical 1.24x fill so the full app logo is crisp and unclipped!
-            int bgOver = Math.round(TILE_SIZE * 0.24f);
-            int fgOver = Math.round(TILE_SIZE * 0.16f);
+            // Canonical Android home-screen circle variant: 108dp adaptive art centered on 72dp circle!
+            Bitmap src = Bitmap.createBitmap(TILE_SIZE, TILE_SIZE, Bitmap.Config.ARGB_8888);
+            Canvas sc = new Canvas(src);
+            int bgOver = Math.round(TILE_SIZE * 0.25f);
+            int fgOver = Math.round(TILE_SIZE * 0.20f);
             Drawable bg = adaptive.getBackground();
             if (bg != null) {
                 bg.setBounds(-bgOver, -bgOver, TILE_SIZE + bgOver, TILE_SIZE + bgOver);
-                bg.draw(canvas);
+                bg.draw(sc);
             } else {
-                drawVitaBackdrop(canvas, defaultPaletteForSlot(slot));
+                sc.drawColor(fallback);
             }
             Drawable fg = adaptive.getForeground();
             if (fg != null) {
                 fg.setBounds(-fgOver, -fgOver, TILE_SIZE + fgOver, TILE_SIZE + fgOver);
-                fg.draw(canvas);
+                fg.draw(sc);
             }
+            rimColor = extractCircularRimColor(src, TILE_SIZE * 0.44f, fallback);
+            composeSeamlessCircleTile(canvas, src, rimColor, 1.0f);
+            src.recycle();
         } else {
-            // Legacy drawable: probe dominant color, paint clean backdrop, center icon crisply
-            Bitmap probe = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
-            Canvas pc = new Canvas(probe);
-            icon.setBounds(0, 0, 48, 48);
-            icon.draw(pc);
-            int dom = extractDominantColor(probe, defaultPaletteForSlot(slot));
-            probe.recycle();
+            // Legacy / non-adaptive icon: detect full-bleed box (e.g. Mi Fitness) vs transparent silhouette
+            Bitmap src = Bitmap.createBitmap(TILE_SIZE, TILE_SIZE, Bitmap.Config.ARGB_8888);
+            Canvas sc = new Canvas(src);
+            icon.setBounds(0, 0, TILE_SIZE, TILE_SIZE);
+            icon.draw(sc);
 
-            drawVitaBackdrop(canvas, dom);
-            int pad = Math.round(TILE_SIZE * 0.12f);
-            icon.setBounds(pad, pad, TILE_SIZE - pad, TILE_SIZE - pad);
-            icon.draw(canvas);
+            if (isFilledBoxIcon(src)) {
+                // Crop to true circle like Pixel Launcher & extend the perimeter color seamlessly all around the orb!
+                rimColor = extractCircularRimColor(src, TILE_SIZE * 0.39f, extractDominantColor(src, fallback));
+                composeSeamlessCircleTile(canvas, src, rimColor, 1.07f);
+            } else {
+                // Freeform transparent logo: pick clean solid seamless color & center crisply inside circle
+                int dom = extractDominantColor(src, fallback);
+                float lum = (0.299f * Color.red(dom) + 0.587f * Color.green(dom) + 0.114f * Color.blue(dom));
+                // Dark monochrome silhouettes (e.g. black molecule/icon) stay readable on crisp soft-white orb
+                rimColor = (lum < 58f) ? 0xFFF4F6FA : buildCleanSolidBackdrop(dom);
+                canvas.drawColor(rimColor);
+                int pad = Math.round(TILE_SIZE * 0.14f);
+                icon.setBounds(pad, pad, TILE_SIZE - pad, TILE_SIZE - pad);
+                icon.draw(canvas);
+            }
+            src.recycle();
         }
 
-        int dominant = extractDominantColor(bmp, defaultPaletteForSlot(slot));
         int[] argb = new int[TILE_SIZE * TILE_SIZE];
         bmp.getPixels(argb, 0, TILE_SIZE, 0, 0, TILE_SIZE, TILE_SIZE);
         bmp.recycle();
@@ -278,24 +295,118 @@ public final class AppIconAtlas {
             buf.put((byte) 255); // Opaque enamel orb face
         }
         buf.position(0);
-        return new PendingUpload(slot, buf, dominant);
+        return new PendingUpload(slot, buf, rimColor);
     }
 
-    private static void drawVitaBackdrop(Canvas canvas, int baseArgb) {
+    /** Clips icon art into a clean Android Home-style circle over its exact rim color for a 100% seamless 3D wrap! */
+    private static void composeSeamlessCircleTile(Canvas dst, Bitmap src, int rimColor, float zoom) {
+        dst.drawColor(rimColor);
+        float cx = TILE_SIZE * 0.5f;
+        float cy = TILE_SIZE * 0.5f;
+        float clipR = TILE_SIZE * 0.465f;
+
+        dst.save();
+        Path circle = new Path();
+        circle.addCircle(cx, cy, clipR, Path.Direction.CW);
+        dst.clipPath(circle);
+        if (Math.abs(zoom - 1.0f) > 0.005f) {
+            dst.scale(zoom, zoom, cx, cy);
+        }
+        Paint imgPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        dst.drawBitmap(src, 0f, 0f, imgPaint);
+        dst.restore();
+
+        // Ultra-subtle 2.5px feather ring at the circle edge so the transition into rimColor is 100% invisible on 3D spheres
+        int transparentRim = Color.argb(0, Color.red(rimColor), Color.green(rimColor), Color.blue(rimColor));
+        Paint feather = new Paint(Paint.ANTI_ALIAS_FLAG);
+        feather.setShader(new RadialGradient(
+                cx, cy, clipR + 1.5f,
+                new int[]{transparentRim, transparentRim, rimColor},
+                new float[]{0.0f, 0.90f, 1.0f},
+                Shader.TileMode.CLAMP
+        ));
+        dst.drawRect(0f, 0f, TILE_SIZE, TILE_SIZE, feather);
+    }
+
+    private static boolean isFilledBoxIcon(Bitmap bmp) {
+        int w = bmp.getWidth();
+        int h = bmp.getHeight();
+        int opaqueCount = 0;
+        float[] pts = new float[]{
+                0.22f, 0.22f, 0.78f, 0.22f, 0.22f, 0.78f, 0.78f, 0.78f,
+                0.50f, 0.12f, 0.50f, 0.88f, 0.12f, 0.50f, 0.88f, 0.50f
+        };
+        for (int i = 0; i < pts.length; i += 2) {
+            int px = Math.max(0, Math.min(w - 1, Math.round(pts[i] * w)));
+            int py = Math.max(0, Math.min(h - 1, Math.round(pts[i + 1] * h)));
+            if (((bmp.getPixel(px, py) >>> 24) & 0xFF) >= 180) {
+                opaqueCount++;
+            }
+        }
+        return opaqueCount >= 6;
+    }
+
+    /** Samples 48 pixels along the circular outer perimeter so the 3D orb wraps seamlessly in the exact edge color! */
+    private static int extractCircularRimColor(Bitmap bmp, float radiusPx, int fallback) {
+        int w = bmp.getWidth();
+        int h = bmp.getHeight();
+        float cx = w * 0.5f;
+        float cy = h * 0.5f;
+        int samples = 48;
+        int[] cols = new int[samples];
+        int valid = 0;
+        for (int i = 0; i < samples; i++) {
+            double ang = (2.0 * Math.PI * i) / samples;
+            int px = Math.max(0, Math.min(w - 1, Math.round(cx + (float) Math.cos(ang) * radiusPx)));
+            int py = Math.max(0, Math.min(h - 1, Math.round(cy + (float) Math.sin(ang) * radiusPx)));
+            int c = bmp.getPixel(px, py);
+            if (((c >>> 24) & 0xFF) >= 200) {
+                cols[valid++] = c;
+            }
+        }
+        if (valid < 6) return fallback;
+
+        // Pick the mode color cluster along the rim (robust against foreground strokes crossing the rim!)
+        int bestIdx = 0;
+        int bestNeighbors = -1;
+        for (int i = 0; i < valid; i++) {
+            int ri = Color.red(cols[i]), gi = Color.green(cols[i]), bi = Color.blue(cols[i]);
+            int near = 0;
+            for (int j = 0; j < valid; j++) {
+                int dr = ri - Color.red(cols[j]);
+                int dg = gi - Color.green(cols[j]);
+                int db = bi - Color.blue(cols[j]);
+                if (dr * dr + dg * dg + db * db <= 1600) {
+                    near++;
+                }
+            }
+            if (near > bestNeighbors) {
+                bestNeighbors = near;
+                bestIdx = i;
+            }
+        }
+        int mr = Color.red(cols[bestIdx]), mg = Color.green(cols[bestIdx]), mb = Color.blue(cols[bestIdx]);
+        int rSum = 0, gSum = 0, bSum = 0, n = 0;
+        for (int i = 0; i < valid; i++) {
+            int dr = mr - Color.red(cols[i]);
+            int dg = mg - Color.green(cols[i]);
+            int db = mb - Color.blue(cols[i]);
+            if (dr * dr + dg * dg + db * db <= 1600) {
+                rSum += Color.red(cols[i]);
+                gSum += Color.green(cols[i]);
+                bSum += Color.blue(cols[i]);
+                n++;
+            }
+        }
+        return (n > 0) ? Color.rgb(rSum / n, gSum / n, bSum / n) : cols[bestIdx];
+    }
+
+    private static int buildCleanSolidBackdrop(int baseArgb) {
         float[] hsv = new float[3];
         Color.colorToHSV(baseArgb, hsv);
-        hsv[1] = Math.max(0.42f, Math.min(0.88f, hsv[1]));
-        hsv[2] = Math.min(0.95f, Math.max(0.45f, hsv[2] * 1.15f));
-        int light = Color.HSVToColor(hsv);
-        hsv[2] = Math.max(0.20f, hsv[2] * 0.58f);
-        int dark = Color.HSVToColor(hsv);
-
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setShader(new RadialGradient(
-                TILE_SIZE * 0.42f, TILE_SIZE * 0.34f, TILE_SIZE * 0.72f,
-                light, dark, Shader.TileMode.CLAMP
-        ));
-        canvas.drawRect(0, 0, TILE_SIZE, TILE_SIZE, p);
+        hsv[1] = Math.min(0.82f, Math.max(0.32f, hsv[1]));
+        hsv[2] = Math.min(0.92f, Math.max(0.42f, hsv[2]));
+        return Color.HSVToColor(hsv);
     }
 
     private static int extractDominantColor(Bitmap bmp, int fallback) {

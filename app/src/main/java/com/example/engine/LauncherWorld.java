@@ -128,10 +128,11 @@ public final class LauncherWorld {
     public static final int SET_TOGGLE_TILT = 9;
     public static final int SET_TOGGLE_HAPTICS = 10;
     public static final int SET_TOGGLE_POOL_SFX = 11;
-    public static final int SET_DEFAULT_HOME = 12;
-    public static final int SET_PICK_HOME = 13;
-    public static final int SET_CLOSE = 14;
-    public static final int SET_TOTAL = 15;
+    public static final int SET_ICON_GLOSS = 12;
+    public static final int SET_DEFAULT_HOME = 13;
+    public static final int SET_PICK_HOME = 14;
+    public static final int SET_CLOSE = 15;
+    public static final int SET_TOTAL = 16;
 
     // 3D Settings Hub normalized layout geometry (cx, cy, halfW, halfH) — clean symmetric Vita hardware tiles
     public static final float[] SET_CX = new float[]{
@@ -139,16 +140,16 @@ public final class LauncherWorld {
             0.225f, 0.500f, 0.775f,         // Vita Wave (2), Phone Wall (3), Photo (4)
             0.285f, 0.680f,                 // Auto Wave (5), Wave Color Picker (6) — visible ONLY on Vita Wave!
             0.225f, 0.500f, 0.775f,         // Sparkles (7), Labels (8), Tilt (9)
-            0.300f, 0.700f,                 // Haptics (10), Pool SFX (11)
-            0.700f, 0.300f,                 // Set Home (12), Home Apps (13)
-            0.855f                          // Close (14)
+            0.225f, 0.500f, 0.775f,         // Haptics (10), Pool SFX (11), Icon Gloss (12)
+            0.700f, 0.300f,                 // Set Home (13), Home Apps (14)
+            0.855f                          // Close (15)
     };
     public static final float[] SET_CY = new float[]{
             0.312f, 0.312f,
             0.402f, 0.402f, 0.402f,
             0.488f, 0.488f,
             0.578f, 0.578f, 0.578f,
-            0.662f, 0.662f,
+            0.662f, 0.662f, 0.662f,
             0.748f, 0.748f,
             0.238f
     };
@@ -157,7 +158,7 @@ public final class LauncherWorld {
             0.120f, 0.120f, 0.120f,
             0.162f, 0.198f,
             0.120f, 0.120f, 0.120f,
-            0.178f, 0.178f,
+            0.120f, 0.120f, 0.120f,
             0.178f, 0.178f,
             0.042f
     };
@@ -166,7 +167,7 @@ public final class LauncherWorld {
             0.026f, 0.026f, 0.026f,
             0.026f, 0.026f,
             0.025f, 0.025f, 0.025f,
-            0.026f, 0.026f,
+            0.026f, 0.026f, 0.026f,
             0.027f, 0.027f,
             0.022f
     };
@@ -498,20 +499,66 @@ public final class LauncherWorld {
         return true;
     }
 
+    public float getSettingsPanelHalfW() {
+        return (aspect >= 1.0f) ? 0.380f : 0.425f;
+    }
+
     public float getSettingsHeaderY() {
+        if (aspect >= 1.0f) {
+            return (settingsWallpaperMode == 0) ? 0.212f : 0.258f;
+        }
         return (settingsWallpaperMode == 0) ? 0.238f : 0.272f;
     }
 
     public float getSettingsPanelCenterY() {
+        if (aspect >= 1.0f) {
+            return 0.538f;
+        }
         return (settingsWallpaperMode == 0) ? 0.502f : 0.494f;
     }
 
     public float getSettingsPanelHalfH() {
+        if (aspect >= 1.0f) {
+            return (settingsWallpaperMode == 0) ? 0.390f : 0.342f;
+        }
         return (settingsWallpaperMode == 0) ? 0.305f : 0.264f;
+    }
+
+    public float getSettingControlCenterX(int id) {
+        if (id < 0 || id >= SET_TOTAL) return 0.5f;
+        if (aspect < 1.0f) return SET_CX[id];
+        if (id == SET_CLOSE) return 0.832f;
+        return 0.50f + (SET_CX[id] - 0.50f) * 0.88f;
+    }
+
+    public float getSettingControlHalfW(int id) {
+        if (id < 0 || id >= SET_TOTAL) return 0.10f;
+        if (aspect < 1.0f) return SET_HW[id];
+        if (id == SET_CLOSE) return 0.028f;
+        return SET_HW[id] * 0.86f;
+    }
+
+    public float getSettingControlHalfH(int id) {
+        if (id < 0 || id >= SET_TOTAL) return 0.026f;
+        if (aspect < 1.0f) return SET_HH[id];
+        if (id == SET_CLOSE) return 0.036f;
+        return (settingsWallpaperMode == 0) ? 0.040f : 0.042f;
     }
 
     public float getSettingControlCenterY(int id) {
         if (id < 0 || id >= SET_TOTAL) return 0.5f;
+        if (aspect >= 1.0f) {
+            if (id == SET_CLOSE) return getSettingsHeaderY();
+            boolean hasWave = (settingsWallpaperMode == 0);
+            int row;
+            if (id <= SET_SANDBOX) row = 0;
+            else if (id <= SET_WP_PHOTO) row = 1;
+            else if (id <= SET_COLOR_PICKER) row = 2;
+            else if (id <= SET_TOGGLE_TILT) row = hasWave ? 3 : 2;
+            else if (id <= SET_ICON_GLOSS) row = hasWave ? 4 : 3;
+            else row = hasWave ? 5 : 4;
+            return hasWave ? (0.312f + row * 0.104f) : (0.356f + row * 0.110f);
+        }
         float base = SET_CY[id];
         if (settingsWallpaperMode == 0) return base;
         // Compact rows seamlessly when Wave Color row is hidden on Phone Wall / Photo!
@@ -522,9 +569,10 @@ public final class LauncherWorld {
     }
 
     public boolean isInsideSettingsPanel(float normX, float normY) {
+        float hw = getSettingsPanelHalfW() + 0.008f;
         float cy = getSettingsPanelCenterY();
         float hh = getSettingsPanelHalfH() + 0.010f;
-        return normX >= 0.075f && normX <= 0.925f && normY >= (cy - hh) && normY <= (cy + hh);
+        return Math.abs(normX - 0.50f) <= hw && normY >= (cy - hh) && normY <= (cy + hh);
     }
 
     /** Returns SET_NONE (-1) if no 3D button hit, or 0..SET_TOTAL-1 for a 3D button hit. */
@@ -532,9 +580,12 @@ public final class LauncherWorld {
         if (!settingsOpen) return SET_NONE;
         for (int i = 0; i < SET_TOTAL; i++) {
             if (!isSettingControlVisible(i)) continue;
+            float cx = getSettingControlCenterX(i);
             float cy = getSettingControlCenterY(i);
-            if (Math.abs(normX - SET_CX[i]) <= SET_HW[i] * 1.12f
-                    && Math.abs(normY - cy) <= SET_HH[i] * 1.32f) {
+            float hw = getSettingControlHalfW(i);
+            float hh = getSettingControlHalfH(i);
+            if (Math.abs(normX - cx) <= hw * 1.12f
+                    && Math.abs(normY - cy) <= hh * 1.32f) {
                 settingsPressedId = i;
                 settingsPressAnim = 1.0f;
                 settledTimerSec = 0f;
@@ -1613,11 +1664,19 @@ public final class LauncherWorld {
                 continue;
             }
 
-            // Gentle outer-edge fade only as an icon physically crosses past the top/bottom viewport edge
+            // Smooth top-bar clearance & outer-edge fade: scrolling orbs glide cleanly BEHIND the top Category Bar (zero slicing!)
             float edgeAlpha = 1.0f;
+            float topBarRecess = 0.0f;
             if (!isOrbitParent) {
-                if (ny < 0.06f) {
-                    edgeAlpha = clamp((ny + 0.12f) / 0.18f, 0f, 1f);
+                float topClipStart = gridTopNorm + 0.055f;
+                if (ny < topClipStart) {
+                    float tTop = clamp((topClipStart - ny) / 0.14f, 0f, 1f);
+                    topBarRecess = tTop * tTop * 0.82f;
+                }
+                float topFadeHi = gridTopNorm + 0.012f;
+                float topFadeLo = catBarNormY - 0.075f;
+                if (ny < topFadeHi) {
+                    edgeAlpha = clamp((ny - topFadeLo) / Math.max(0.05f, topFadeHi - topFadeLo), 0f, 1f);
                 } else if (ny > 0.96f) {
                     edgeAlpha = clamp((1.14f - ny) / 0.18f, 0f, 1f);
                 }
@@ -1639,7 +1698,7 @@ public final class LauncherWorld {
                 rxRad = (float) Math.sin(waveTimePulse * 1.6f) * 0.09f;
                 ryRad = (float) Math.cos(waveTimePulse * 1.2f) * 0.14f;
             } else {
-                orbDepthZ[outIdx] = 0.14f + offZ + floatZ + swipeArcDepth - 1.45f * dimFactor;
+                orbDepthZ[outIdx] = 0.14f + offZ + floatZ + swipeArcDepth - topBarRecess - 1.45f * dimFactor;
                 float pinchScale = 1.0f - 0.48f * pinchProgress;
                 orbScale[outIdx] = sScale * pinchScale * (1.0f - 0.08f * dimFactor);
                 orbAlpha[outIdx] = (1.0f - dimFactor) * edgeAlpha;
