@@ -57,12 +57,12 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     private final ScaleGestureDetector scaleDetector;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
-    // Authentic PS Vita 60Hz active / 20Hz wave idle / 0-FPS static LTPO sleep (120Hz strictly for Pool/Bench!)
-    private static final float FPS_IDLE = 20.0f;
-    private static final float FPS_STATIC_SLEEP = 1.0f;
+    // Zero-hitch pacing: keep stable 60Hz vote in Launcher so RENDERMODE_WHEN_DIRTY lets Android LTPO drop to 1Hz seamlessly!
     private static final float FPS_ACTIVE = 60.0f;
     private static final float FPS_BENCHMARK = 120.0f;
     private static final int VITA_MAX_SHORT_EDGE_PX = 900;
+    private static final long IDLE_WAVE_ACTIVE_NS = 64_000_000L;  // ~15 FPS calm PS Vita wave
+    private static final long IDLE_WAVE_DEEP_NS = 96_000_000L;    // ~10 FPS ultra-cool ambient wave after 8s idle
 
     private SandboxCallback callback;
     private LauncherCallback launcherCallback;
@@ -71,25 +71,28 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     private volatile boolean idleWaveLoopActive = false;
     private float currentSurfaceFps = 0.0f;
     private float surfaceRenderScale = 1.0f;
+    private int lastFixedW = -1, lastFixedH = -1;
     private float rawTopInsetPx = 0f, rawBottomInsetPx = 0f;
     private float lastWakeGx = 0f, lastWakeGy = -1f;
     private long lastIdleRenderNs = 0L;
+    private long idleStartedNs = 0L;
 
     private boolean isPinchingUi = false;
     private float cumulativePinchScale = 1.0f;
     private volatile boolean blockSurfaceTouches = false;
 
-    // Exact VSync-aligned Choreographer callback for ultra-cool 20Hz PS Vita idle wave (0 FPS on static wallpaper!)
+    // Exact VSync-aligned Choreographer callback for ultra-cool PS Vita idle wave (0 FPS true LTPO sleep on static wallpaper!)
     private final Choreographer.FrameCallback idleChoreographerCb = new Choreographer.FrameCallback() {
         @Override
         public void doFrame(long frameTimeNanos) {
             if (!isResumed || !idleWaveLoopActive || continuousActive) return;
             if (!renderer.needsIdleAnimation()) {
                 idleWaveLoopActive = false;
-                applySurfaceFrameRate(FPS_STATIC_SLEEP);
                 return;
             }
-            if (frameTimeNanos - lastIdleRenderNs >= 48_000_000L) {
+            long intervalNs = (frameTimeNanos - idleStartedNs > 8_000_000_000L)
+                    ? IDLE_WAVE_DEEP_NS : IDLE_WAVE_ACTIVE_NS;
+            if (frameTimeNanos - lastIdleRenderNs >= intervalNs) {
                 lastIdleRenderNs = frameTimeNanos;
                 requestRender();
             }
@@ -224,16 +227,15 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
                     @Override
                     public void onFrameRendered(boolean physicsActive, boolean benchmarkMode, EngineStats maybeStats) {
                         if (!physicsActive && !benchmarkMode && continuousActive) {
-                            // Settled: drop to 0-FPS true LTPO sleep on static wallpapers, or cool 20Hz on Vita Wave!
+                            // Settled: stop swapping buffers (0-FPS true LTPO sleep on static wallpapers, or calm Vita Wave!)
+                            // Never flap SurfaceFlinger setFrameRate here -> eliminates random 250-450ms display-mode hitches!
                             continuousActive = false;
                             setRenderMode(RENDERMODE_WHEN_DIRTY);
                             mainHandler.post(() -> {
                                 if (renderer.needsIdleAnimation()) {
-                                    applySurfaceFrameRate(FPS_IDLE);
                                     startIdleWaveLoop();
                                 } else {
                                     stopIdleWaveLoop();
-                                    applySurfaceFrameRate(FPS_STATIC_SLEEP);
                                 }
                                 if (callback != null) callback.onSleepStateChanged(true);
                                 if (launcherCallback != null) launcherCallback.onIdleStateChanged(true);
@@ -305,10 +307,18 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
             surfaceRenderScale = scale;
             int scaledW = Math.max(1, Math.round(w * scale));
             int scaledH = Math.max(1, Math.round(h * scale));
-            getHolder().setFixedSize(scaledW, scaledH);
+            if (scaledW != lastFixedW || scaledH != lastFixedH) {
+                lastFixedW = scaledW;
+                lastFixedH = scaledH;
+                getHolder().setFixedSize(scaledW, scaledH);
+            }
         } else {
             surfaceRenderScale = 1.0f;
-            getHolder().setSizeFromLayout();
+            if (lastFixedW != -1 || lastFixedH != -1) {
+                lastFixedW = -1;
+                lastFixedH = -1;
+                getHolder().setSizeFromLayout();
+            }
         }
         final float st = rawTopInsetPx * surfaceRenderScale;
         final float sb = rawBottomInsetPx * surfaceRenderScale;
@@ -318,7 +328,7 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
         super.surfaceCreated(holder);
-        applySurfaceFrameRate(continuousActive ? FPS_ACTIVE : (renderer.needsIdleAnimation() ? FPS_IDLE : FPS_STATIC_SLEEP));
+        applySurfaceFrameRate(FPS_ACTIVE);
     }
 
     private void applySurfaceFrameRate(float fps) {
@@ -345,6 +355,7 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         if (!idleWaveLoopActive) {
             idleWaveLoopActive = true;
             lastIdleRenderNs = 0L;
+            idleStartedNs = System.nanoTime();
             Choreographer.getInstance().removeFrameCallback(idleChoreographerCb);
             Choreographer.getInstance().postFrameCallback(idleChoreographerCb);
         }
@@ -619,10 +630,13 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         });
         if (isResumed) {
             stopIdleWaveLoop();
-            if (Looper.myLooper() == Looper.getMainLooper()) {
-                applySurfaceFrameRate(benchmarkMode ? FPS_BENCHMARK : FPS_ACTIVE);
-            } else {
-                mainHandler.post(() -> applySurfaceFrameRate(benchmarkMode ? FPS_BENCHMARK : FPS_ACTIVE));
+            float desiredFps = benchmarkMode ? FPS_BENCHMARK : FPS_ACTIVE;
+            if (Math.abs(currentSurfaceFps - desiredFps) > 0.5f) {
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    applySurfaceFrameRate(desiredFps);
+                } else {
+                    mainHandler.post(() -> applySurfaceFrameRate(desiredFps));
+                }
             }
             if (!continuousActive) {
                 continuousActive = true;
@@ -651,9 +665,9 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         if (renderer.getEngineMode() == Tiny3DRenderer.MODE_SANDBOX) {
             if (!continuousActive) wakeEngine();
         } else {
-            // Wake silky 120Hz whenever the user noticeably tilts the phone so 3D orbs & camera glide smoothly!
+            // Only wake Launcher idle on intentional tilt (>0.18g) so resting hand tremor never breaks 0-FPS LTPO sleep!
             float delta = Math.abs(gx - lastWakeGx) + Math.abs(gy - lastWakeGy);
-            if (delta > 0.08f) {
+            if (delta > 0.18f) {
                 lastWakeGx = gx;
                 lastWakeGy = gy;
                 if (!continuousActive) wakeEngine(false);
@@ -666,7 +680,7 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         if (!isResumed) return;
         if (renderer.getEngineMode() == Tiny3DRenderer.MODE_SANDBOX) {
             if (!continuousActive) wakeEngine();
-        } else if ((Math.abs(ax) + Math.abs(ay)) > 1.3f && !continuousActive) {
+        } else if ((Math.abs(ax) + Math.abs(ay)) > 2.4f && !continuousActive) {
             wakeEngine(false);
         }
     }

@@ -50,6 +50,7 @@ public final class LauncherGestureController {
     private static final int MODE_POOL_SLIDER = 7;
     private static final int MODE_POOL_AIM = 8;
     private static final int MODE_SETTINGS_TAP = 9;
+    private static final int MODE_POOL_PLACE_CUE = 10;
 
     private final LauncherWorld world;
     private final PoolPhysics3D pool;
@@ -68,7 +69,7 @@ public final class LauncherGestureController {
     private boolean scrubberKeepOpenDragged = false;
 
     public boolean isPoolAiming() {
-        return gestureMode == MODE_POOL_AIM || gestureMode == MODE_POOL_SLIDER;
+        return gestureMode == MODE_POOL_AIM || gestureMode == MODE_POOL_SLIDER || gestureMode == MODE_POOL_PLACE_CUE;
     }
 
     // World projection half-extents at z = 0 for Pool felt aiming
@@ -124,9 +125,8 @@ public final class LauncherGestureController {
                     listener.onHaptic(false);
                 }
             } else {
-                // Allow tapping/interacting directly with the filtered 3D honeycomb orbs OR category pills!
-                int catHit = world.hitTestCategoryBar(normX, normY);
-                if (catHit >= 0 || world.hitTestCornerOrb(normX, normY)) {
+                // Allow tapping/interacting directly with the filtered 3D honeycomb orbs OR top bar!
+                if (world.isInsideTopBar(normX, normY)) {
                     world.closeScrubber();
                     gestureMode = MODE_PENDING;
                 } else {
@@ -144,8 +144,8 @@ public final class LauncherGestureController {
         }
 
         gestureMode = MODE_PENDING;
-        // Top bar buttons & Settings orb take priority over orbs underneath (zero click-through!)
-        if (!world.hitTestCornerOrb(normX, normY) && world.hitTestCategoryBar(normX, normY) < 0) {
+        // Unified PS Vita Top Bar (Music Player + Clock + Category Tabs) takes priority over orbs underneath!
+        if (!world.isInsideTopBar(normX, normY)) {
             int hit = world.hitTestOrb(normX, normY);
             if (hit >= 0) {
                 pressedOrbAppIdx = hit;
@@ -169,6 +169,12 @@ public final class LauncherGestureController {
 
         if (gestureMode == MODE_POOL_SLIDER) {
             updatePoolPowerFromY(normY);
+            return;
+        }
+        if (gestureMode == MODE_POOL_PLACE_CUE) {
+            float wx = (normX * 2.0f - 1.0f) * poolWorldHalfW;
+            float wy = (1.0f - normY * 2.0f) * poolWorldHalfH;
+            pool.placeCueBall(wx, wy);
             return;
         }
         if (gestureMode == MODE_POOL_AIM) {
@@ -237,7 +243,8 @@ public final class LauncherGestureController {
                     listener.onHaptic(true);
                     listener.onOrbLongPress(pressedOrbAppIdx);
                 }
-            } else if (!world.hitTestCornerOrb(downX, downY) && world.hitTestCategoryBar(downX, downY) < 0) {
+            } else {
+                // Hold down on empty Home space OR PS Vita Top Bar -> opens 3D Settings Hub!
                 world.openSettings();
                 if (listener != null) {
                     listener.onHaptic(true);
@@ -264,6 +271,9 @@ public final class LauncherGestureController {
                 listener.onHaptic(pulled > 0.45f);
                 listener.onCueStrike(pulled);
             }
+            return;
+        }
+        if (mode == MODE_POOL_PLACE_CUE) {
             return;
         }
         if (mode == MODE_POOL_AIM) {
@@ -371,14 +381,6 @@ public final class LauncherGestureController {
         }
 
         if (mode == MODE_PENDING && !longPressFired) {
-            if (world.hitTestCornerOrb(normX, normY)) {
-                world.openSettings();
-                if (listener != null) {
-                    listener.onHaptic(false);
-                    listener.onOpenSettings();
-                }
-                return;
-            }
             int catHit = world.hitTestCategoryBar(normX, normY);
             if (catHit >= 0) {
                 world.setCategory(catHit);
@@ -447,12 +449,21 @@ public final class LauncherGestureController {
     private void handlePoolDown(float normX, float normY) {
         boolean landscape = world.aspect >= 1.0f;
         // Top-left Home exit pill tap
-        if (normX <= (landscape ? 0.22f : 0.30f) && normY <= (landscape ? 0.165f : 0.115f)) {
+        if (normX <= (landscape ? 0.22f : 0.28f) && normY <= (landscape ? 0.165f : 0.115f)) {
             gestureMode = MODE_NONE;
             world.exitPoolMode();
             if (listener != null) {
                 listener.onHaptic(false);
                 listener.onExitPool();
+            }
+            return;
+        }
+        // Top-right Rerack pill tap (one-tap fresh 15-ball 8-Ball rack anytime!)
+        if (normX >= (landscape ? 0.80f : 0.74f) && normY <= (landscape ? 0.165f : 0.115f)) {
+            gestureMode = MODE_NONE;
+            if (listener != null) {
+                listener.onHaptic(false);
+                listener.onPoolRerack();
             }
             return;
         }
@@ -465,10 +476,24 @@ public final class LauncherGestureController {
             gestureMode = MODE_POOL_SLIDER;
             updatePoolPowerFromY(normY);
             if (listener != null) listener.onHaptic(false);
-        } else {
-            gestureMode = MODE_POOL_AIM;
-            aimCueTowardNormalized(normX, normY);
+            return;
         }
+        // Ball-In-Hand placement: dragging directly on the cue ball moves it smoothly on the felt!
+        if (pool.ballInHand && !pool.isCueBallScratched() && pool.areAllBallsStopped()) {
+            float wx = (normX * 2.0f - 1.0f) * poolWorldHalfW;
+            float wy = (1.0f - normY * 2.0f) * poolWorldHalfH;
+            float dx = wx - pool.cueBall.x;
+            float dy = wy - pool.cueBall.y;
+            float pickR = pool.ballRadius * 2.75f;
+            if (dx * dx + dy * dy <= pickR * pickR) {
+                gestureMode = MODE_POOL_PLACE_CUE;
+                pool.placeCueBall(wx, wy);
+                if (listener != null) listener.onHaptic(false);
+                return;
+            }
+        }
+        gestureMode = MODE_POOL_AIM;
+        aimCueTowardNormalized(normX, normY);
     }
 
     private void updatePoolPowerFromY(float normY) {

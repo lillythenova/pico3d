@@ -19,9 +19,9 @@ import java.nio.FloatBuffer;
 public final class PoolTableMesh {
 
     private static final int FLOATS_PER_VERT = 10; // px, py, pz, nx, ny, nz, r, g, b, matTag
-    private static final int MAX_TABLE_TRIS = 3800;
+    private static final int MAX_TABLE_TRIS = 4000;
     private static final int MAX_CUE_TRIS = 180;
-    private static final int MAX_AIM_VERTS = 160;
+    private static final int MAX_AIM_VERTS = 240;
 
     private ShaderProgram tableShader;
     private ShaderProgram lineShader;
@@ -48,7 +48,10 @@ public final class PoolTableMesh {
 
     private final float[] aimLineScratch = new float[MAX_AIM_VERTS * 3];
     private final FloatBuffer aimLineBuf;
-    private final float[] aimGuideOut = new float[7];
+    private final float[] aimGuideOut = new float[9];
+    private int aimPrimaryVertCount = 0;
+    private int aimTangentStart = 0;
+    private int aimTangentVertCount = 0;
 
     private final float[] ballPosR = new float[ShaderProgram.VITA_ORB_BATCH_MAX * 4];
     private final float[] ballUvRect = new float[ShaderProgram.VITA_ORB_BATCH_MAX * 4];
@@ -209,7 +212,7 @@ public final class PoolTableMesh {
         addContouredHorizRail(-hw + cornerCastSpan, hw - cornerCastSpan, outBot, -hh - cushW, railH, true);
         addContouredHorizRail(-hw + cornerCastSpan, hw - cornerCastSpan, hh + cushW, outTop, railH, false);
 
-        // 5. 18 Symmetrical Inlaid Mother-of-Pearl Tournament Diamond Sights (3 per half-side, 3 per end!)
+        // 5. 18 Symmetrical Inlaid Mother-of-Pearl Tournament Diamond Sights + Satin-Nickel Brunswick Nameplates!
         float midRailX = hw + cushW + railW * 0.50f;
         float midRailY = hh + cushW + railW * 0.50f;
         float dSz = r * 0.20f;
@@ -224,6 +227,21 @@ public final class PoolTableMesh {
             addDiamond(k * hw * 0.5f, -midRailY, railH + 0.010f, dSz);
             addDiamond(k * hw * 0.5f,  midRailY, railH + 0.010f, dSz);
         }
+        // Iconic brushed-nickel tournament nameplate inlaid on outer head & foot rail bezels
+        float plateHalfW = hw * 0.22f;
+        float plateHalfH = railW * 0.17f;
+        addQuad(tableScratch,
+                -plateHalfW,  midRailY + railW * 0.20f - plateHalfH, railH + 0.011f,
+                 plateHalfW,  midRailY + railW * 0.20f - plateHalfH, railH + 0.011f,
+                 plateHalfW,  midRailY + railW * 0.20f + plateHalfH, railH + 0.011f,
+                -plateHalfW,  midRailY + railW * 0.20f + plateHalfH, railH + 0.011f,
+                0f, 0f, 1f, 0.76f, 0.79f, 0.84f, 0.76f);
+        addQuad(tableScratch,
+                -plateHalfW, -midRailY - railW * 0.20f - plateHalfH, railH + 0.011f,
+                 plateHalfW, -midRailY - railW * 0.20f - plateHalfH, railH + 0.011f,
+                 plateHalfW, -midRailY - railW * 0.20f + plateHalfH, railH + 0.011f,
+                -plateHalfW, -midRailY - railW * 0.20f + plateHalfH, railH + 0.011f,
+                0f, 0f, 1f, 0.76f, 0.79f, 0.84f, 0.76f);
 
         // 6. FLUSH-MITRED BRUNSWICK GOLD CROWN VI BRUSHED-NICKEL CASTINGS + BI-LEVEL BLACK LEATHER POCKETS!
         // Pocket order in PoolPhysics3D: 0=TL, 1=TR, 2=ML, 3=MR, 4=BL, 5=BR
@@ -379,13 +397,13 @@ public final class PoolTableMesh {
             drawCalls++;
         }
 
-        // 2. Seamless Home->Pool Ball Flight: icons fly directly from Home positions into the 3D rack!
+        // 2. Seamless Home->Pool Ball Flight: icons fly directly from Home into Aramith 15-ball 8-Ball rack!
         int bCount = 0;
         if (!pool.isCueBallScratched() && ease > 0.05f) {
             Body3D cue = pool.cueBall;
             packPoolBallMorphed(bCount++,
                     cue.x, cue.y - (1.0f - ease) * 0.9f, cue.z + (1.0f - ease) * 1.8f, cue.radius * (0.4f + 0.6f * ease),
-                    cue.qx, cue.qy, cue.qz, cue.qw, -1, 0xFFF7F5EE, 1.0f);
+                    cue.qx, cue.qy, cue.qz, cue.qw, -1, 0xFFF8F4EA, 1.0f);
         }
         int objN = pool.getObjectBallCount();
         float arcLift = (float) Math.sin(ease * Math.PI) * 0.48f;
@@ -393,36 +411,48 @@ public final class PoolTableMesh {
             if (pool.isObjectBallPotted(i)) continue;
             Body3D b = pool.getObjectBall(i);
             int slot = pool.getObjectAtlasSlot(i);
-            int rgb = (iconAtlas != null) ? iconAtlas.getDominantColorArgb(slot) : 0xFF2888FF;
+            int bNum = pool.getObjectBallNumber(i);
+            int rgb = pool.isEightBallGame
+                    ? PoolPhysics3D.getAramithColorArgb(bNum)
+                    : ((iconAtlas != null) ? iconAtlas.getDominantColorArgb(slot) : 0xFF2888FF);
+            float ballStyle = pool.isEightBallGame
+                    ? (bNum == 8 ? 3.0f : (bNum >= 9 ? 2.0f : 1.0f))
+                    : 1.0f;
             if (morphStartPosR != null && mp < 0.999f && i * 4 + 3 < morphStartPosR.length) {
                 int sp = i * 4;
                 float mx = morphStartPosR[sp]     + (b.x - morphStartPosR[sp]) * ease;
                 float my = morphStartPosR[sp + 1] + (b.y - morphStartPosR[sp + 1]) * ease;
                 float mz = morphStartPosR[sp + 2] + (b.z - morphStartPosR[sp + 2]) * ease + arcLift;
                 float mr = morphStartPosR[sp + 3] + (b.radius - morphStartPosR[sp + 3]) * ease;
-                packPoolBallMorphed(bCount++, mx, my, mz, mr, b.qx, b.qy, b.qz, b.qw, slot, rgb, 1.0f);
+                packPoolBallMorphed(bCount++, mx, my, mz, mr, b.qx, b.qy, b.qz, b.qw, slot, rgb, ballStyle);
             } else {
-                packPoolBall(bCount++, b, slot, rgb, 1.0f);
+                packPoolBall(bCount++, b, slot, rgb, ballStyle);
             }
         }
         drawCalls += launcherRenderer.drawVitaOrbBatch(
                 bCount, ballPosR, ballUvRect, ballAccentAlpha, ballQuat, 0f, 0f, true, curTheme
         );
 
-        // 3. Potted App Balls lined neatly along the sleek top rail display row (no bulky box!)
+        // 3. Potted App Balls lined neatly along the sleek top rail display row (showing Solid/Stripe/8-Ball colors!)
         int pottedN = pool.getPottedCount();
         if (pottedN > 0) {
             float r = pool.ballRadius;
             float trayY = pool.playHalfH + r * 0.82f + r * 1.72f + r * 0.92f;
             float trayZ = r * 1.38f;
-            float trayBallR = r * 0.68f;
-            float totalRowW = (pottedN - 1) * (trayBallR * 2.20f);
+            float trayBallR = r * 0.64f;
+            float stepX = Math.min(trayBallR * 2.15f, (pool.playHalfW * 2.10f) / Math.max(1, pottedN));
+            float totalRowW = (pottedN - 1) * stepX;
             float startX = -totalRowW * 0.5f;
-            float stepX = trayBallR * 2.20f;
             int pCount = 0;
             for (int i = 0; i < pottedN && pCount < ShaderProgram.VITA_ORB_BATCH_MAX; i++) {
                 int slot = pool.getPottedAtlasSlot(i);
-                int rgb = (iconAtlas != null) ? iconAtlas.getDominantColorArgb(slot) : 0xFF40C0FF;
+                int bNum = pool.getPottedBallNumber(i);
+                int rgb = pool.isEightBallGame
+                        ? PoolPhysics3D.getAramithColorArgb(bNum)
+                        : ((iconAtlas != null) ? iconAtlas.getDominantColorArgb(slot) : 0xFF40C0FF);
+                float ballStyle = pool.isEightBallGame
+                        ? (bNum == 8 ? 3.0f : (bNum >= 9 ? 2.0f : 1.0f))
+                        : 1.0f;
                 int p = pCount * 4;
                 ballPosR[p] = startX + i * stepX;
                 ballPosR[p + 1] = trayY;
@@ -434,22 +464,25 @@ public final class PoolTableMesh {
                 ballAccentAlpha[p]     = ((rgb >> 16) & 0xFF) / 255f;
                 ballAccentAlpha[p + 1] = ((rgb >> 8) & 0xFF) / 255f;
                 ballAccentAlpha[p + 2] = (rgb & 0xFF) / 255f;
-                ballAccentAlpha[p + 3] = 1.0f;
+                ballAccentAlpha[p + 3] = ballStyle;
                 ballQuat[p] = 0f; ballQuat[p + 1] = 0f; ballQuat[p + 2] = 0f; ballQuat[p + 3] = 1f;
                 pCount++;
             }
             drawCalls += launcherRenderer.drawVitaOrbBatch(
-                    pCount, ballPosR, ballUvRect, ballAccentAlpha, ballQuat, 0f, 0f, false, curTheme
+                    pCount, ballPosR, ballUvRect, ballAccentAlpha, ballQuat, 0f, 0f, true, curTheme
             );
         }
 
-        // 4. Aim guide + PERSISTENT 3D Cue Stick (NEVER vanishes after shooting! Smooth follow-through & auto-jack-up over balls!)
-        if (!pool.areAllBallsStopped() || mp < 0.99f) {
+        // 4. Pro Dual-Line Aim Guide + Contact Impact Flash + Persistent 3D Cue Stick with Real Stroke Lunge!
+        if (!pool.areAllBallsStopped() || mp < 0.99f || pool.impactFlashTimer > 0.01f || pool.ballInHand) {
             lastAimAngle = Float.NaN;
         }
         if (mp > 0.85f) {
-            if (!pool.isCueBallScratched() && pool.areAllBallsStopped()) {
+            if (!pool.isCueBallScratched() && pool.areAllBallsStopped() && pool.gameState == PoolPhysics3D.GAME_PLAYING) {
                 drawCalls += drawAimGuide(pool, vpMatrix);
+            }
+            if (pool.impactFlashTimer > 0.02f) {
+                drawCalls += drawImpactFlashRing(pool, vpMatrix);
             }
             drawCalls += draw3DCueStick(pool, chromeMesh, vpMatrix, tableVpMat, camX, camY, cameraZ, curTheme);
         }
@@ -508,7 +541,7 @@ public final class PoolTableMesh {
             float gx = aimGuideOut[5];
             float gy = aimGuideOut[6];
             boolean hitBall = aimGuideOut[2] > 0.5f;
-            float z = pool.ballRadius * 0.55f;
+            float z = pool.ballRadius * 0.58f;
 
             int v = 0;
             float ox = pool.cueBall.x;
@@ -516,34 +549,64 @@ public final class PoolTableMesh {
             float dx = gx - ox;
             float dy = gy - oy;
             float dist = (float) Math.hypot(dx, dy);
+            // 1. Primary cue-ball aim line (crisp dashes)
             if (dist > 0.02f) {
-                float dash = 0.085f;
-                float gap = 0.065f;
+                float dash = 0.075f;
+                float gap = 0.052f;
                 float step = dash + gap;
                 float ux = dx / dist;
                 float uy = dy / dist;
-                for (float t = pool.ballRadius * 1.15f; t < dist && v + 2 <= MAX_AIM_VERTS; t += step) {
+                for (float t = pool.ballRadius * 1.12f; t < dist && v + 2 <= MAX_AIM_VERTS - 70; t += step) {
                     float t1 = Math.min(dist, t + dash);
                     v = putAimVert(v, ox + ux * t, oy + uy * t, z);
                     v = putAimVert(v, ox + ux * t1, oy + uy * t1, z);
                 }
             }
 
-            float gr = pool.ballRadius * 0.96f;
-            for (int i = 0; i < 16 && v + 2 <= MAX_AIM_VERTS; i++) {
-                float a0 = (float) (i * Math.PI * 2.0 / 16.0);
-                float a1 = (float) ((i + 1) * Math.PI * 2.0 / 16.0);
+            // 2. Ghost-ball impact ring
+            float gr = pool.ballRadius * 0.98f;
+            for (int i = 0; i < 18 && v + 2 <= MAX_AIM_VERTS - 32; i++) {
+                float a0 = (float) (i * Math.PI * 2.0 / 18.0);
+                float a1 = (float) ((i + 1) * Math.PI * 2.0 / 18.0);
                 v = putAimVert(v, gx + (float) Math.cos(a0) * gr, gy + (float) Math.sin(a0) * gr, z);
                 v = putAimVert(v, gx + (float) Math.cos(a1) * gr, gy + (float) Math.sin(a1) * gr, z);
             }
 
-            float defLen = hitBall ? (pool.ballRadius * 5.2f) : (pool.ballRadius * 3.0f);
-            float startOff = hitBall ? (pool.ballRadius * 1.2f) : 0f;
-            if (v + 2 <= MAX_AIM_VERTS) {
+            // 3. Target object-ball trajectory line (bold cyan pro guide!)
+            float defLen = hitBall ? (pool.ballRadius * 6.8f) : (pool.ballRadius * 3.4f);
+            float startOff = hitBall ? (pool.ballRadius * 1.05f) : 0f;
+            if (v + 2 <= MAX_AIM_VERTS - 24) {
                 v = putAimVert(v, gx + aimGuideOut[3] * startOff, gy + aimGuideOut[4] * startOff, z);
                 v = putAimVert(v, gx + aimGuideOut[3] * (startOff + defLen), gy + aimGuideOut[4] * (startOff + defLen), z);
             }
+            aimPrimaryVertCount = v;
+
+            // 4. Cue-ball tangent deflection line + Ball-In-Hand placement halo!
+            aimTangentStart = v;
+            if (hitBall) {
+                float tx = aimGuideOut[7];
+                float ty = aimGuideOut[8];
+                float tMag = (float) Math.hypot(tx, ty);
+                if (tMag > 0.06f && v + 2 <= MAX_AIM_VERTS - 20) {
+                    float tanLen = pool.ballRadius * (1.6f + 3.8f * Math.min(1f, tMag));
+                    float ux = tx / tMag;
+                    float uy = ty / tMag;
+                    v = putAimVert(v, gx, gy, z);
+                    v = putAimVert(v, gx + ux * tanLen, gy + uy * tanLen, z);
+                }
+            }
+            if (pool.ballInHand) {
+                float hr = pool.ballRadius * 1.48f;
+                for (int i = 0; i < 16 && v + 2 <= MAX_AIM_VERTS; i++) {
+                    float a0 = (float) (i * Math.PI * 2.0 / 16.0);
+                    float a1 = (float) ((i + 1) * Math.PI * 2.0 / 16.0);
+                    v = putAimVert(v, ox + (float) Math.cos(a0) * hr, oy + (float) Math.sin(a0) * hr, z);
+                    v = putAimVert(v, ox + (float) Math.cos(a1) * hr, oy + (float) Math.sin(a1) * hr, z);
+                }
+            }
+            aimTangentVertCount = v - aimTangentStart;
             cachedAimVertCount = v;
+
             if (v > 0) {
                 aimLineBuf.position(0);
                 aimLineBuf.put(aimLineScratch, 0, v * 3).position(0);
@@ -557,18 +620,60 @@ public final class PoolTableMesh {
         boolean hitBall = aimGuideOut[2] > 0.5f;
         GLES20.glEnable(GLES20.GL_BLEND);
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
-        GLES20.glLineWidth(3.0f);
+        GLES20.glLineWidth(3.2f);
 
         lineShader.use();
         GLES20.glUniformMatrix4fv(uLineMvp, 1, false, vpMatrix, 0);
-        GLES20.glUniform4f(uLineColor, hitBall ? 0.80f : 0.92f, 0.98f, 1.0f, 0.84f);
 
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, aimLineVbo);
         GLES20.glEnableVertexAttribArray(aLinePos);
         GLES20.glVertexAttribPointer(aLinePos, 3, GLES20.GL_FLOAT, false, 0, 0);
-        GLES20.glDrawArrays(GLES20.GL_LINES, 0, cachedAimVertCount);
+        if (aimPrimaryVertCount > 0) {
+            GLES20.glUniform4f(uLineColor, hitBall ? 0.65f : 0.92f, 0.98f, 1.0f, 0.88f);
+            GLES20.glDrawArrays(GLES20.GL_LINES, 0, aimPrimaryVertCount);
+        }
+        if (aimTangentVertCount > 0) {
+            if (pool.ballInHand) {
+                GLES20.glUniform4f(uLineColor, 0.35f, 1.0f, 0.82f, 0.92f);
+            } else {
+                GLES20.glUniform4f(uLineColor, 1.0f, 0.92f, 0.62f, 0.82f);
+            }
+            GLES20.glDrawArrays(GLES20.GL_LINES, aimTangentStart, aimTangentVertCount);
+        }
         GLES20.glDisableVertexAttribArray(aLinePos);
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        return 1;
+    }
+
+    /** Crisp expanding chalk/contact burst ring when cue strikes cue-ball or balls clack hard! */
+    private int drawImpactFlashRing(PoolPhysics3D pool, float[] vpMatrix) {
+        float t = 1.0f - pool.impactFlashTimer; // 0 -> 1
+        float rad = pool.ballRadius * (0.45f + t * 2.15f);
+        float z = pool.ballRadius * 0.92f;
+        int segs = 16;
+        int v = 0;
+        for (int i = 0; i < segs; i++) {
+            float a0 = (float) (i * Math.PI * 2.0 / segs);
+            float a1 = (float) ((i + 1) * Math.PI * 2.0 / segs);
+            v = putAimVert(v, pool.impactX + (float) Math.cos(a0) * rad, pool.impactY + (float) Math.sin(a0) * rad, z);
+            v = putAimVert(v, pool.impactX + (float) Math.cos(a1) * rad, pool.impactY + (float) Math.sin(a1) * rad, z);
+        }
+        aimLineBuf.position(0);
+        aimLineBuf.put(aimLineScratch, 0, v * 3).position(0);
+        GLES20.glEnable(GLES20.GL_BLEND);
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE);
+        GLES20.glLineWidth(3.5f);
+        lineShader.use();
+        GLES20.glUniformMatrix4fv(uLineMvp, 1, false, vpMatrix, 0);
+        GLES20.glUniform4f(uLineColor, 0.85f, 0.96f, 1.0f, pool.impactFlashTimer * 0.85f);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, aimLineVbo);
+        GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, 0, v * 3 * 4, aimLineBuf);
+        GLES20.glEnableVertexAttribArray(aLinePos);
+        GLES20.glVertexAttribPointer(aLinePos, 3, GLES20.GL_FLOAT, false, 0, 0);
+        GLES20.glDrawArrays(GLES20.GL_LINES, 0, v);
+        GLES20.glDisableVertexAttribArray(aLinePos);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
         return 1;
     }
 
@@ -597,20 +702,36 @@ public final class PoolTableMesh {
         float ax = lastCueAnchorX;
         float ay = lastCueAnchorY;
 
-        boolean readyToShoot = !pool.isCueBallScratched() && pool.areAllBallsStopped();
+        boolean readyToShoot = !pool.isCueBallScratched() && pool.areAllBallsStopped()
+                && pool.gameState == PoolPhysics3D.GAME_PLAYING;
         float targetStandOff;
-        if (readyToShoot) {
-            targetStandOff = Math.max(r * 0.95f, r * 1.40f + pool.powerPull * (r * 5.2f) - pool.cueStrikeAnim * (r * 0.92f));
-        } else if (pool.cueStrikeAnim > 0.12f) {
-            targetStandOff = r * 0.95f;
-        } else {
-            // Stay smoothly visible in a clean elevated resting follow-through stance while balls roll!
-            targetStandOff = r * 3.35f;
-        }
-        if (pool.powerPull > 0.01f || pool.cueStrikeAnim > 0.12f) {
+        if (pool.cueStrikeAnim > 0.02f) {
+            // Pro accelerating forward lunge + crisp follow-through past the cue ball!
+            float pullDist = r * (1.35f + pool.lastShotPower * 5.6f);
+            float followDist = -r * (0.25f + pool.lastShotPower * 1.15f);
+            if (pool.cueStrikeAnim > 0.72f) {
+                // Fast forward strike acceleration (1.0 -> 0.72)
+                float u = (1.0f - pool.cueStrikeAnim) / 0.28f;
+                float accel = u * u;
+                targetStandOff = pullDist + (followDist - pullDist) * accel;
+            } else {
+                // Smooth damped follow-through recovery back to elevated resting stance (0.72 -> 0.0)
+                float u = 1.0f - (pool.cueStrikeAnim / 0.72f);
+                float easeBack = 1.0f - (1.0f - u) * (1.0f - u);
+                targetStandOff = followDist + (r * 3.15f - followDist) * easeBack;
+            }
             cueVisualStandOff = targetStandOff;
+        } else if (readyToShoot) {
+            targetStandOff = r * 1.35f + pool.powerPull * (r * 5.6f);
+            if (pool.powerPull > 0.01f) {
+                cueVisualStandOff = targetStandOff;
+            } else {
+                cueVisualStandOff += (targetStandOff - cueVisualStandOff) * 0.26f;
+            }
         } else {
-            cueVisualStandOff += (targetStandOff - cueVisualStandOff) * 0.24f;
+            // Stay smoothly visible in a clean elevated resting stance while balls roll!
+            targetStandOff = r * 3.15f;
+            cueVisualStandOff += (targetStandOff - cueVisualStandOff) * 0.20f;
         }
 
         // Dynamic pro bridge jack-up: automatically elevates cue shaft over any obstructing ball behind cue ball!

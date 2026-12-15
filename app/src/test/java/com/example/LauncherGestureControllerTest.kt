@@ -91,13 +91,13 @@ class LauncherGestureControllerTest {
     }
 
     @Test
-    fun tapOutsideOpenOrbit_closesOrbit_andTapOnStartLaunchesParent() {
+    fun tapOutsideOpenOrbit_closesOrbit_andTapOnCenterIconLaunchesParent() {
         world.openOrbit(world.orbAppIdx[1], true, 4)
         repeat(60) { world.step(1f / 60f, 0f, -1f, 0f, 0f, 0f) }
         val parent = world.orbitParentAppIdx
 
-        ctl.onDown(world.orbitStartNormX, world.orbitStartNormY, 0L)
-        ctl.onUp(world.orbitStartNormX, world.orbitStartNormY, 60L)
+        ctl.onDown(world.orbitCenterNormX, world.orbitCenterNormY, 0L)
+        ctl.onUp(world.orbitCenterNormX, world.orbitCenterNormY, 60L)
         assertEquals(listOf(parent), listener.launches)
 
         world.openOrbit(parent, true, 4)
@@ -138,15 +138,18 @@ class LauncherGestureControllerTest {
     }
 
     @Test
-    fun tapCategoryPill_switchesCategory_andCornerOrbOpensSettings() {
+    fun tapCategoryPill_switchesCategory_andHoldDownOpensSettings() {
         val centers = world.getCategoryPillCentersX().clone()
         ctl.onDown(centers[3], world.catBarNormY, 0L)
         ctl.onUp(centers[3], world.catBarNormY, 50L)
         assertEquals(3, world.categoryIndex)
 
-        ctl.onDown(world.cornerOrbNormX, world.cornerOrbNormY, 100L)
-        ctl.onUp(world.cornerOrbNormX, world.cornerOrbNormY, 150L)
+        // Hold down on empty Home space (>= 420ms) -> opens 3D Settings!
+        ctl.onDown(0.50f, 0.90f, 200L)
+        ctl.onFrame(660L)
+        ctl.onUp(0.50f, 0.90f, 700L)
         assertEquals(1, listener.settingsOpened)
+        assertTrue("Hold-down on empty space must open 3D Settings", world.settingsOpen)
     }
 
     @Test
@@ -195,8 +198,8 @@ class LauncherGestureControllerTest {
     }
 
     @Test
-    fun scrubberKeepOpenFan_scrollsDenseListOnDrag() {
-        // Populate 14 apps starting with 'S'
+    fun multiPageLetterFilter_allowsVerticalScrollingOnMain3DGrid() {
+        // Populate 14 apps starting with 'S' (2 pages!)
         val n = 14
         val cats = IntArray(n) { 2 }
         val letters = CharArray(n) { 'S' }
@@ -204,41 +207,67 @@ class LauncherGestureControllerTest {
         val slots = IntArray(n) { it }
         world.setCatalog(n, cats, letters, pinned, slots)
 
-        val sY = world.getAzTickNormY(18) // 'S' (star-free A=0..Z=25)
-        // Tap & lift on 'S' on the rail -> keeps scrollable 3D fan open
+        val sY = world.getAzTickNormY(0) // Only 'S' exists on dynamic bar!
         ctl.onDown(world.azRailCenterNormX, sY, 0L)
         ctl.onUp(world.azRailCenterNormX, sY, 50L)
-        assertTrue("Fan should stay open after lifting on rail", world.scrubberKeepOpen)
-        assertEquals(0, world.scrubberFanScrollOffset)
+        assertTrue("Glass tube filter should stay active on 'S'", world.tubeFilterActive)
+        assertEquals("14 'S' apps must span 2 pages in the 3D grid", 2, world.pageCount)
+        assertEquals(0, world.pageIndex)
 
-        // Drag up inside fan area to scroll down through dense list
-        ctl.onDown(0.55f, 0.60f, 100L)
-        ctl.onMove(0.55f, 0.42f, 160L)
-        ctl.onUp(0.55f, 0.42f, 200L)
-        assertTrue("Kept-open fan should scroll on vertical drag (offset=${world.scrubberFanScrollOffset})", world.scrubberFanScrollOffset > 0)
-        assertTrue("Fan should stay open after scrolling", world.scrubberKeepOpen)
+        // Swipe up on the main 3D grid -> flips smoothly to Page 2 of 'S'!
+        ctl.onDown(0.50f, 0.70f, 100L)
+        var y = 0.70f
+        var t = 100L
+        while (y > 0.32f) {
+            y -= 0.04f
+            t += 16L
+            ctl.onMove(0.50f, y, t)
+        }
+        ctl.onUp(0.50f, y, t + 16L)
+        assertEquals("Vertical swipe on filtered 'S' grid must advance to Page 2", 1, world.pageIndex)
     }
 
     @Test
-    fun settings3DDeck_opensHits3DCapsuleAndClosesOutside() {
-        ctl.onDown(world.cornerOrbNormX, world.cornerOrbNormY, 0L)
-        ctl.onUp(world.cornerOrbNormX, world.cornerOrbNormY, 40L)
-        assertTrue("3D Settings Deck should open on corner orb tap", world.settingsOpen)
+    fun settings3DDeck_opensByHoldDown_hits3DCapsuleAndClosesOutside() {
+        ctl.onDown(0.50f, 0.90f, 0L)
+        ctl.onFrame(460L)
+        ctl.onUp(0.50f, 0.90f, 500L)
+        assertTrue("3D Settings Deck should open on hold-down", world.settingsOpen)
 
         val px = LauncherWorld.SET_CX[LauncherWorld.SET_POOL]
         val py = LauncherWorld.SET_CY[LauncherWorld.SET_POOL]
-        ctl.onDown(px, py, 100L)
-        ctl.onUp(px, py, 140L)
+        ctl.onDown(px, py, 600L)
+        ctl.onUp(px, py, 640L)
         assertEquals(listOf(LauncherWorld.SET_POOL), listener.settingsActions)
 
         // Tapping gap INSIDE settings panel must consume touch (not close or click background!)
-        ctl.onDown(0.50f, 0.355f, 160L)
-        ctl.onUp(0.50f, 0.355f, 180L)
+        ctl.onDown(0.50f, 0.355f, 660L)
+        ctl.onUp(0.50f, 0.355f, 680L)
         assertTrue("Tapping inside Settings panel gap must not dismiss or click through", world.settingsOpen)
 
-        ctl.onDown(0.02f, 0.96f, 200L)
-        ctl.onUp(0.02f, 0.96f, 240L)
+        ctl.onDown(0.02f, 0.96f, 700L)
+        ctl.onUp(0.02f, 0.96f, 740L)
         assertFalse("Tapping outside 3D Settings Deck must close it", world.settingsOpen)
+    }
+
+    @Test
+    fun poolRerackPill_triggersRerack_andBallInHandDragsCueBall() {
+        world.poolActive = true
+        pool.rackEightBall(intArrayOf(0, 1, 2), 3, 0.9f, 1.8f)
+        // Tap top-right Rack pill
+        ctl.onDown(0.86f, 0.07f, 0L)
+        ctl.onUp(0.86f, 0.07f, 40L)
+        assertEquals(1, listener.reracks)
+
+        // Activate Ball-In-Hand and drag cue ball slightly right
+        pool.ballInHand = true
+        val cue = pool.cueBall
+        val nx0 = (cue.x / 1.2f + 1f) * 0.5f
+        val ny0 = (1f - cue.y / 2.6f) * 0.5f
+        ctl.onDown(nx0, ny0, 100L)
+        ctl.onMove(nx0 + 0.10f, ny0, 140L)
+        ctl.onUp(nx0 + 0.10f, ny0, 180L)
+        assertTrue("Ball-In-Hand drag must move cue ball horizontally (x=${pool.cueBall.x})", pool.cueBall.x > 0.10f)
     }
 
     @Test

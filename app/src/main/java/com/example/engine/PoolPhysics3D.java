@@ -13,9 +13,47 @@ package com.example.engine;
  */
 public final class PoolPhysics3D {
 
-    public static final int MAX_OBJECT_BALLS = 10;
+    public static final int MAX_OBJECT_BALLS = 15;
     public static final int POCKET_COUNT = 6;
     private static final int SUBSTEPS = 8;
+
+    // 8-Ball group & match states
+    public static final int GROUP_OPEN = 0;
+    public static final int GROUP_SOLIDS = 1;
+    public static final int GROUP_STRIPES = 2;
+
+    public static final int GAME_PLAYING = 0;
+    public static final int GAME_WON = 1;
+    public static final int GAME_LOST_8BALL = 2;
+
+    // Regulation WPA 8-Ball 15-ball triangle: 8-ball dead center (row 3), Solid & Stripe in back corners!
+    private static final int[] EIGHT_BALL_RACK_NUMBERS = new int[]{
+            1,
+            9, 2,
+            10, 8, 3,
+            11, 4, 12, 5,
+            6, 13, 14, 7, 15
+    };
+
+    // Authentic Aramith Pro-Cup tournament ball colors indexed by ball number [0..15]
+    public static final int[] ARAMITH_COLORS = new int[]{
+            0xFFF8F4EA, // 0: Cue ball (warm phenolic ivory)
+            0xFFE8B91C, // 1: Yellow solid
+            0xFF1858CC, // 2: Royal blue solid
+            0xFFD82428, // 3: Crimson red solid
+            0xFF6B2AA8, // 4: Purple solid
+            0xFFEB6616, // 5: Orange solid
+            0xFF127C3C, // 6: Forest green solid
+            0xFF8C1A24, // 7: Burgundy solid
+            0xFF12151C, // 8: Obsidian 8-Ball
+            0xFFE8B91C, // 9: Yellow stripe
+            0xFF1858CC, // 10: Blue stripe
+            0xFFD82428, // 11: Red stripe
+            0xFF6B2AA8, // 12: Purple stripe
+            0xFFEB6616, // 13: Orange stripe
+            0xFF127C3C, // 14: Green stripe
+            0xFF8C1A24  // 15: Burgundy stripe
+    };
 
     // Real pool ball radius (57.15 mm ball). Gravity is scaled into table units so slide/roll
     // distances match a real table regardless of on-screen size.
@@ -45,18 +83,40 @@ public final class PoolPhysics3D {
     private final Body3D[] objectBalls = new Body3D[MAX_OBJECT_BALLS];
     private final int[] objectAtlasSlot = new int[MAX_OBJECT_BALLS];
     private final int[] objectAppIdx = new int[MAX_OBJECT_BALLS];
+    private final int[] objectBallNumber = new int[MAX_OBJECT_BALLS];
     private final boolean[] objectPotted = new boolean[MAX_OBJECT_BALLS];
     private int objectBallCount = 0;
 
     private final int[] pottedAtlasSlots = new int[MAX_OBJECT_BALLS];
+    private final int[] pottedBallNumbers = new int[MAX_OBJECT_BALLS];
     private int pottedCount = 0;
     private int shots = 0;
     private boolean cueScratched = false;
 
-    // Cue stick aiming & power pull state
+    // Real 8-Ball match rules & state
+    public boolean isEightBallGame = false;
+    public int playerGroup = GROUP_OPEN;
+    public int gameState = GAME_PLAYING;
+    public boolean ballInHand = false;
+    public String statusBanner = "BREAK";
+
+    // Per-shot foul & group tracking
+    private boolean shotActive = false;
+    private boolean shotWasBreak = false;
+    private int shotFirstHitNum = 0;
+    private int shotPottedSolids = 0;
+    private int shotPottedStripes = 0;
+    private boolean shotPotted8 = false;
+    private boolean shotScratched = false;
+
+    // Cue stick aiming, pro lunge stroke & contact impact flash
     public float cueAngle = (float) (Math.PI * 0.5);
     public float powerPull = 0.0f;
+    public float lastShotPower = 0.0f;
     public float cueStrikeAnim = 0.0f;
+    public float impactFlashTimer = 0.0f;
+    public float impactX = 0.0f;
+    public float impactY = 0.0f;
 
     // Per-frame audio & haptic telemetry (reset each step)
     public float frameClackSpeed = 0f;
@@ -69,19 +129,20 @@ public final class PoolPhysics3D {
         for (int i = 0; i < MAX_OBJECT_BALLS; i++) {
             objectBalls[i] = new Body3D(0f, 0f, ballRadius, ballRadius, 0);
         }
-        configureGeometry(1.0f, 1.85f);
+        configureGeometry(1.0f, 1.85f, false);
     }
 
-    private void configureGeometry(float halfW, float halfH) {
+    private void configureGeometry(float halfW, float halfH, boolean fifteenBallRack) {
         playHalfW = Math.max(0.55f, halfW);
         playHalfH = Math.max(0.95f, halfH);
-        ballRadius = Math.max(0.065f, Math.min(0.145f, playHalfW * 0.112f));
+        float radiusFrac = fifteenBallRack ? 0.095f : 0.112f;
+        ballRadius = Math.max(0.055f, Math.min(0.145f, playHalfW * radiusFrac));
         headSpotX = 0.0f;
         headSpotY = -playHalfH * 0.52f;
         gravity = 9.81f * (ballRadius / REAL_BALL_RADIUS_M);
 
-        float cornerR = ballRadius * 2.15f;
-        float sideR = ballRadius * 1.90f;
+        float cornerR = ballRadius * 2.18f;
+        float sideR = ballRadius * 1.92f;
         // 0: top-left, 1: top-right, 2: mid-left, 3: mid-right, 4: bot-left, 5: bot-right
         pocketX[0] = -playHalfW; pocketY[0] =  playHalfH; pocketRadius[0] = cornerR;
         pocketX[1] =  playHalfW; pocketY[1] =  playHalfH; pocketRadius[1] = cornerR;
@@ -91,28 +152,59 @@ public final class PoolPhysics3D {
         pocketX[5] =  playHalfW; pocketY[5] = -playHalfH; pocketRadius[5] = cornerR;
     }
 
+    /** Racks a full 15-ball regulation WPA 8-Ball triangle (7 Solids, 8-Ball center, 7 Stripes) with app icons! */
+    public void rackEightBall(int[] atlasSlots, int count, float halfW, float halfH) {
+        int[] expanded = new int[MAX_OBJECT_BALLS];
+        for (int i = 0; i < MAX_OBJECT_BALLS; i++) {
+            expanded[i] = (atlasSlots != null && count > 0) ? atlasSlots[i % count] : -1;
+        }
+        rackFromAppsInternal(expanded, null, MAX_OBJECT_BALLS, halfW, halfH, true);
+    }
+
     public void rackFromApps(int[] atlasSlots, int count, float halfW, float halfH) {
         rackFromApps(atlasSlots, null, count, halfW, halfH);
     }
 
     public void rackFromApps(int[] atlasSlots, int[] appIndices, int count, float halfW, float halfH) {
-        configureGeometry(halfW, halfH);
+        rackFromAppsInternal(atlasSlots, appIndices, count, halfW, halfH, count >= MAX_OBJECT_BALLS);
+    }
+
+    private void rackFromAppsInternal(
+            int[] atlasSlots, int[] appIndices, int count, float halfW, float halfH, boolean eightBall
+    ) {
+        boolean fifteen = eightBall || count > 10;
+        configureGeometry(halfW, halfH, fifteen);
         objectBallCount = Math.max(0, Math.min(MAX_OBJECT_BALLS, count));
+        isEightBallGame = eightBall;
+        playerGroup = GROUP_OPEN;
+        gameState = GAME_PLAYING;
+        ballInHand = false;
+        statusBanner = "BREAK";
+        shotActive = false;
+        shotWasBreak = false;
+        shotFirstHitNum = 0;
+        shotPottedSolids = 0;
+        shotPottedStripes = 0;
+        shotPotted8 = false;
+        shotScratched = false;
+
         pottedCount = 0;
         shots = 0;
         cueScratched = false;
         powerPull = 0f;
+        lastShotPower = 0f;
         cueStrikeAnim = 0f;
+        impactFlashTimer = 0f;
         cueAngle = (float) (Math.PI * 0.5);
 
         resetBall(cueBall, headSpotX, headSpotY, ballRadius);
 
-        // Classic 4-row tight triangle rack (1 + 2 + 3 + 4 = 10 balls) centered on foot spot
-        float apexY = playHalfH * 0.28f;
-        float dx = ballRadius * 2.06f;
-        float dy = ballRadius * 1.79f; // sqrt(3) * r * 1.03
+        // Tight 5-row tournament triangle (1 + 2 + 3 + 4 + 5 = 15 balls) centered on foot spot!
+        float apexY = playHalfH * (fifteen ? 0.24f : 0.28f);
+        float dx = ballRadius * 2.04f;
+        float dy = ballRadius * 1.775f; // sqrt(3) * r * 1.025
         int idx = 0;
-        for (int row = 0; row < 4 && idx < objectBallCount; row++) {
+        for (int row = 0; row < 5 && idx < objectBallCount; row++) {
             int inRow = Math.min(row + 1, objectBallCount - idx);
             float startX = -(inRow - 1) * 0.5f * dx;
             float rowY = apexY + row * dy;
@@ -121,6 +213,7 @@ public final class PoolPhysics3D {
                 resetBall(objectBalls[idx], bx, rowY, ballRadius);
                 objectAtlasSlot[idx] = (atlasSlots != null && idx < atlasSlots.length) ? atlasSlots[idx] : idx;
                 objectAppIdx[idx] = (appIndices != null && idx < appIndices.length) ? appIndices[idx] : idx;
+                objectBallNumber[idx] = EIGHT_BALL_RACK_NUMBERS[idx % EIGHT_BALL_RACK_NUMBERS.length];
                 objectPotted[idx] = false;
                 idx++;
             }
@@ -146,12 +239,62 @@ public final class PoolPhysics3D {
     public Body3D getObjectBall(int i) { return objectBalls[i]; }
     public int getObjectAtlasSlot(int i) { return objectAtlasSlot[i]; }
     public int getObjectAppIdx(int i) { return objectAppIdx[i]; }
+    public int getObjectBallNumber(int i) { return (i >= 0 && i < objectBallCount) ? objectBallNumber[i] : 1; }
+    public boolean isObjectBallStripe(int i) { int n = getObjectBallNumber(i); return n >= 9 && n <= 15; }
+    public boolean isObjectBallEight(int i) { return getObjectBallNumber(i) == 8; }
+    public static int getAramithColorArgb(int ballNum) {
+        return (ballNum >= 0 && ballNum < ARAMITH_COLORS.length) ? ARAMITH_COLORS[ballNum] : 0xFF2888FF;
+    }
     public boolean isObjectBallPotted(int i) { return i >= 0 && i < objectBallCount && objectPotted[i]; }
     public boolean isCueBallScratched() { return cueScratched; }
     public int getShots() { return shots; }
     public int getPottedCount() { return pottedCount; }
     public int getPottedAtlasSlot(int i) { return (i >= 0 && i < pottedCount) ? pottedAtlasSlots[i] : 0; }
-    public boolean isCleared() { return objectBallCount > 0 && pottedCount >= objectBallCount; }
+    public int getPottedBallNumber(int i) { return (i >= 0 && i < pottedCount) ? pottedBallNumbers[i] : 1; }
+    public boolean isCleared() {
+        if (isEightBallGame) {
+            return gameState == GAME_WON || gameState == GAME_LOST_8BALL;
+        }
+        return objectBallCount > 0 && pottedCount >= objectBallCount;
+    }
+
+    public int getRemainingInGroup(int group) {
+        int rem = 0;
+        for (int i = 0; i < objectBallCount; i++) {
+            if (objectPotted[i]) continue;
+            int num = objectBallNumber[i];
+            if (group == GROUP_SOLIDS && num >= 1 && num <= 7) rem++;
+            else if (group == GROUP_STRIPES && num >= 9 && num <= 15) rem++;
+        }
+        return rem;
+    }
+
+    /** Places cue ball safely anywhere on the felt during Ball-In-Hand (clamps inside cushions & clears object balls!). */
+    public void placeCueBall(float wx, float wy) {
+        if (!ballInHand || cueScratched || !areAllBallsStopped()) return;
+        float r = ballRadius;
+        float cx = Math.max(-playHalfW + r * 1.12f, Math.min(playHalfW - r * 1.12f, wx));
+        float cy = Math.max(-playHalfH + r * 1.12f, Math.min(playHalfH - r * 1.12f, wy));
+        float minD = r * 2.08f;
+        for (int iter = 0; iter < 4; iter++) {
+            for (int i = 0; i < objectBallCount; i++) {
+                if (objectPotted[i]) continue;
+                float dx = cx - objectBalls[i].x;
+                float dy = cy - objectBalls[i].y;
+                float dSq = dx * dx + dy * dy;
+                if (dSq < minD * minD) {
+                    float d = (dSq > 1e-6f) ? (float) Math.sqrt(dSq) : 0.001f;
+                    float nx = (dSq > 1e-6f) ? (dx / d) : 0f;
+                    float ny = (dSq > 1e-6f) ? (dy / d) : -1f;
+                    cx = objectBalls[i].x + nx * minD;
+                    cy = objectBalls[i].y + ny * minD;
+                }
+            }
+            cx = Math.max(-playHalfW + r * 1.12f, Math.min(playHalfW - r * 1.12f, cx));
+            cy = Math.max(-playHalfH + r * 1.12f, Math.min(playHalfH - r * 1.12f, cy));
+        }
+        resetBall(cueBall, cx, cy, r);
+    }
 
     public void aimByAngleDelta(float deltaRad) {
         cueAngle += deltaRad;
@@ -168,11 +311,11 @@ public final class PoolPhysics3D {
     }
 
     public boolean shoot() {
-        if (cueScratched || !areAllBallsStopped() || powerPull < 0.04f) {
+        if (cueScratched || !areAllBallsStopped() || powerPull < 0.04f || gameState != GAME_PLAYING) {
             powerPull = 0f;
             return false;
         }
-        // Quadratic feel curve so soft touch shots are precise and full pull is a crisp break!
+        // Quadratic feel curve so soft touch shots are precise and full pull is an explosive pro break!
         float strength = 0.14f + 0.86f * powerPull * powerPull;
         float speed = strength * MAX_SHOT_SPEED;
         cueBall.vx = (float) Math.cos(cueAngle) * speed;
@@ -182,9 +325,23 @@ public final class PoolPhysics3D {
         cueBall.wx = 0f;
         cueBall.wy = 0f;
         cueBall.wz = 0f;
+
+        shotWasBreak = (shots == 0);
+        shotActive = true;
+        shotFirstHitNum = 0;
+        shotPottedSolids = 0;
+        shotPottedStripes = 0;
+        shotPotted8 = false;
+        shotScratched = false;
+        ballInHand = false;
+
         shots++;
+        lastShotPower = powerPull;
         frameCueStrike = powerPull;
         cueStrikeAnim = 1.0f;
+        impactFlashTimer = 1.0f;
+        impactX = cueBall.x - (float) Math.cos(cueAngle) * ballRadius * 0.85f;
+        impactY = cueBall.y - (float) Math.sin(cueAngle) * ballRadius * 0.85f;
         powerPull = 0f;
         return true;
     }
@@ -214,9 +371,12 @@ public final class PoolPhysics3D {
         frameClackSpeed = 0f;
         frameCushionSpeed = 0f;
         framePocketDrop = false;
-        // Preserve frameCueStrike set just before step, then decay cue strike recoil visual
+        // Preserve frameCueStrike set just before step, then decay pro stroke lunge & chalk impact ring
         if (cueStrikeAnim > 0f) {
-            cueStrikeAnim = Math.max(0f, cueStrikeAnim - dt * 5.0f);
+            cueStrikeAnim = Math.max(0f, cueStrikeAnim - dt * 3.1f);
+        }
+        if (impactFlashTimer > 0f) {
+            impactFlashTimer = Math.max(0f, impactFlashTimer - dt * 4.4f);
         }
 
         float h = dt / SUBSTEPS;
@@ -235,7 +395,9 @@ public final class PoolPhysics3D {
                 if (!cueScratched) {
                     for (int i = 0; i < objectBallCount; i++) {
                         if (!objectPotted[i]) {
-                            resolveBallBall(cueBall, objectBalls[i]);
+                            if (resolveBallBall(cueBall, objectBalls[i]) && shotActive && shotFirstHitNum == 0) {
+                                shotFirstHitNum = objectBallNumber[i];
+                            }
                         }
                     }
                 }
@@ -253,6 +415,7 @@ public final class PoolPhysics3D {
             if (!cueScratched) {
                 if (checkPocketCapture(cueBall)) {
                     cueScratched = true;
+                    shotScratched = true;
                     scratchTimer = SCRATCH_RESPAWN_DELAY;
                     cueBall.vx = 0f; cueBall.vy = 0f;
                     cueBall.wx = 0f; cueBall.wy = 0f; cueBall.wz = 0f;
@@ -267,9 +430,15 @@ public final class PoolPhysics3D {
                 if (checkPocketCapture(b)) {
                     objectPotted[i] = true;
                     b.vx = 0f; b.vy = 0f; b.wx = 0f; b.wy = 0f; b.wz = 0f;
+                    int bNum = objectBallNumber[i];
                     if (pottedCount < MAX_OBJECT_BALLS) {
-                        pottedAtlasSlots[pottedCount++] = objectAtlasSlot[i];
+                        pottedAtlasSlots[pottedCount] = objectAtlasSlot[i];
+                        pottedBallNumbers[pottedCount] = bNum;
+                        pottedCount++;
                     }
+                    if (bNum == 8) shotPotted8 = true;
+                    else if (bNum >= 1 && bNum <= 7) shotPottedSolids++;
+                    else if (bNum >= 9 && bNum <= 15) shotPottedStripes++;
                     framePocketDrop = true;
                 } else {
                     resolveCushions(b);
@@ -282,6 +451,74 @@ public final class PoolPhysics3D {
             scratchTimer -= dt;
             if (scratchTimer <= 0f && areAllObjectBallsStopped()) {
                 respawnCueBallSafely();
+            }
+        }
+
+        // Evaluate official 8-Ball shot rules once every ball on the felt has come to rest!
+        if (shotActive && !cueScratched && areAllBallsStopped()) {
+            evaluateEightBallShot();
+            shotActive = false;
+        }
+    }
+
+    private void evaluateEightBallShot() {
+        if (!isEightBallGame) {
+            if (shotScratched) ballInHand = true;
+            statusBanner = isCleared() ? "CLEARED!" : (ballInHand ? "BALL IN HAND" : "FREE PLAY");
+            return;
+        }
+        // 1. 8-Ball potted check (win if final legal ball or clean break, else 8-Ball foul loss!)
+        if (shotPotted8) {
+            boolean clearedOwnGroup = (playerGroup != GROUP_OPEN && getRemainingInGroup(playerGroup) == 0);
+            if (!shotScratched && (shotWasBreak || (clearedOwnGroup && shotFirstHitNum == 8))) {
+                gameState = GAME_WON;
+                statusBanner = "YOU WIN!";
+            } else {
+                gameState = GAME_LOST_8BALL;
+                statusBanner = "8-BALL FOUL";
+            }
+            ballInHand = false;
+            return;
+        }
+
+        // 2. Foul check: scratch, airball (no contact), or wrong first-ball contact!
+        boolean foul = shotScratched || (shotFirstHitNum == 0);
+        if (!foul && playerGroup != GROUP_OPEN) {
+            int rem = getRemainingInGroup(playerGroup);
+            if (rem > 0) {
+                boolean hitSolid = (shotFirstHitNum >= 1 && shotFirstHitNum <= 7);
+                boolean hitStripe = (shotFirstHitNum >= 9 && shotFirstHitNum <= 15);
+                if (playerGroup == GROUP_SOLIDS && !hitSolid) foul = true;
+                if (playerGroup == GROUP_STRIPES && !hitStripe) foul = true;
+            } else if (shotFirstHitNum != 8) {
+                foul = true;
+            }
+        }
+
+        // 3. Assign Solids vs Stripes on first legal non-break pot when table is open!
+        if (!foul && !shotWasBreak && playerGroup == GROUP_OPEN) {
+            if (shotPottedSolids > 0 && shotPottedStripes == 0) {
+                playerGroup = GROUP_SOLIDS;
+            } else if (shotPottedStripes > 0 && shotPottedSolids == 0) {
+                playerGroup = GROUP_STRIPES;
+            } else if (shotPottedSolids > 0 && shotPottedStripes > 0) {
+                playerGroup = (shotFirstHitNum >= 9) ? GROUP_STRIPES : GROUP_SOLIDS;
+            }
+        }
+
+        ballInHand = foul;
+        if (foul) {
+            statusBanner = "BALL IN HAND";
+        } else if (playerGroup == GROUP_OPEN) {
+            statusBanner = "OPEN TABLE";
+        } else {
+            int rem = getRemainingInGroup(playerGroup);
+            if (rem == 0) {
+                statusBanner = "SHOOT 8-BALL";
+            } else if (playerGroup == GROUP_SOLIDS) {
+                statusBanner = "SOLIDS " + rem;
+            } else {
+                statusBanner = "STRIPES " + rem;
             }
         }
     }
@@ -339,12 +576,12 @@ public final class PoolPhysics3D {
         }
     }
 
-    private void resolveBallBall(Body3D a, Body3D b) {
+    private boolean resolveBallBall(Body3D a, Body3D b) {
         float dx = b.x - a.x;
         float dy = b.y - a.y;
         float minDist = a.radius + b.radius;
         float distSq = dx * dx + dy * dy;
-        if (distSq >= minDist * minDist || distSq < 1e-9f) return;
+        if (distSq >= minDist * minDist || distSq < 1e-9f) return false;
 
         float dist = (float) Math.sqrt(distSq);
         float nx = dx / dist;
@@ -360,10 +597,17 @@ public final class PoolPhysics3D {
         float rvx = b.vx - a.vx;
         float rvy = b.vy - a.vy;
         float vn = rvx * nx + rvy * ny;
-        if (vn >= 0f) return;
+        if (vn >= 0f) return true;
 
         float closing = -vn;
-        if (closing > frameClackSpeed) frameClackSpeed = closing;
+        if (closing > frameClackSpeed) {
+            frameClackSpeed = closing;
+            if (closing > 3.6f) {
+                impactFlashTimer = Math.max(impactFlashTimer, Math.min(0.85f, closing * 0.10f));
+                impactX = 0.5f * (a.x + b.x);
+                impactY = 0.5f * (a.y + b.y);
+            }
+        }
 
         float jn = -(1.0f + BALL_RESTITUTION) * vn * 0.5f;
         a.vx -= nx * jn; a.vy -= ny * jn;
@@ -376,6 +620,7 @@ public final class PoolPhysics3D {
         float jt = Math.max(-jn * 0.05f, Math.min(jn * 0.05f, -vt * 0.25f));
         a.vx -= tx * jt; a.vy -= ty * jt;
         b.vx += tx * jt; b.vy += ty * jt;
+        return true;
     }
 
     private boolean checkPocketCapture(Body3D b) {
@@ -492,9 +737,9 @@ public final class PoolPhysics3D {
 
     /**
      * Computes analytic swept-circle ghost-ball aim guide.
-     * out7 = [hitX, hitY, hitType (0=cushion, 1=ball), objDirX, objDirY, ghostX, ghostY]
+     * out = [hitX, hitY, hitType (0=cushion, 1=ball), objDirX, objDirY, ghostX, ghostY, (optional) cueTangX, cueTangY]
      */
-    public void computeAimGuide(float[] out7) {
+    public void computeAimGuide(float[] out) {
         float dx = (float) Math.cos(cueAngle);
         float dy = (float) Math.sin(cueAngle);
         float ox = cueBall.x;
@@ -550,20 +795,32 @@ public final class PoolPhysics3D {
         if (tBest > 100f) tBest = 0f;
         float gx = ox + dx * tBest;
         float gy = oy + dy * tBest;
-        out7[0] = gx;
-        out7[1] = gy;
-        out7[2] = hitType;
+        out[0] = gx;
+        out[1] = gy;
+        out[2] = hitType;
+        float cueTangX = 0f;
+        float cueTangY = 0f;
         if (hitBallIdx >= 0) {
             float vx = objectBalls[hitBallIdx].x - gx;
             float vy = objectBalls[hitBallIdx].y - gy;
             float len = Math.max(1e-5f, (float) Math.hypot(vx, vy));
-            out7[3] = vx / len;
-            out7[4] = vy / len;
+            float nx = vx / len;
+            float ny = vy / len;
+            out[3] = nx;
+            out[4] = ny;
+            // Exact elastic cue-ball tangent deflection vector: D - (D . N) * N (magnitude = sin(cutAngle)!)
+            float dDotN = dx * nx + dy * ny;
+            cueTangX = dx - dDotN * nx;
+            cueTangY = dy - dDotN * ny;
         } else {
-            out7[3] = reflX;
-            out7[4] = reflY;
+            out[3] = reflX;
+            out[4] = reflY;
         }
-        out7[5] = gx;
-        out7[6] = gy;
+        out[5] = gx;
+        out[6] = gy;
+        if (out.length >= 9) {
+            out[7] = cueTangX;
+            out[8] = cueTangY;
+        }
     }
 }

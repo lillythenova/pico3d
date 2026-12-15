@@ -304,11 +304,8 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
     public boolean needsIdleAnimation() {
         if (engineMode == MODE_POOL) return false;
-        if (engineMode == MODE_SANDBOX) {
-            return wallpaperMode == WALLPAPER_VITA_WAVE;
-        }
-        // Launcher Home: true 0-FPS LTPO static sleep on Photo / Phone Wall when sparkles are off!
-        return wallpaperMode == WALLPAPER_VITA_WAVE || showSparkles;
+        // Static wallpapers (Phone Wall & Photo) enter TRUE 0-FPS LTPO 1Hz sleep when settled -> matches Stock Launcher power!
+        return wallpaperMode == WALLPAPER_VITA_WAVE;
     }
 
     public void setWallpaperMode(int mode) {
@@ -384,7 +381,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         float maxHalfW = Math.max(0.55f, worldHalfWAtZ0 * 0.72f);
         float halfW = Math.min(maxHalfW, maxHalfH * 0.50f);
         float halfH = halfW * 2.0f;
-        poolPhysics.rackFromApps(poolRackSlotsTmp, count, halfW, halfH);
+        poolPhysics.rackEightBall(poolRackSlotsTmp, count, halfW, halfH);
     }
 
     public void setSystemInsetsPx(float topPx, float bottomPx) {
@@ -1089,7 +1086,8 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         if (gestureController != null) {
             gestureController.onFrame(SystemClock.uptimeMillis());
         }
-        int uploaded = iconAtlas.uploadPendingBatchOnGlThread(8);
+        int uploadBudget = launcherWorld.isIdleSettled() ? 4 : 2;
+        int uploaded = iconAtlas.uploadPendingBatchOnGlThread(uploadBudget);
 
         if (waveThemeLock != WAVE_THEME_CUSTOM) {
             int desiredTheme = (waveThemeLock >= 0)
@@ -1155,10 +1153,10 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         // Pass 2 (Depth GL_LEQUAL behind orbs): Native-res FP16 PS Vita silk wave + optional twinkling bokeh motes
         if (!useSystemWp && !useCustomWp) {
             drawVitaBackground();
-        }
-        if (showSparkles) {
-            vitaLauncherRenderer.drawSparkles(waveTimeSec, launcherWorld.waveParallaxX, curTheme);
-            frameDrawCalls++;
+            if (showSparkles) {
+                vitaLauncherRenderer.drawSparkles(waveTimeSec, launcherWorld.waveParallaxX, curTheme);
+                frameDrawCalls++;
+            }
         }
 
         // Pass 3 (True 3D Beveled Chrome, Crystal Glass Tube, 3D Orbit Rings, 3D Settings Deck & 3D-Projected Labels)
@@ -1268,6 +1266,8 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
                 !poolPhysics.areAllBallsStopped(),
                 poolPhysics.getShots(),
                 poolPhysics.isCleared(),
+                poolPhysics.statusBanner,
+                poolPhysics.gameState,
                 launcherWorld.topInsetNorm,
                 curTheme
         );
@@ -1276,8 +1276,9 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         GLES20.glDisable(GLES20.GL_BLEND);
         GLES20.glDepthMask(true);
 
-        // Keep Pool continuously responsive at native 120Hz while open (zero 30<->120Hz SurfaceFlinger stutter!)
-        boolean ballsMoving = !poolPhysics.areAllBallsStopped() || poolPhysics.cueStrikeAnim > 0.02f;
+        boolean ballsMoving = !poolPhysics.areAllBallsStopped()
+                || poolPhysics.cueStrikeAnim > 0.02f
+                || poolPhysics.impactFlashTimer > 0.02f;
         boolean aiming = (gestureController != null && gestureController.isPoolAiming());
         if (frameListener != null) {
             frameListener.onFrameRendered(true, ballsMoving || aiming || poolPhysics.powerPull > 0.01f, null);

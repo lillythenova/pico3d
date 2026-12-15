@@ -534,6 +534,7 @@ public final class ShaderProgram {
             "varying mediump vec4 vSpecRefl;\n" +
             "varying mediump vec4 vEnvDim;\n" +
             "varying mediump vec2 vWallUv;\n" +
+            "varying mediump float vBallStyle;\n" +
             "vec3 qrot(vec4 q, vec3 v) {\n" +
             "  vec3 t = 2.0 * cross(q.xyz, v);\n" +
             "  return v + q.w * t + cross(q.xyz, t);\n" +
@@ -562,8 +563,9 @@ public final class ShaderProgram {
             "  vec3 envRefl = (R.y >= 0.0) ? mix(uEnvMid, uEnvTop, clamp(R.y * 1.25, 0.0, 1.0)) : mix(uEnvMid, uEnvBot, clamp(-R.y * 1.25, 0.0, 1.0));\n" +
             "  float hor = (R.y - 0.12) * 3.8;\n" +
             "  envRefl += uThemeGlow * (0.34 / (1.0 + hor * hor));\n" +
-            "  float focusBoost = smoothstep(1.3, 1.9, accA.a);\n" +
+            "  float focusBoost = (uUseQuatUv < 0.5) ? smoothstep(1.3, 1.9, accA.a) : 0.0;\n" +
             "  float dimMask = clamp(accA.a, 0.25, 1.0);\n" +
+            "  vBallStyle = (uUseQuatUv > 0.5) ? accA.a : 0.0;\n" +
             "  float specAmt = (uUseQuatUv > 0.5) ? max(0.75, clamp(uIconSpecular, 0.0, 1.0)) : clamp(uIconSpecular, 0.0, 1.0);\n" +
             "  vec3 Lkey = normalize(vec3(-0.30 + uTilt.x * 0.22, 0.76 - uTilt.y * 0.16, 0.72));\n" +
             "  vec3 Hkey = normalize(Lkey + V);\n" +
@@ -601,6 +603,7 @@ public final class ShaderProgram {
             "varying mediump vec4 vSpecRefl;\n" +
             "varying mediump vec4 vEnvDim;\n" +
             "varying mediump vec2 vWallUv;\n" +
+            "varying mediump float vBallStyle;\n" +
             "void main() {\n" +
             "  vec3 accent = vAccentDiff.rgb;\n" +
             "  vec3 baseCol = accent;\n" +
@@ -613,8 +616,14 @@ public final class ShaderProgram {
             "      float faceMask = smoothstep(0.03, 0.22, max(vLocalNormal.z, 0.0));\n" +
             "      baseCol = mix(accent, texCol, faceMask);\n" +
             "    } else {\n" +
-            // Crisp 6-face Aramith billiard-ball app medallions
+            // Authentic Aramith Pro-Cup 8-Ball Solid / Stripe / 8-Ball with crisp circular app medallions!
             "      vec3 ln = normalize(vLocalNormal);\n" +
+            "      vec3 bodyPaint = accent;\n" +
+            "      if (vBallStyle > 1.5 && vBallStyle < 2.5) {\n" +
+            // Stripe (balls 9-15): warm ivory poles + vivid colored Aramith equatorial band!
+            "        float stripeBand = 1.0 - smoothstep(0.50, 0.56, abs(ln.y));\n" +
+            "        bodyPaint = mix(vec3(0.95, 0.93, 0.87), accent, stripeBand);\n" +
+            "      }\n" +
             "      vec3 aln = abs(ln);\n" +
             "      vec2 faceP;\n" +
             "      if (aln.z >= aln.x && aln.z >= aln.y) {\n" +
@@ -625,12 +634,16 @@ public final class ShaderProgram {
             "        faceP = vec2(ln.x, ln.z * (ln.y >= 0.0 ? 1.0 : -1.0));\n" +
             "      }\n" +
             "      float fr = length(faceP);\n" +
-            "      float medMask = 1.0 - smoothstep(0.51, 0.57, fr);\n" +
-            "      float ring = smoothstep(0.49, 0.54, fr) * (1.0 - smoothstep(0.56, 0.61, fr));\n" +
-            "      vec2 medUv = faceP * (0.47 / 0.55) + vec2(0.5);\n" +
+            "      float isEight = step(2.5, vBallStyle);\n" +
+            "      float medRad = mix(0.46, 0.44, isEight);\n" +
+            "      float medMask = 1.0 - smoothstep(medRad - 0.03, medRad + 0.03, fr);\n" +
+            "      float whiteRing = smoothstep(medRad - 0.02, medRad + 0.02, fr) * (1.0 - smoothstep(medRad + 0.06, medRad + 0.10, fr));\n" +
+            "      vec2 medUv = faceP * (0.46 / medRad) + vec2(0.5);\n" +
             "      vec2 uv = vUvRect.xy + clamp(medUv, 0.015, 0.985) * vUvRect.zw;\n" +
             "      vec3 texCol = texture2D(uAtlasTex, uv).rgb;\n" +
-            "      baseCol = mix(accent * 0.92, texCol, medMask) + vec3(0.96, 0.98, 1.0) * ring * 0.44;\n" +
+            // Crisp Aramith white circle framing the icon (extra bold on obsidian 8-Ball!)
+            "      baseCol = mix(bodyPaint, texCol, medMask);\n" +
+            "      baseCol = mix(baseCol, vec3(0.96, 0.95, 0.90), whiteRing * mix(0.72, 0.96, isEight));\n" +
             "    }\n" +
             "  } else if (uUseQuatUv > 0.5 && accent.r > 0.90 && accent.g > 0.90) {\n" +
             "    vec3 ln = abs(normalize(vLocalNormal));\n" +
@@ -812,10 +825,15 @@ public final class ShaderProgram {
             "  vec3 col = vLitColor;\n" +
             "  if (vPlayAndFelt.z > 0.5) {\n" +
             "    vec2 pn = vPlayAndFelt.xy;\n" +
-            "    float lamp = 1.0 / (1.0 + pn.x * pn.x * 1.05 + pn.y * pn.y * 0.48);\n" +
-            "    float edgeX = 1.0 - smoothstep(0.78, 1.00, abs(pn.x));\n" +
-            "    float edgeY = 1.0 - smoothstep(0.82, 1.00, abs(pn.y));\n" +
-            "    col *= (0.60 + 0.40 * edgeX * edgeY) * (0.80 + 0.40 * lamp);\n" +
+            // Twin overhead tournament pool-hall lamp pools + crisp Simonis 860 worsted cloth grain + cushion overhang AO!
+            "    float dL1 = pn.x * pn.x * 1.15 + (pn.y - 0.36) * (pn.y - 0.36) * 0.95;\n" +
+            "    float dL2 = pn.x * pn.x * 1.15 + (pn.y + 0.36) * (pn.y + 0.36) * 0.95;\n" +
+            "    float lamp = 0.60 / (1.0 + dL1 * 1.35) + 0.60 / (1.0 + dL2 * 1.35);\n" +
+            "    float weave = 1.0 + sin(pn.x * 185.0) * sin(pn.y * 320.0) * 0.016;\n" +
+            "    float edgeX = 1.0 - smoothstep(0.80, 1.00, abs(pn.x));\n" +
+            "    float edgeY = 1.0 - smoothstep(0.84, 1.00, abs(pn.y));\n" +
+            "    float noseShadow = 1.0 - smoothstep(0.92, 1.00, max(abs(pn.x), abs(pn.y))) * 0.38;\n" +
+            "    col *= (0.58 + 0.42 * edgeX * edgeY) * noseShadow * (0.76 + 0.44 * lamp) * weave;\n" +
             "  }\n" +
             "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);\n" +
             "}\n";

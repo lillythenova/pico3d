@@ -64,10 +64,10 @@ public final class LauncherWorld {
     public float bottomInsetNorm = 0.035f;
 
     public float catBarNormY = 0.105f;
-    public float catBarHalfH = 0.022f;
-    public float cornerOrbNormX = 0.915f;
-    public float cornerOrbNormY = 0.036f;
-    public float cornerOrbNormR = 0.034f;
+    public float catBarHalfH = 0.0155f;
+    public float cornerOrbNormX = -1f;
+    public float cornerOrbNormY = -1f;
+    public float cornerOrbNormR = 0f;
 
     public float gridTopNorm = 0.155f;
     public float gridBotNorm = 0.920f;
@@ -85,6 +85,16 @@ public final class LauncherWorld {
     private final int[] appAtlasSlot = new int[MAX_APPS];
     private int pinnedCount = 0;
     private final int[] pinnedIndices = new int[MAX_APPS];
+
+    // Precomputed per-category lists for true dual-category horizontal gliding (zero mid-animation vanish!)
+    private final int[][] catApps = new int[CATEGORY_COUNT][MAX_APPS];
+    private final int[] catCounts = new int[CATEGORY_COUNT];
+
+    // Dynamic active-only A-Z sidebar (empty letters with 0 apps are removed automatically!)
+    public int activeAzCount = 1;
+    public final int[] activeAzOrigIdx = new int[AZ_TICK_COUNT];
+    public final char[] activeAzChars = new char[AZ_TICK_COUNT];
+    private final boolean[] azPresentTmp = new boolean[AZ_TICK_COUNT];
 
     // Current category filtered app list
     private int filteredCount = 0;
@@ -295,6 +305,9 @@ public final class LauncherWorld {
         for (int i = 0; i < MAX_ORBIT_SUBS; i++) {
             orbitSubColorArgb[i] = ORBIT_SUB_COLORS[i];
         }
+        activeAzCount = 1;
+        activeAzOrigIdx[0] = 0;
+        activeAzChars[0] = 'A';
         setViewport(1080f, 2400f, 120f, 60f);
         tubeBallNormY = getAzTickNormY(0);
     }
@@ -307,18 +320,18 @@ public final class LauncherWorld {
         bottomInsetNorm = clamp(bottomInsetPx / viewportH, 0.015f, 0.10f);
 
         boolean landscape = aspect >= 1.0f;
-        // Flatter, cleaner low-profile PS Vita top category strip
+        // Sleek single-row PS Vita category strip (Settings opens via hold-down!)
         catBarNormY = topInsetNorm + (landscape ? 0.068f : 0.036f);
         catBarHalfH = landscape ? 0.034f : 0.0155f;
 
-        // Sleek low-profile Settings button aligned cleanly beside the top bar
-        cornerOrbNormX = landscape ? 0.955f : 0.946f;
-        cornerOrbNormY = catBarNormY;
-        cornerOrbNormR = landscape ? 0.022f : 0.023f;
+        // Settings orb removed (Settings opens via hold-down on empty Home space or top bar!)
+        cornerOrbNormX = -1f;
+        cornerOrbNormY = -1f;
+        cornerOrbNormR = 0f;
 
         gridTopNorm = catBarNormY + catBarHalfH + (landscape ? 0.042f : 0.024f);
         // Generous bottom breathing room in both portrait and landscape!
-        gridBotNorm = 1.0f - bottomInsetNorm - (landscape ? 0.090f : 0.095f);
+        gridBotNorm = 1.0f - bottomInsetNorm - (landscape ? 0.085f : 0.095f);
         gridLeftNorm = landscape ? 0.065f : 0.058f;
         // Larger, comfortable Niagara-style right sidebar running full grid height
         azRailLeftNorm = landscape ? 0.922f : 0.892f;
@@ -331,11 +344,11 @@ public final class LauncherWorld {
         if (landscape) {
             float maxRByWidth = availW * 0.078f;
             float maxRByHeight = (availH / 4.8f) / Math.max(1.0f, aspect);
-            baseOrbNormR = clamp(Math.min(maxRByWidth, maxRByHeight), 0.032f, 0.062f);
+            baseOrbNormR = clamp(Math.min(maxRByWidth, maxRByHeight), 0.032f, 0.060f);
         } else {
             float maxRByWidth = availW * 0.125f;
             float maxRByHeight = (availH / 8.9f) / Math.max(0.35f, aspect);
-            baseOrbNormR = clamp(Math.min(maxRByWidth, maxRByHeight), 0.046f, 0.092f);
+            baseOrbNormR = clamp(Math.min(maxRByWidth, maxRByHeight), 0.046f, 0.090f);
         }
 
         if (orbitOpen) {
@@ -354,7 +367,7 @@ public final class LauncherWorld {
         int clamped = Math.max(0, Math.min(MAX_APPS, count));
         this.totalApps = clamped;
         for (int i = 0; i < clamped; i++) {
-            appCategory[i] = (categories != null && i < categories.length) ? categories[i] : 4;
+            appCategory[i] = (categories != null && i < categories.length) ? categories[i] : 5;
             appSortLetter[i] = (sortLetters != null && i < sortLetters.length) ? sortLetters[i] : '#';
             appAtlasSlot[i] = (atlasSlots != null && i < atlasSlots.length) ? atlasSlots[i] : i;
         }
@@ -366,6 +379,43 @@ public final class LauncherWorld {
                 pinnedIndices[this.pinnedCount++] = idx;
             }
         }
+
+        // Precompute all 6 category buckets once on catalog update for zero-GC dual-category sliding!
+        for (int c = 0; c < CATEGORY_COUNT; c++) {
+            catCounts[c] = 0;
+        }
+        for (int i = 0; i < this.pinnedCount; i++) {
+            catApps[0][catCounts[0]++] = pinnedIndices[i];
+        }
+        for (int i = 0; i < clamped; i++) {
+            int c = appCategory[i];
+            if (c >= 1 && c < CATEGORY_COUNT && catCounts[c] < MAX_APPS) {
+                catApps[c][catCounts[c]++] = i;
+            }
+        }
+
+        // Rebuild dynamic active-only A-Z sidebar (omit any letter with 0 installed apps!)
+        for (int t = 0; t < AZ_TICK_COUNT; t++) azPresentTmp[t] = false;
+        for (int i = 0; i < clamped; i++) {
+            char ch = appSortLetter[i];
+            int orig = (ch >= 'A' && ch <= 'Z') ? (ch - 'A') : 26;
+            azPresentTmp[orig] = true;
+        }
+        activeAzCount = 0;
+        for (int t = 0; t < AZ_TICK_COUNT; t++) {
+            if (azPresentTmp[t]) {
+                activeAzOrigIdx[activeAzCount] = t;
+                activeAzChars[activeAzCount] = getAzTickChar(t);
+                activeAzCount++;
+            }
+        }
+        if (activeAzCount == 0) {
+            activeAzCount = 1;
+            activeAzOrigIdx[0] = 0;
+            activeAzChars[0] = 'A';
+        }
+        scrubberLetterIdx = clampInt(scrubberLetterIdx, 0, activeAzCount - 1);
+        tubeFilterLetterIdx = clampInt(tubeFilterLetterIdx, 0, activeAzCount - 1);
 
         // Prune open Orbit or Scrubber safely if an app was uninstalled/shifted mid-session
         if (orbitOpen && (orbitParentAppIdx < 0
@@ -419,7 +469,9 @@ public final class LauncherWorld {
         pageVisualPos = 0f;
         pageVel = 0f;
         rebuildFilteredCategory();
-        popVisibleOrbsCascade();
+        if (clearingTube || closingDrawer) {
+            popVisibleOrbsCascade();
+        }
         rebuildVisibleOrbs();
         settledTimerSec = 0f;
     }
@@ -595,24 +647,25 @@ public final class LauncherWorld {
         return SET_NONE;
     }
 
-    /** Lively directional shake kick: bounces and rotates every visible 3D orb freely! */
+    /** Subtle, composed PS Vita bubble ripple on shake (smooth synchronized shimmer, zero chaotic flailing!). */
     public void applyShakeImpulse(float dirX, float dirY, float strength) {
         if (poolActive || settingsOpen) return;
-        float s = clamp(strength, 0.3f, 2.2f);
+        float s = clamp(strength * 0.45f, 0.18f, 0.85f);
+        float len = (float) Math.hypot(dirX, dirY);
+        float nx = (len > 1e-4f) ? (dirX / len) : 0.7f;
+        float ny = (len > 1e-4f) ? (dirY / len) : 0.4f;
         for (int i = 0; i < ORBS_PER_PAGE; i++) {
-            float vary = 0.78f + ((i * 37) % 10) * 0.048f;
-            float spreadX = (float) Math.sin(i * 1.7 + waveTimePulse) * 0.25f;
-            float spreadY = (float) Math.cos(i * 2.1 - waveTimePulse) * 0.25f;
-            slotVelX[i] += (dirX + spreadX) * 0.55f * s * vary;
-            slotVelY[i] += (-dirY + spreadY) * 0.42f * s * vary;
-            slotVelZ[i] += (0.85f + (i % 3) * 0.35f) * s;
-            slotRotVelY[i] += (dirX + spreadX) * 7.5f * s * vary;
-            slotRotVelX[i] += (dirY + spreadY) * 7.5f * s * vary;
+            float vary = 0.88f + (i % 3) * 0.08f;
+            slotVelX[i] = clamp(slotVelX[i] + nx * 0.14f * s * vary, -0.22f, 0.22f);
+            slotVelY[i] = clamp(slotVelY[i] - ny * 0.10f * s * vary, -0.18f, 0.18f);
+            slotVelZ[i] = clamp(slotVelZ[i] + 0.28f * s * vary, -0.35f, 0.35f);
+            slotRotVelY[i] = clamp(slotRotVelY[i] + nx * 1.9f * s * vary, -2.4f, 2.4f);
+            slotRotVelX[i] = clamp(slotRotVelX[i] + ny * 1.6f * s * vary, -2.2f, 2.2f);
         }
         settledTimerSec = 0f;
     }
 
-    /** Finger proximity push wave so dragging across Home makes nearby 3D orbs part and roll. */
+    /** Gentle finger-proximity sway when gliding across Home. */
     public void nudgeOrbsNear(float normX, float normY, float dx, float dy) {
         if (orbitOpen || settingsOpen || poolActive) return;
         int n = Math.min(visibleOrbCount, ORBS_PER_PAGE);
@@ -620,13 +673,13 @@ public final class LauncherWorld {
             float ox = orbNormX[i] - normX;
             float oy = (orbNormY[i] - normY) / Math.max(0.35f, aspect);
             float d = (float) Math.sqrt(ox * ox + oy * oy);
-            if (d < 0.34f) {
-                float w = (1.0f - d / 0.34f);
-                slotVelX[i] += dx * 2.6f * w + (d > 0.005f ? (ox / d) * 0.08f * w : 0f);
-                slotVelY[i] += dy * 2.6f * w + (d > 0.005f ? (oy / d) * 0.08f * w * aspect : 0f);
-                slotVelZ[i] -= 0.45f * w;
-                slotRotVelY[i] += dx * 24f * w;
-                slotRotVelX[i] -= dy * 24f * w;
+            if (d < 0.28f) {
+                float w = (1.0f - d / 0.28f);
+                slotVelX[i] = clamp(slotVelX[i] + dx * 0.85f * w, -0.18f, 0.18f);
+                slotVelY[i] = clamp(slotVelY[i] + dy * 0.85f * w, -0.15f, 0.15f);
+                slotVelZ[i] = clamp(slotVelZ[i] - 0.18f * w, -0.28f, 0.28f);
+                slotRotVelY[i] = clamp(slotRotVelY[i] + dx * 7.5f * w, -2.0f, 2.0f);
+                slotRotVelX[i] = clamp(slotRotVelX[i] - dy * 7.5f * w, -2.0f, 2.0f);
                 settledTimerSec = 0f;
             }
         }
@@ -676,7 +729,6 @@ public final class LauncherWorld {
             pageVisualPos = 0f;
             pageVel = 0f;
             rebuildFilteredCategory();
-            popVisibleOrbsCascade();
             rebuildVisibleOrbs();
         }
         settledTimerSec = 0f;
@@ -831,40 +883,40 @@ public final class LauncherWorld {
     }
 
     /**
-     * Computes clean, spacious, zero-overlap positions for the lifted Orbit parent orb, up to 4 sub-orbs
-     * placed symmetrically RIGHT ON the glowing 3D orbital track, and the ▶ START pill cleanly below the app label!
+     * Computes a clean, symmetrical 360° layout for the held icon + up to 4 action sub-orbs inside
+     * a single translucent PS Vita blue circle (no START launch button; tapping center icon launches!).
      */
     private void computeOrbitTargets() {
         boolean landscape = aspect >= 1.0f;
         float minX = 0.045f;
         float maxX = azRailLeftNorm - 0.032f;
         float minY = gridTopNorm + 0.015f;
-        float maxY = gridBotNorm + 0.045f;
+        float maxY = gridBotNorm + 0.035f;
 
-        orbitCenterNormR = baseOrbNormR * 1.15f;
-        float subR = baseOrbNormR * 0.56f;
+        orbitCenterNormR = baseOrbNormR * 1.12f;
+        float subR = baseOrbNormR * 0.54f;
         float subRy = subR * aspect;
-        float parentRy = orbitCenterNormR * aspect;
 
-        // Generous orbital radius so 4 sub-orbs sit cleanly ON the glowing 3D ring with zero overlap!
-        float maxAvailR = (maxX - minX) * 0.5f - subR - 0.018f;
-        float distNormX = Math.min(maxAvailR, baseOrbNormR * (landscape ? 2.35f : 2.72f));
+        // Clean symmetrical orbital radius leaving plenty of breathing room inside the translucent blue circle
+        float maxAvailR = (maxX - minX) * 0.5f - subR - 0.022f;
+        float distNormX = Math.min(maxAvailR, baseOrbNormR * (landscape ? 2.10f : 2.38f));
         float distNormY = distNormX * aspect;
         orbitRingNormR = distNormX;
 
-        orbitStartNormHalfW = Math.min(landscape ? 0.115f : 0.145f, (maxX - minX) * 0.24f);
-        orbitStartNormHalfH = Math.min(landscape ? 0.036f : 0.025f, 0.055f * aspect);
+        // No START pill (center icon tap launches directly!)
+        orbitStartNormHalfW = 0f;
+        orbitStartNormHalfH = 0f;
 
-        // Pull lifted icon smoothly into a roomy central safe zone so all 4 orbiting orbs & labels have full 360° clearance!
-        float safeCxMin = minX + distNormX + subR + 0.012f;
-        float safeCxMax = maxX - distNormX - subR - 0.012f;
+        // Pull lifted icon smoothly into a roomy central safe zone so all 4 diagonal corners + labels stay inside screen!
+        float safeCxMin = minX + distNormX + subR + 0.018f;
+        float safeCxMax = maxX - distNormX - subR - 0.018f;
         if (safeCxMin > safeCxMax) {
             float midX = 0.5f * (minX + maxX);
             safeCxMin = midX;
             safeCxMax = midX;
         }
-        float safeCyMin = minY + distNormY + subRy + 0.024f;
-        float safeCyMax = maxY - parentRy - orbitStartNormHalfH * 2.0f - (landscape ? 0.095f : 0.072f);
+        float safeCyMin = minY + distNormY + subRy + 0.032f;
+        float safeCyMax = maxY - distNormY - subRy - 0.036f;
         if (safeCyMin > safeCyMax) {
             float midY = 0.5f * (minY + maxY);
             safeCyMin = midY;
@@ -873,28 +925,21 @@ public final class LauncherWorld {
 
         orbitCenterNormX = clamp(orbitOriginNormX, safeCxMin, safeCxMax);
         orbitCenterNormY = clamp(orbitOriginNormY, safeCyMin, safeCyMax);
-
-        // Place ▶ START cleanly below the lifted app's title label (zero label overlap!)
-        float labelGapY = landscape ? 0.078f : 0.062f;
-        orbitStartNormX = clamp(orbitCenterNormX, minX + orbitStartNormHalfW + 0.005f, maxX - orbitStartNormHalfW - 0.005f);
-        orbitStartNormY = clamp(
-                orbitCenterNormY + parentRy + labelGapY + orbitStartNormHalfH,
-                minY + orbitStartNormHalfH,
-                maxY - orbitStartNormHalfH
-        );
+        orbitStartNormX = orbitCenterNormX;
+        orbitStartNormY = orbitCenterNormY;
 
         if (orbitSubCount == 0) return;
 
-        // Symmetrical wide upper-horizon fan: huge horizontal & vertical breathing room for every sphere + label!
+        // Symmetrical 360° diagonal diamond layout (zero crowding, zero label overlap!)
         float[] anglesDeg;
         if (orbitSubCount == 1) {
             anglesDeg = new float[]{-90f};
         } else if (orbitSubCount == 2) {
-            anglesDeg = new float[]{-128f, -52f};
+            anglesDeg = new float[]{-180f, 0f};
         } else if (orbitSubCount == 3) {
-            anglesDeg = new float[]{-148f, -90f, -32f};
+            anglesDeg = new float[]{-90f, 150f, 30f};
         } else {
-            anglesDeg = new float[]{-162f, -114f, -66f, -18f};
+            anglesDeg = new float[]{-135f, -45f, 135f, 45f};
         }
 
         for (int i = 0; i < orbitSubCount; i++) {
@@ -907,27 +952,22 @@ public final class LauncherWorld {
         }
     }
 
-    /** Returns -2=outside, -1=center orb or START pill, 0..3=sub-orb index. */
+    /** Returns -2=outside, -1=center orb, 0..3=sub-orb index. */
     public int hitTestOrbit(float normX, float normY) {
         if (!orbitOpen) return -2;
         for (int i = 0; i < orbitSubCount; i++) {
             float dx = normX - orbitSubNormX[i];
             float dy = (normY - orbitSubNormY[i]) / Math.max(0.35f, aspect);
-            float hitR = orbitSubNormR[i] * 1.28f;
+            float hitR = orbitSubNormR[i] * 1.32f;
             if (dx * dx + dy * dy <= hitR * hitR) {
                 return i;
             }
         }
-        // Center orb
+        // Center orb (tap directly to open app)
         float cx = normX - orbitCenterNormX;
         float cy = (normY - orbitCenterNormY) / Math.max(0.35f, aspect);
         float cR = orbitCenterNormR * 1.15f;
         if (cx * cx + cy * cy <= cR * cR) return -1;
-        // ▶ START gate pill
-        if (Math.abs(normX - orbitStartNormX) <= orbitStartNormHalfW * 1.20f
-                && Math.abs(normY - orbitStartNormY) <= orbitStartNormHalfH * 1.45f) {
-            return -1;
-        }
         return -2;
     }
 
@@ -940,9 +980,31 @@ public final class LauncherWorld {
                 && normY <= (azRailBotNorm + 0.030f);
     }
 
-    public float getAzTickNormY(int tickIdx) {
-        float t = (AZ_TICK_COUNT > 1) ? ((float) clampInt(tickIdx, 0, AZ_TICK_COUNT - 1) / (AZ_TICK_COUNT - 1)) : 0f;
+    /** Maps active sidebar index [0..activeAzCount-1] smoothly along the Glass Tube height. */
+    public float getAzTickNormY(int activeIdx) {
+        if (activeAzCount <= 1) {
+            return 0.5f * (azRailTopNorm + azRailBotNorm);
+        }
+        float t = (float) clampInt(activeIdx, 0, activeAzCount - 1) / (float) (activeAzCount - 1);
         return azRailTopNorm + t * (azRailBotNorm - azRailTopNorm);
+    }
+
+    public char getActiveAzChar(int activeIdx) {
+        if (activeIdx >= 0 && activeIdx < activeAzCount) return activeAzChars[activeIdx];
+        return 'A';
+    }
+
+    public int getActiveAzOrigIdx(int activeIdx) {
+        if (activeIdx >= 0 && activeIdx < activeAzCount) return activeAzOrigIdx[activeIdx];
+        return 0;
+    }
+
+    /** Returns the active sidebar index for char c, or -1 if no installed app starts with c! */
+    public int findActiveAzIndexForChar(char c) {
+        for (int i = 0; i < activeAzCount; i++) {
+            if (activeAzChars[i] == c) return i;
+        }
+        return -1;
     }
 
     public static char getAzTickChar(int tickIdx) {
@@ -965,14 +1027,14 @@ public final class LauncherWorld {
             // Sliding downwards (+dy) pitches 3D app logos DOWN; sliding upwards (-dy) pitches them UP!
             if (Math.abs(dySlide) > 0.0005f) {
                 if (dySlide * scrollPitchDrive < 0f) {
-                    scrollPitchDrive = 0f; // Instant crisp reversal when switching scroll direction!
+                    scrollPitchDrive = 0f;
                 }
-                scrollPitchDrive = clamp(scrollPitchDrive + dySlide * 13.5f, -0.68f, 0.68f);
+                scrollPitchDrive = clamp(scrollPitchDrive + dySlide * 11.5f, -0.58f, 0.58f);
                 for (int i = 0; i < ORBS_PER_PAGE; i++) {
                     if (dySlide * slotRotVelX[i] < 0f) {
                         slotRotVelX[i] *= 0.15f;
                     }
-                    slotRotVelX[i] += clamp(dySlide * 56.0f, -6.5f, 6.5f);
+                    slotRotVelX[i] += clamp(dySlide * 42.0f, -4.8f, 4.8f);
                 }
             }
         }
@@ -981,9 +1043,11 @@ public final class LauncherWorld {
         if (!wasActive || (!scrubberLetterLocked && normX >= lockThresholdX)) {
             // Zone 1 (sliding the 3D ball inside the right-edge Glass Tube): filters the REAL 3D honeycomb grid live!
             float t = clamp((normY - azRailTopNorm) / Math.max(0.05f, azRailBotNorm - azRailTopNorm), 0f, 1f);
-            int idx = clampInt(Math.round(t * (AZ_TICK_COUNT - 1)), 0, AZ_TICK_COUNT - 1);
+            float fIdx = t * Math.max(0, activeAzCount - 1);
+            int idx = clampInt(Math.round(fIdx), 0, Math.max(0, activeAzCount - 1));
             scrubberDropletTargetY = getAzTickNormY(idx);
             if (!wasActive) scrubberDropletY = scrubberDropletTargetY;
+
             if (idx != scrubberLetterIdx || !wasActive) {
                 scrubberLetterIdx = idx;
                 scrubberFanScrollOffset = 0;
@@ -1001,6 +1065,19 @@ public final class LauncherWorld {
                 rebuildFilteredCategory();
                 popVisibleOrbsCascade();
                 rebuildVisibleOrbs();
+            } else if (tubeFilterActive && pageCount > 1) {
+                // Multi-page letter (e.g. 'M' with 2+ pages): sliding down inside its slot smoothly scrolls sub-pages!
+                float subFrac;
+                if (activeAzCount <= 1) {
+                    subFrac = t;
+                } else {
+                    subFrac = clamp((fIdx - (idx - 0.5f)), 0f, 0.999f);
+                }
+                int targetSubPage = clampInt((int) Math.floor(subFrac * pageCount), 0, pageCount - 1);
+                if (targetSubPage != pageIndex) {
+                    pageIndex = targetSubPage;
+                    rebuildVisibleOrbs();
+                }
             }
             scrubberFocusedSlot = -1;
         } else if (normX < lockThresholdX) {
@@ -1013,7 +1090,6 @@ public final class LauncherWorld {
             int maxOffset = Math.max(0, scrubberLetterTotalApps - MAX_SCRUBBER_FAN);
             if (maxOffset > 0) {
                 float dragDeltaY = normY - scrubberLockAnchorY;
-                // Scale step to remaining downward screen travel so lower letters (N-Z) reach the last app cleanly
                 float availDown = Math.max(0.14f, gridBotNorm - scrubberLockAnchorY);
                 float stepPerApp = Math.min(0.034f, Math.max(0.014f, availDown / (float) maxOffset));
                 int stepOffset = Math.round(dragDeltaY / stepPerApp);
@@ -1021,12 +1097,16 @@ public final class LauncherWorld {
                 if (newOff != scrubberFanScrollOffset) {
                     scrubberFanScrollOffset = newOff;
                     refreshScrubberFanSlice();
+                    // Sync real 3D honeycomb grid page to match dense scroll position!
+                    int syncedPage = clampInt(newOff / ORBS_PER_PAGE, 0, Math.max(0, pageCount - 1));
+                    if (syncedPage != pageIndex) {
+                        pageIndex = syncedPage;
+                        rebuildVisibleOrbs();
+                    }
                 }
             }
-            // Snap focus to nearest fanned orb
             scrubberFocusedSlot = findNearestScrubberFanSlot(normX, normY);
         } else {
-            // Slid back right onto rail -> unlock letter
             scrubberLetterLocked = false;
             scrubberFocusedSlot = -1;
         }
@@ -1047,13 +1127,8 @@ public final class LauncherWorld {
             }
         }
 
-        // Lift directly on rail: if >10 apps overflow the 3D grid keep scrollable fan open, else immediately unlock grid!
-        if (normX >= azRailLeftNorm - 0.06f && scrubberLetterTotalApps > ORBS_PER_PAGE && scrubberFanCount > 0) {
-            scrubberKeepOpen = true;
-            scrubberLetterLocked = true;
-            return -1;
-        }
-
+        // Lift on rail: close thumb scrub cleanly while keeping tubeFilterActive on the 3D honeycomb grid
+        // so multi-page letters (e.g. 'M' with 2 pages) scroll directly & smoothly in the 3D grid!
         closeScrubber();
         return -1;
     }
@@ -1106,9 +1181,9 @@ public final class LauncherWorld {
         settledTimerSec = 0f;
     }
 
-    private void rebuildLetterApps(int tickIdx) {
+    private void rebuildLetterApps(int activeIdx) {
         scrubberLetterTotalApps = 0;
-        char target = getAzTickChar(tickIdx);
+        char target = getActiveAzChar(activeIdx);
         for (int i = 0; i < totalApps; i++) {
             if (appSortLetter[i] == target) {
                 letterApps[scrubberLetterTotalApps++] = i;
@@ -1184,25 +1259,27 @@ public final class LauncherWorld {
 
     // --- Hit Testing ---
 
+    public boolean isInsideTopBar(float normX, float normY) {
+        return Math.abs(normY - catBarNormY) <= catBarHalfH * 1.65f;
+    }
+
     public int hitTestCategoryBar(float normX, float normY) {
         if (Math.abs(normY - catBarNormY) > catBarHalfH * 1.65f) return -1;
-        if (normX < 0.04f || normX > 0.96f) return -1;
+        if (normX < 0.02f || normX > 0.98f) return -1;
         // Evaluate exact pill centers matching VitaLauncherRenderer
         float[] centers = getCategoryPillCentersX();
         float[] halfWs = getCategoryPillHalfWidths();
         for (int i = 0; i < CATEGORY_COUNT; i++) {
-            if (Math.abs(normX - centers[i]) <= halfWs[i] + 0.015f) {
+            if (Math.abs(normX - centers[i]) <= halfWs[i] + 0.012f) {
                 return i;
             }
         }
         return -1;
     }
 
+    /** Top-right Settings orb removed; Settings now opens via hold-down on empty Home or top bar. */
     public boolean hitTestCornerOrb(float normX, float normY) {
-        float dx = normX - cornerOrbNormX;
-        float dy = (normY - cornerOrbNormY) / Math.max(0.35f, aspect);
-        float r = cornerOrbNormR * 2.15f;
-        return dx * dx + dy * dy <= r * r;
+        return false;
     }
 
     public int hitTestOrb(float normX, float normY) {
@@ -1236,11 +1313,11 @@ public final class LauncherWorld {
     }
 
     private void computeCategoryPillLayout() {
-        // 6 Play-Store categories fit cleanly beside the Settings button in both portrait & landscape!
+        // 6 Play-Store categories span symmetrically across the full PS Vita Top Bar!
         float totalW = 0f;
         float gap = (aspect >= 1.0f) ? 0.016f : 0.010f;
-        float baseHw = (aspect >= 1.0f) ? 0.058f : 0.055f;
-        float activeBoost = (aspect >= 1.0f) ? 0.024f : 0.024f;
+        float baseHw = (aspect >= 1.0f) ? 0.064f : 0.062f;
+        float activeBoost = (aspect >= 1.0f) ? 0.024f : 0.022f;
         for (int i = 0; i < CATEGORY_COUNT; i++) {
             float d = categoryWrapSwipe
                     ? wrappedDistance(categoryVisualPos, i, CATEGORY_COUNT)
@@ -1250,7 +1327,7 @@ public final class LauncherWorld {
             totalW += catHalfWsTmp[i] * 2f;
         }
         totalW += gap * (CATEGORY_COUNT - 1);
-        float cursor = 0.458f - totalW * 0.5f;
+        float cursor = 0.500f - totalW * 0.5f;
         for (int i = 0; i < CATEGORY_COUNT; i++) {
             catCentersTmp[i] = cursor + catHalfWsTmp[i];
             cursor += catHalfWsTmp[i] * 2f + gap;
@@ -1263,10 +1340,10 @@ public final class LauncherWorld {
         float dt = clamp(rawDt, 0.001f, 0.033f);
         waveTimePulse += dt;
 
-        // 1. Lively free-floating tilt drift & inertial sway (visible, responsive 3D orb motion!)
-        float targetSwayX = clamp(gx * 0.048f + inertX * 0.0045f, -0.075f, 0.075f);
-        float targetSwayY = clamp((gy + 1.0f) * 0.036f + inertY * 0.0038f, -0.055f, 0.055f);
-        float swayAlpha = Math.min(1f, dt * 9.5f);
+        // 1. Subtle, silky PS Vita depth parallax sway (zero wild loose-jelly drift!)
+        float targetSwayX = clamp(gx * 0.026f + inertX * 0.0012f, -0.032f, 0.032f);
+        float targetSwayY = clamp((gy + 1.0f) * 0.020f + inertY * 0.0010f, -0.024f, 0.024f);
+        float swayAlpha = Math.min(1f, dt * 8.0f);
         swayX += (targetSwayX - swayX) * swayAlpha;
         swayY += (targetSwayY - swayY) * swayAlpha;
 
@@ -1325,46 +1402,45 @@ public final class LauncherWorld {
             toastTimerSec = Math.max(0f, toastTimerSec - dt);
         }
 
-        // 4. Per-slot free-floating reactive 3D spring tethers + individual gravity/inertia + scroll-direction 3D pitching!
+        // 4. Composed, critically-damped PS Vita 3D elastic tethers + directional scroll-bar pitching!
         boolean anySlotMoving = false;
-        // Smooth decay of directional scroll pitch so logos point in the slide direction, then level smoothly
-        scrollPitchDrive *= (float) Math.exp(-dt * (scrubberActive || vertDragging ? 4.2f : 7.5f));
+        scrollPitchDrive *= (float) Math.exp(-dt * (scrubberActive || vertDragging ? 4.4f : 8.0f));
         if (Math.abs(scrollPitchDrive) < 0.002f) scrollPitchDrive = 0f;
-        float scrollDirPitch = clamp(scrollPitchDrive + tubeBallVelY * 0.42f - pageVel * 0.22f, -0.64f, 0.64f);
+        float scrollDirPitch = clamp(scrollPitchDrive + tubeBallVelY * 0.36f - pageVel * 0.18f, -0.58f, 0.58f);
 
-        float gravForceX = clamp(gx, -1.2f, 1.2f) * 4.2f + clamp(inertX, -8f, 8f) * 0.32f;
-        float gravForceY = clamp(gy + 1.0f, -1.2f, 1.2f) * 3.0f + clamp(inertY, -8f, 8f) * 0.24f;
-        boolean hasExternalAccel = Math.abs(gx) > 0.14f || Math.abs(gy + 1.0f) > 0.14f
-                || Math.abs(inertX) > 0.55f || Math.abs(inertY) > 0.55f;
+        float gravForceX = clamp(gx, -1.0f, 1.0f) * 1.45f + clamp(inertX, -5f, 5f) * 0.08f;
+        float gravForceY = clamp(gy + 1.0f, -1.0f, 1.0f) * 1.05f + clamp(inertY, -5f, 5f) * 0.06f;
+        boolean hasExternalAccel = Math.abs(gx) > 0.18f || Math.abs(gy + 1.0f) > 0.18f
+                || Math.abs(inertX) > 1.2f || Math.abs(inertY) > 1.2f;
 
         for (int i = 0; i < ORBS_PER_PAGE; i++) {
-            float k = 88.0f + (i % 4) * 14.0f;
-            float c = 8.4f + (i % 3) * 1.1f;
-            float massScale = 0.85f + (i % 5) * 0.08f;
+            float k = 148.0f + (i % 3) * 12.0f;
+            float c = 16.5f + (i % 3) * 1.2f;
+            float massScale = 0.92f + (i % 4) * 0.05f;
 
             float fx = hasExternalAccel ? (gravForceX * massScale) : 0f;
             float fy = hasExternalAccel ? (gravForceY * massScale * aspect) : 0f;
             float ax = (fx - slotOffX[i] * k) - slotVelX[i] * c;
             float ay = (fy - slotOffY[i] * k) - slotVelY[i] * c;
-            float az = -slotOffZ[i] * 180f - slotVelZ[i] * 14f;
+            float az = -slotOffZ[i] * 210f - slotVelZ[i] * 18f;
 
             slotVelX[i] += ax * dt;
-            slotOffX[i] = clamp(slotOffX[i] + slotVelX[i] * dt, -0.095f, 0.095f);
+            slotOffX[i] = clamp(slotOffX[i] + slotVelX[i] * dt, -0.024f, 0.024f);
             slotVelY[i] += ay * dt;
-            slotOffY[i] = clamp(slotOffY[i] + slotVelY[i] * dt, -0.075f, 0.075f);
+            slotOffY[i] = clamp(slotOffY[i] + slotVelY[i] * dt, -0.020f, 0.020f);
             slotVelZ[i] += az * dt;
-            slotOffZ[i] = clamp(slotOffZ[i] + slotVelZ[i] * dt, -0.75f, 0.75f);
+            slotOffZ[i] = clamp(slotOffZ[i] + slotVelZ[i] * dt, -0.22f, 0.22f);
 
-            float targetRotY = clamp(gx * 0.42f + slotVelX[i] * 1.85f, -0.58f, 0.58f);
-            float targetRotX = clamp(-(gy + 1.0f) * 0.18f + slotVelY[i] * 2.10f + scrollDirPitch, -0.66f, 0.66f);
-            float rAccY = (targetRotY - slotRotY[i]) * 110f - slotRotVelY[i] * 9.5f;
-            float rAccX = (targetRotX - slotRotX[i]) * 145f - slotRotVelX[i] * 11.5f;
+            float targetRotY = clamp(gx * 0.22f + slotVelX[i] * 0.95f, -0.26f, 0.26f);
+            float targetRotX = clamp(-(gy + 1.0f) * 0.12f + slotVelY[i] * 0.95f + scrollDirPitch, -0.58f, 0.58f);
+            float rAccY = (targetRotY - slotRotY[i]) * 145f - slotRotVelY[i] * 15.0f;
+            float rAccX = (targetRotX - slotRotX[i]) * 160f - slotRotVelX[i] * 14.5f;
             slotRotVelY[i] += rAccY * dt;
-            slotRotY[i] = clamp(slotRotY[i] + slotRotVelY[i] * dt, -0.72f, 0.72f);
+            slotRotY[i] = clamp(slotRotY[i] + slotRotVelY[i] * dt, -0.32f, 0.32f);
             slotRotVelX[i] += rAccX * dt;
-            slotRotX[i] = clamp(slotRotX[i] + slotRotVelX[i] * dt, -0.70f, 0.70f);
+            slotRotX[i] = clamp(slotRotX[i] + slotRotVelX[i] * dt, -0.60f, 0.60f);
 
-            float sAcc = (1.0f - slotScale[i]) * 360f - slotScaleVel[i] * 18f;
+            float sAcc = (1.0f - slotScale[i]) * 360f - slotScaleVel[i] * 20f;
             slotScaleVel[i] += sAcc * dt;
             slotScale[i] += slotScaleVel[i] * dt;
 
@@ -1379,9 +1455,6 @@ public final class LauncherWorld {
                 anySlotMoving = true;
             }
         }
-
-        // Soft elastic orb-on-orb neighbor bumping so moving orbs physically knock neighbors aside!
-        resolveVisibleOrbRepulsion();
 
         // 5. 3D LiveArea Orbit & 32ms-staggered fluid budding springs
         float targetOrbit = orbitOpen ? 1.0f : 0.0f;
@@ -1487,7 +1560,7 @@ public final class LauncherWorld {
     }
 
     public boolean isIdleSettled() {
-        return settledTimerSec >= 0.35f && !poolActive;
+        return settledTimerSec >= 0.85f && !poolActive;
     }
 
     public boolean hasActiveGooeyMerge() {
@@ -1524,7 +1597,7 @@ public final class LauncherWorld {
     private void rebuildFilteredCategory() {
         filteredCount = 0;
         if (tubeFilterActive) {
-            char target = getAzTickChar(tubeFilterLetterIdx);
+            char target = getActiveAzChar(tubeFilterLetterIdx);
             for (int i = 0; i < totalApps; i++) {
                 if (appSortLetter[i] == target) {
                     filteredApps[filteredCount++] = i;
@@ -1535,53 +1608,15 @@ public final class LauncherWorld {
             for (int i = 0; i < totalApps; i++) {
                 filteredApps[filteredCount++] = i;
             }
-        } else if (categoryIndex == 0) {
-            // Home: ONLY the user's favorited apps — stays genuinely empty when cleared!
-            for (int i = 0; i < pinnedCount; i++) {
-                filteredApps[filteredCount++] = pinnedIndices[i];
-            }
-        } else {
-            // Smart Sections: Social (1), Media (2), Games (3), Tools (4)
-            for (int i = 0; i < totalApps; i++) {
-                if (appCategory[i] == categoryIndex) {
-                    filteredApps[filteredCount++] = i;
-                }
-            }
+        } else if (categoryIndex >= 0 && categoryIndex < CATEGORY_COUNT) {
+            int n = catCounts[categoryIndex];
+            System.arraycopy(catApps[categoryIndex], 0, filteredApps, 0, n);
+            filteredCount = n;
         }
         pageCount = Math.max(1, (filteredCount + ORBS_PER_PAGE - 1) / ORBS_PER_PAGE);
         if (pageIndex >= pageCount) {
             pageIndex = pageCount - 1;
             pageVisualPos = pageIndex;
-        }
-    }
-
-    private void resolveVisibleOrbRepulsion() {
-        // Skip inter-page repulsion while two pages are scrolling smoothly past each other
-        if (vertDragging || Math.abs(pageVisualPos - pageIndex) > 0.02f) return;
-        int n = Math.min(visibleOrbCount, ORBS_PER_PAGE);
-        float minD = baseOrbNormR * 2.08f;
-        float minDSq = minD * minD;
-        float invAsp = 1.0f / Math.max(0.35f, aspect);
-        for (int i = 0; i < n; i++) {
-            for (int j = i + 1; j < n; j++) {
-                float dx = orbNormX[j] - orbNormX[i];
-                float dy = (orbNormY[j] - orbNormY[i]) * invAsp;
-                float dSq = dx * dx + dy * dy;
-                if (dSq > 1e-6f && dSq < minDSq) {
-                    float d = (float) Math.sqrt(dSq);
-                    float pen = (minD - d) * 0.42f;
-                    float nx = dx / d;
-                    float ny = dy / d;
-                    slotOffX[i] -= nx * pen;
-                    slotOffY[i] -= ny * pen * aspect;
-                    slotOffX[j] += nx * pen;
-                    slotOffY[j] += ny * pen * aspect;
-                    slotVelX[i] -= nx * pen * 6.5f;
-                    slotVelY[i] -= ny * pen * 6.5f * aspect;
-                    slotVelX[j] += nx * pen * 6.5f;
-                    slotVelY[j] += ny * pen * 6.5f * aspect;
-                }
-            }
         }
     }
 
@@ -1591,58 +1626,81 @@ public final class LauncherWorld {
         boolean landscape = aspect >= 1.0f;
         float gridW = (azRailLeftNorm - 0.030f) - gridLeftNorm;
         float rPadY = baseOrbNormR * aspect;
-        float topCenterY = gridTopNorm + rPadY + (landscape ? 0.045f : 0.022f);
-        float botCenterY = gridBotNorm - rPadY - (landscape ? 0.065f : 0.032f);
+        float topCenterY = gridTopNorm + rPadY + (landscape ? 0.028f : 0.020f);
+        float botCenterY = gridBotNorm - rPadY - (landscape ? 0.048f : 0.030f);
         float rowStepY = landscape ? Math.max(0.08f, (botCenterY - topCenterY)) : ((botCenterY - topCenterY) / 3.0f);
 
         float strideY = getPageStrideY();
+        float strideX = 1.04f;
         float pullOffsetY = pullSearchProgress * 0.14f - swipeUpDrawerProgress * 0.12f;
-        float catShiftX = getClampedCategoryDelta() * 0.78f;
         float dimFactor = Math.max(orbitProgress * 0.68f, settingsProgress * 0.76f);
 
         float[] colFracs = landscape ? SLOT_COL_FRAC_LAND : SLOT_COL_FRAC;
         int[] rowIdxs = landscape ? SLOT_ROW_IDX_LAND : SLOT_ROW_IDX;
 
+        // TRUE DUAL-CATEGORY HORIZONTAL GLIDE: outgoing AND incoming categories both remain visible until off-screen!
+        if (!allAppsDrawerOpen && !tubeFilterActive) {
+            int cBase = (int) Math.floor(categoryVisualPos);
+            float cFrac = categoryVisualPos - cBase;
+            if (cFrac > 0.004f && cFrac < 0.996f) {
+                int cat0 = categoryWrapSwipe ? floorMod(cBase, CATEGORY_COUNT) : clampInt(cBase, 0, CATEGORY_COUNT - 1);
+                int cat1 = categoryWrapSwipe ? floorMod(cBase + 1, CATEGORY_COUNT) : clampInt(cBase + 1, 0, CATEGORY_COUNT - 1);
+                float dx0 = -cFrac * strideX;
+                float dx1 = (1.0f - cFrac) * strideX;
+                int page0 = (cat0 == categoryIndex) ? pageIndex : 0;
+                int page1 = (cat1 == categoryIndex) ? pageIndex : 0;
+                emitFromList(catApps[cat0], catCounts[cat0], page0, cat0 == categoryIndex, pullOffsetY, dx0, dimFactor,
+                        gridW, topCenterY, rowStepY, colFracs, rowIdxs);
+                if (cat1 != cat0) {
+                    emitFromList(catApps[cat1], catCounts[cat1], page1, cat1 == categoryIndex, pullOffsetY, dx1, dimFactor,
+                            gridW, topCenterY, rowStepY, colFracs, rowIdxs);
+                }
+                return;
+            }
+        }
+
+        float catShiftX = getClampedCategoryDelta() * strideX;
         int baseRaw = (int) Math.floor(pageVisualPos);
         float frac = pageVisualPos - baseRaw;
         boolean dualPage = (pageCount > 1) && (frac > 0.004f && frac < 0.996f);
 
         if (!dualPage) {
             float pageShiftY = (pageIndex - pageVisualPos) * strideY + pullOffsetY;
-            emitPageOrbs(pageIndex, true, pageShiftY, catShiftX, dimFactor,
+            emitFromList(filteredApps, filteredCount, pageIndex, true, pageShiftY, catShiftX, dimFactor,
                     gridW, topCenterY, rowStepY, colFracs, rowIdxs);
         } else {
             int p0 = floorMod(baseRaw, pageCount);
             int p1 = floorMod(baseRaw + 1, pageCount);
             float dy0 = -frac * strideY + pullOffsetY;
             float dy1 = (1.0f - frac) * strideY + pullOffsetY;
-            emitPageOrbs(p0, p0 == pageIndex, dy0, catShiftX, dimFactor,
+            emitFromList(filteredApps, filteredCount, p0, p0 == pageIndex, dy0, catShiftX, dimFactor,
                     gridW, topCenterY, rowStepY, colFracs, rowIdxs);
             if (p1 != p0) {
-                emitPageOrbs(p1, p1 == pageIndex, dy1, catShiftX, dimFactor,
+                emitFromList(filteredApps, filteredCount, p1, p1 == pageIndex, dy1, catShiftX, dimFactor,
                         gridW, topCenterY, rowStepY, colFracs, rowIdxs);
             }
         }
     }
 
-    private void emitPageOrbs(
+    private void emitFromList(
+            int[] appList, int listCount,
             int targetPage, boolean isPrimaryPage, float pageShiftY, float catShiftX, float dimFactor,
             float gridW, float topCenterY, float rowStepY, float[] colFracs, int[] rowIdxs
     ) {
         int start = targetPage * ORBS_PER_PAGE;
-        int count = Math.min(ORBS_PER_PAGE, Math.max(0, filteredCount - start));
-        float swipeArcDepth = -0.52f * Math.min(1f, Math.abs(catShiftX) * 1.4f + Math.abs(pageShiftY) * 0.35f);
+        int count = Math.min(ORBS_PER_PAGE, Math.max(0, listCount - start));
+        float swipeArcDepth = -0.42f * Math.min(1f, Math.abs(catShiftX) * 0.95f + Math.abs(pageShiftY) * 0.35f);
 
         for (int i = 0; i < count && visibleOrbCount < MAX_VISIBLE_ORBS; i++) {
-            int appIdx = filteredApps[start + i];
+            int appIdx = appList[start + i];
             float baseX = gridLeftNorm + colFracs[i] * gridW;
             float baseY = topCenterY + rowIdxs[i] * rowStepY;
 
-            // Subtle autonomous zero-G floating breath (keeps the 3D orbs alive!)
-            float phase = waveTimePulse * 1.35f + i * 0.85f;
-            float floatX = (float) Math.sin(phase) * 0.0045f * (1f - dimFactor);
-            float floatY = (float) Math.cos(phase * 0.82f) * 0.0038f * (1f - dimFactor);
-            float floatZ = (float) Math.sin(phase * 0.95f + 1.1f) * 0.065f * (1f - dimFactor);
+            // Gentle PS Vita zero-G floating breath (calm & dignified)
+            float phase = waveTimePulse * 1.15f + i * 0.85f;
+            float floatX = (float) Math.sin(phase) * 0.0024f * (1f - dimFactor);
+            float floatY = (float) Math.cos(phase * 0.82f) * 0.0020f * (1f - dimFactor);
+            float floatZ = (float) Math.sin(phase * 0.90f + 1.1f) * 0.042f * (1f - dimFactor);
 
             // Pinch-in pulls orbs gently toward upper rack cluster
             float rackX = 0.5f + (baseX - 0.5f) * 0.52f;
@@ -1659,12 +1717,12 @@ public final class LauncherWorld {
             float ny = py + offY + swayY * 0.55f + floatY + pageShiftY;
 
             boolean isOrbitParent = (orbitProgress > 0.01f && appIdx == orbitParentAppIdx);
-            // Only cull individual orbs once completely past the top/bottom screen edge (NEVER disappear mid-screen!)
-            if (!isOrbitParent && (ny < -0.16f || ny > 1.16f)) {
+            // Only cull individual orbs once completely past the screen edges (NEVER vanish mid-swipe!)
+            if (!isOrbitParent && (ny < -0.16f || ny > 1.16f || nx < -0.18f || nx > 1.18f)) {
                 continue;
             }
 
-            // Smooth top-bar clearance & outer-edge fade: scrolling orbs glide cleanly BEHIND the top Category Bar (zero slicing!)
+            // Smooth top-bar clearance & outer-edge fade: scrolling orbs glide cleanly BEHIND the PS Vita Top Bar!
             float edgeAlpha = 1.0f;
             float topBarRecess = 0.0f;
             if (!isOrbitParent) {
@@ -1679,6 +1737,11 @@ public final class LauncherWorld {
                     edgeAlpha = clamp((ny - topFadeLo) / Math.max(0.05f, topFadeHi - topFadeLo), 0f, 1f);
                 } else if (ny > 0.96f) {
                     edgeAlpha = clamp((1.14f - ny) / 0.18f, 0f, 1f);
+                }
+                if (nx < 0.02f) {
+                    edgeAlpha *= clamp((nx + 0.16f) / 0.18f, 0f, 1f);
+                } else if (nx > 0.96f) {
+                    edgeAlpha *= clamp((1.14f - nx) / 0.18f, 0f, 1f);
                 }
             }
 
@@ -1695,15 +1758,15 @@ public final class LauncherWorld {
                 orbDepthZ[outIdx] = 1.15f * orbitProgress;
                 orbScale[outIdx] = 1.0f + 0.26f * orbitProgress;
                 orbAlpha[outIdx] = 1.0f;
-                rxRad = (float) Math.sin(waveTimePulse * 1.6f) * 0.09f;
-                ryRad = (float) Math.cos(waveTimePulse * 1.2f) * 0.14f;
+                rxRad = (float) Math.sin(waveTimePulse * 1.4f) * 0.07f;
+                ryRad = (float) Math.cos(waveTimePulse * 1.1f) * 0.10f;
             } else {
                 orbDepthZ[outIdx] = 0.14f + offZ + floatZ + swipeArcDepth - topBarRecess - 1.45f * dimFactor;
                 float pinchScale = 1.0f - 0.48f * pinchProgress;
                 orbScale[outIdx] = sScale * pinchScale * (1.0f - 0.08f * dimFactor);
                 orbAlpha[outIdx] = (1.0f - dimFactor) * edgeAlpha;
-                rxRad = slotRotX[i] + (float) Math.sin(phase * 0.9f) * 0.055f;
-                ryRad = (isPrimaryPage ? slotRotY[i] : 0f) + (float) Math.cos(phase * 0.75f) * 0.065f - catShiftX * 0.65f;
+                rxRad = slotRotX[i] + (float) Math.sin(phase * 0.8f) * 0.035f;
+                ryRad = (isPrimaryPage ? slotRotY[i] : 0f) + (float) Math.cos(phase * 0.7f) * 0.042f - clamp(catShiftX * 0.45f, -0.45f, 0.45f);
             }
             orbNormR[outIdx] = baseOrbNormR * orbScale[outIdx];
             orbTiltX[outIdx] = swayX * 14f;

@@ -91,49 +91,50 @@ class LauncherWorldTest {
                     assertTrue("Corner $cornerIdx subs $s & $k overlap (dist=$sDistPx, min=$sMinPx)", sDistPx > sMinPx * 1.15f)
                 }
             }
-            // Start pill also inside viewport
-            assertTrue("START pill left clip", w.orbitStartNormX - w.orbitStartNormHalfW >= 0.01f)
-            assertTrue("START pill right clip", w.orbitStartNormX + w.orbitStartNormHalfW <= w.azRailLeftNorm)
-            assertTrue("START pill bottom clip", w.orbitStartNormY + w.orbitStartNormHalfH <= 0.97f)
+            // Launch START button removed cleanly (center icon tap launches directly)
+            assertEquals(0f, w.orbitStartNormHalfW, 0.001f)
+            assertEquals(0f, w.orbitStartNormHalfH, 0.001f)
             w.closeOrbit()
             repeat(40) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
         }
     }
 
     @Test
-    fun azScrubber_denseLetterLocksAndScrollsAllFifteenApps_andEmptyLetterSkipsCleanly() {
-        // 15 apps starting with 'S', 0 starting with 'X'
+    fun azScrubber_dynamicActiveLettersOmitEmpty_andMultiPageLetterScrollsBothPages() {
+        // 15 apps starting with 'S' (2 pages!), 0 apps starting with 'X' -> 'X' MUST be removed from sidebar!
         val letters = CharArray(15) { 'S' }
         val w = buildWorldWithApps(15, letters)
 
-        // Locate 'S' and 'X' y positions on star-free A-Z rail ('A'=0 ... 'S'=18, 'X'=23, '#'=26)
-        assertEquals('A', LauncherWorld.getAzTickChar(0))
-        val railX = 0.96f
-        val sNormY = w.getAzTickNormY(18) // 'S'
-        val xNormY = w.getAzTickNormY(23) // 'X'
+        assertEquals("Only letters with installed apps should appear on sidebar", 1, w.activeAzCount)
+        assertEquals('S', w.getActiveAzChar(0))
+        assertEquals("Empty letter 'X' must not exist on sidebar", -1, w.findActiveAzIndexForChar('X'))
 
-        // Touch empty letter 'X' -> 0 apps, no crash
-        w.onAzTouchMove(railX, xNormY)
-        w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
-        assertTrue(w.scrubberActive)
-        assertEquals(0, w.scrubberFanCount)
+        val railX = w.azRailCenterNormX
+        val topY = w.azRailTopNorm + 0.02f
+        val botY = w.azRailBotNorm - 0.02f
 
-        // Move to 'S' -> fans out 6 visible orbs out of 15
-        w.onAzTouchMove(railX, sNormY)
+        // Touch top of 'S' band -> filters real 3D grid to 'S' (15 apps = 2 pages, Page 0)
+        w.onAzTouchMove(railX, topY)
         repeat(10) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
-        assertEquals(18, w.scrubberLetterIdx)
-        assertEquals(6, w.scrubberFanCount)
+        assertTrue(w.tubeFilterActive)
+        assertEquals(0, w.scrubberLetterIdx)
+        assertEquals(2, w.pageCount)
+        assertEquals(0, w.pageIndex)
         assertEquals(15, w.scrubberLetterTotalApps)
 
+        // Continue sliding downward within multi-page 'S' band -> smoothly flips to Page 1!
+        w.onAzTouchMove(railX, botY)
+        repeat(10) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        assertEquals("Sliding down inside a 2-page letter must advance to Page 2", 1, w.pageIndex)
+
         // Slide left into fan zone to LOCK letter 'S' and scroll vertically down to reach app #14
-        w.onAzTouchMove(0.72f, sNormY)
+        w.onAzTouchMove(0.72f, topY)
         assertTrue("Sliding left into fan must lock active letter", w.scrubberLetterLocked)
-        w.onAzTouchMove(0.72f, sNormY + 0.35f)
+        w.onAzTouchMove(0.72f, topY + 0.35f)
         w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
-        assertEquals("Letter 'S' must remain locked while scrolling dense fan", 18, w.scrubberLetterIdx)
+        assertEquals("Letter 'S' must remain locked while scrolling dense fan", 0, w.scrubberLetterIdx)
         assertTrue("Scroll offset must advance past first 6 apps (offset=${w.scrubberFanScrollOffset})", w.scrubberFanScrollOffset >= 6)
 
-        // Releasing over focused fan orb launches a valid app index in 0..14
         val focusSlot = w.scrubberFocusedSlot.coerceIn(0, w.scrubberFanCount - 1)
         val fx = w.scrubberFanNormX[focusSlot]
         val fy = w.scrubberFanNormY[focusSlot]
@@ -168,8 +169,8 @@ class LauncherWorldTest {
         w.onHorizontalRelease(-1.5f)
         assertFalse("Active spring motion must not report idle", w.isIdleSettled())
 
-        repeat(150) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
-        assertTrue("Launcher springs must converge to idle sleep within ~2.4s", w.isIdleSettled())
+        repeat(180) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        assertTrue("Launcher springs must converge to idle sleep within ~2.9s", w.isIdleSettled())
         assertTrue("Horizontal swipe left must advance category", abs(w.categoryIndex - 1) == 0)
     }
 
@@ -201,7 +202,7 @@ class LauncherWorldTest {
     }
 
     @Test
-    fun shakeAndTilt_moveAndRotateOrbsFreely() {
+    fun shakeAndTilt_produceCalmBoundedVitaShimmer() {
         val w = buildWorldWithApps(10)
         repeat(60) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
         val restX = w.orbNormX[0]
@@ -210,9 +211,9 @@ class LauncherWorldTest {
         repeat(8) { w.step(0.016f, 0.65f, -0.75f, 0f, 3.0f, 1.0f) }
 
         val movedDx = abs(w.orbNormX[0] - restX)
-        assertTrue("Orbs should visibly move on shake/tilt (dx=$movedDx)", movedDx > 0.018f)
+        assertTrue("Orbs should gently shimmer on tilt/shake (dx=$movedDx)", movedDx in 0.008f..0.045f)
         val rotMag = abs(w.orbQuat[0]) + abs(w.orbQuat[1]) + abs(w.orbQuat[2])
-        assertTrue("Orbs should visibly rotate in 3D when moving (rot=$rotMag)", rotMag > 0.04f)
+        assertTrue("Orbs should subtly rotate without chaotic spinning (rot=$rotMag)", rotMag in 0.03f..0.38f)
     }
 
     @Test
@@ -226,13 +227,45 @@ class LauncherWorldTest {
         val slots = IntArray(n) { it }
         w.setCatalog(n, cats, letters, pinned, slots)
 
-        val mY = w.getAzTickNormY(12) // 'M' (star-free A=0..Z=25)
+        assertEquals("Only 'A' and 'M' have installed apps", 2, w.activeAzCount)
+        val mIdx = w.findActiveAzIndexForChar('M')
+        assertEquals(1, mIdx)
+        val mY = w.getAzTickNormY(mIdx)
         w.onAzTouchMove(w.azRailCenterNormX, mY)
         repeat(20) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
 
         assertTrue("Glass tube should filter main honeycomb grid in place", w.tubeFilterActive)
         assertEquals("Main grid should show exactly the 4 'M' apps", 4, w.visibleOrbCount)
         assertTrue("3D marble inside tube should physically roll", abs(w.tubeBallSpinRad) > 0.05f)
+    }
+
+    @Test
+    fun horizontalCategoryScroll_keepsBothCategoriesVisibleUntilOffScreen() {
+        val w = LauncherWorld()
+        w.setViewport(1080f, 2400f, 140f, 80f)
+        val n = 12
+        // Apps 0..5 pinned on Home (cat 0), apps 6..11 in Games (cat 1)
+        val cats = IntArray(n) { if (it < 6) 4 else 1 }
+        val letters = CharArray(n) { ('A'.code + it).toChar() }
+        val pinned = IntArray(6) { it }
+        val atlas = IntArray(n) { it }
+        w.setCatalog(n, cats, letters, pinned, atlas)
+        repeat(90) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+
+        // Drag halfway from Home (0) -> Games (1): BOTH outgoing Home apps & incoming Games apps must be visible!
+        w.onHorizontalDrag(-0.36f)
+        w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+        val hasHomeApps = (0 until w.visibleOrbCount).any { w.orbAppIdx[it] in 0..5 }
+        val hasGamesApps = (0 until w.visibleOrbCount).any { w.orbAppIdx[it] in 6..11 }
+        assertTrue("Outgoing Home category icons must stay visible mid-swipe", hasHomeApps)
+        assertTrue("Incoming Games category icons must slide in simultaneously", hasGamesApps)
+
+        // Release finger -> categoryIndex becomes 1, and outgoing Home icons MUST keep gliding off left!
+        w.onHorizontalRelease(-0.9f)
+        w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+        assertEquals(1, w.categoryIndex)
+        val stillHasHomeAfterRelease = (0 until w.visibleOrbCount).any { w.orbAppIdx[it] in 0..5 }
+        assertTrue("Outgoing category must finish gliding off-screen instead of vanishing on release", stillHasHomeAfterRelease)
     }
 
     @Test

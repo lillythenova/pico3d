@@ -145,4 +145,81 @@ class PoolPhysics3DTest {
         assertEquals("Ghost ball X should align at 0", 0.0f, ghostX, 0.02f)
         assertEquals("Ghost ball Y should be 2*r below object ball", obj.y - 2f * pool.ballRadius, ghostY, 0.03f)
     }
+
+    @Test
+    fun eightBallRack_has15BallsWith8BallCenterAndSolidStripeCorners() {
+        val pool = PoolPhysics3D()
+        pool.rackEightBall(intArrayOf(0, 1, 2, 3, 4), 5, 1.0f, 2.0f)
+        assertEquals("8-Ball must rack all 15 regulation balls", 15, pool.objectBallCount)
+        assertTrue("8-Ball game flag must be enabled", pool.isEightBallGame)
+        assertEquals("Ball #8 must sit dead-center in row 3 (index 4)", 8, pool.getObjectBallNumber(4))
+        assertTrue("Back-left corner (index 10) must be a Solid (1..7)", pool.getObjectBallNumber(10) in 1..7)
+        assertTrue("Back-right corner (index 14) must be a Stripe (9..15)", pool.getObjectBallNumber(14) in 9..15)
+        assertEquals(7, pool.getRemainingInGroup(PoolPhysics3D.GROUP_SOLIDS))
+        assertEquals(7, pool.getRemainingInGroup(PoolPhysics3D.GROUP_STRIPES))
+        assertEquals(PoolPhysics3D.GROUP_OPEN, pool.playerGroup)
+        assertEquals(PoolPhysics3D.GAME_PLAYING, pool.gameState)
+    }
+
+    @Test
+    fun eightBallRules_assignsSolidsOnLegalPot_andTriggersBallInHandOnScratch() {
+        val pool = PoolPhysics3D()
+        pool.rackEightBall(intArrayOf(0, 1, 2), 3, 1.0f, 2.0f)
+        // Shot 1 (soft legal break in center of table, nothing potted -> table remains OPEN)
+        pool.setCueAngle((Math.PI * 0.5).toFloat())
+        pool.setPowerPull(0.30f)
+        assertTrue(pool.shoot())
+        repeat(240) { pool.step(1f / 60f) }
+        assertEquals("Table remains OPEN right after break", PoolPhysics3D.GROUP_OPEN, pool.playerGroup)
+
+        // Park Ball 0 (Solid #1) directly in front of top-left pocket and move others safely away
+        for (i in 1 until pool.objectBallCount) {
+            pool.getObjectBall(i).x = 0.65f
+            pool.getObjectBall(i).y = -0.2f + (i % 4) * 0.25f
+        }
+        val solid1 = pool.getObjectBall(0)
+        solid1.x = -0.76f; solid1.y = 1.72f
+        pool.cueBall.x = -0.38f; pool.cueBall.y = 1.25f
+        pool.setCueAngle(atan2((solid1.y - pool.cueBall.y).toDouble(), (solid1.x - pool.cueBall.x).toDouble()).toFloat())
+        pool.setPowerPull(0.65f)
+        assertTrue(pool.shoot())
+        repeat(260) { pool.step(1f / 60f) }
+
+        assertTrue("Solid #1 should be potted", pool.isObjectBallPotted(0))
+        assertEquals("Potting a Solid on open table assigns GROUP_SOLIDS", PoolPhysics3D.GROUP_SOLIDS, pool.playerGroup)
+        assertEquals(6, pool.getRemainingInGroup(PoolPhysics3D.GROUP_SOLIDS))
+
+        // Next shot: airball foul -> activates Ball-In-Hand!
+        pool.cueBall.x = -0.55f; pool.cueBall.y = -1.35f
+        pool.setCueAngle((-Math.PI * 0.5).toFloat())
+        pool.setPowerPull(0.25f)
+        assertTrue(pool.shoot())
+        repeat(240) { pool.step(1f / 60f) }
+        assertTrue("Missing all balls must trigger Ball-In-Hand foul", pool.ballInHand)
+
+        pool.placeCueBall(0.0f, -0.95f)
+        assertEquals(0.0f, pool.cueBall.x, 0.05f)
+        assertEquals(-0.95f, pool.cueBall.y, 0.05f)
+    }
+
+    @Test
+    fun eightBallRules_dualLineAimComputesCutTangentVector() {
+        val pool = PoolPhysics3D()
+        pool.rackFromApps(intArrayOf(12), 1, 1.0f, 1.85f)
+        pool.cueBall.x = 0.0f
+        pool.cueBall.y = -0.80f
+        val obj = pool.getObjectBall(0)
+        // Offset object ball slightly to the right -> 30-deg cut shot!
+        obj.x = pool.ballRadius * 1.0f
+        obj.y = 0.20f
+        pool.setCueAngle((Math.PI * 0.5).toFloat())
+        val out9 = FloatArray(9)
+        pool.computeAimGuide(out9)
+        assertEquals(1.0f, out9[2], 0.01f)
+        // Cue tangent deflection must be non-zero & perpendicular to object ball direction!
+        val tMag = hypot(out9[7].toDouble(), out9[8].toDouble()).toFloat()
+        val dot = out9[3] * out9[7] + out9[4] * out9[8]
+        assertTrue("Cut shot must produce visible cue-ball tangent deflection (tMag=$tMag)", tMag > 0.25f)
+        assertEquals("Cue tangent must be perpendicular to object-ball trajectory", 0f, dot, 0.02f)
+    }
 }

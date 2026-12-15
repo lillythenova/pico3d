@@ -58,7 +58,8 @@ public final class GlLabelAtlas {
     public static final int FIXED_SYM_INFO = 53;
     public static final int FIXED_SYM_DEL = 54;
     public static final int FIXED_SYM_GEAR = 55;
-    private static final int FIXED_TOTAL = 56;
+    public static final int FIXED_RERACK = 56;
+    private static final int FIXED_TOTAL = 57;
 
     private final HashMap<String, Integer> dynMap = new HashMap<>(DYN_COUNT * 2);
     private final String[] dynText = new String[DYN_COUNT];
@@ -175,7 +176,12 @@ public final class GlLabelAtlas {
             recordFixed(ids[i], x, y, 120, 28);
         }
 
-        // 4. Bold centered 3D sub-orb & settings jewel glyphs at y=484..512, x=256..496
+        // Pool Rerack badge in spare slot on y=424 row (x=448..512 -> 64px)
+        p.setTextSize(15.0f);
+        drawCenteredText(c, p, "Rack", 448, 424, 62, 28, false);
+        recordFixed(FIXED_RERACK, 448, 424, 62, 28);
+
+        // 4. Bold centered 3D sub-orb glyphs at y=484..512, x=256..496
         p.setTextSize(20.5f);
         String[] syms = new String[]{"\u2605", "\u2261", "i", "\u00D7", "\u2699"};
         int[] symIds = new int[]{FIXED_SYM_STAR, FIXED_SYM_CAT, FIXED_SYM_INFO, FIXED_SYM_DEL, FIXED_SYM_GEAR};
