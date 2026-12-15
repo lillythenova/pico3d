@@ -733,6 +733,7 @@ public final class ShaderProgram {
     // =========================================================================
     public static final String POOL_TABLE_VERTEX_SHADER =
             "uniform mat4 uVpMatrix;\n" +
+            "uniform mat4 uModelMatrix;\n" +
             "attribute vec3 aPos;\n" +
             "attribute vec3 aNormal;\n" +
             "attribute vec4 aColor;\n" +
@@ -740,9 +741,10 @@ public final class ShaderProgram {
             "varying mediump vec3 vWorldNormal;\n" +
             "varying mediump vec4 vColorMat;\n" +
             "void main() {\n" +
-            "  gl_Position = uVpMatrix * vec4(aPos, 1.0);\n" +
-            "  vWorldPos = aPos;\n" +
-            "  vWorldNormal = aNormal;\n" +
+            "  vec4 wp = uModelMatrix * vec4(aPos, 1.0);\n" +
+            "  gl_Position = uVpMatrix * wp;\n" +
+            "  vWorldPos = wp.xyz;\n" +
+            "  vWorldNormal = normalize((uModelMatrix * vec4(aNormal, 0.0)).xyz);\n" +
             "  vColorMat = aColor;\n" +
             "}\n";
 
@@ -759,57 +761,70 @@ public final class ShaderProgram {
             "  vec3 L = normalize(vec3(-0.18, 0.22, 0.96));\n" +
             "  vec3 H = normalize(L + V);\n" +
             "  float ndl = max(dot(N, L), 0.0);\n" +
-            "  float ndh = max(dot(N, H), 0.0);\n" +
+            "  float nh = max(dot(N, H), 0.0);\n" +
+            "  float nh2 = nh * nh;\n" +
+            "  float nh4 = nh2 * nh2;\n" +
+            "  float nh16 = (nh4 * nh4) * (nh4 * nh4);\n" +
             "  vec3 base = vColorMat.rgb;\n" +
             "  float matTag = vColorMat.a;\n" +
             "  vec2 pn = vWorldPos.xy / max(uPlayHalf, vec2(0.2));\n" +
-            "  float lampPool = exp(-(pn.x * pn.x * 1.15 + pn.y * pn.y * 0.55));\n" +
-            "  float spot = 0.78 + 0.44 * lampPool;\n" +
+            "  float lampPool = 1.0 / (1.0 + pn.x * pn.x * 1.10 + pn.y * pn.y * 0.50);\n" +
+            "  float spot = 0.78 + 0.42 * lampPool;\n" +
             "  float spec = 0.0;\n" +
             "  if (matTag < 0.20) {\n" +
             "    float edgeX = 1.0 - smoothstep(0.76, 1.00, abs(pn.x));\n" +
             "    float edgeY = 1.0 - smoothstep(0.80, 1.00, abs(pn.y));\n" +
-            "    float railAo = 0.56 + 0.44 * edgeX * edgeY;\n" +
-            "    float wool = 0.955 + 0.045 * sin(vWorldPos.x * 260.0 + vWorldPos.y * 85.0) * sin(vWorldPos.y * 230.0);\n" +
-            "    base = base * railAo * wool * spot;\n" +
-            "    spec = pow(ndh, 14.0) * 0.08 * lampPool;\n" +
+            "    float railAo = 0.58 + 0.42 * edgeX * edgeY;\n" +
+            "    base = base * railAo * spot;\n" +
+            "    spec = nh4 * nh4 * 0.07 * lampPool;\n" +
             "  } else if (matTag < 0.55) {\n" +
-            "    float g1 = sin(vWorldPos.y * 22.0 + sin(vWorldPos.x * 14.0) * 3.1);\n" +
-            "    float g2 = sin(vWorldPos.y * 58.0 + g1 * 2.2) * 0.5 + 0.5;\n" +
-            "    float grain = 0.72 + 0.34 * (g1 * 0.25 + 0.5) * (0.75 + 0.25 * g2);\n" +
-            "    base = base * grain * (0.85 + 0.28 * lampPool);\n" +
-            "    spec = pow(ndh, 52.0) * 0.62;\n" +
+            "    float g = 0.5 + 0.5 * sin(vWorldPos.y * 24.0 + vWorldPos.x * 11.0);\n" +
+            "    base = base * (0.78 + 0.28 * g) * (0.86 + 0.24 * lampPool);\n" +
+            "    spec = nh16 * nh16 * 0.58;\n" +
             "  } else if (matTag < 0.85) {\n" +
-            "    float fres = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.5);\n" +
-            "    base = base * (0.82 + 0.36 * ndl + 0.28 * fres);\n" +
-            "    spec = pow(ndh, 64.0) * 0.96;\n" +
+            "    float invV = 1.0 - clamp(dot(N, V), 0.0, 1.0);\n" +
+            "    float fres = invV * invV;\n" +
+            "    base = base * (0.84 + 0.34 * ndl + 0.26 * fres);\n" +
+            "    spec = nh16 * nh16 * nh4 * 0.92;\n" +
             "  } else {\n" +
-            "    spec = pow(ndh, 42.0) * 0.45;\n" +
+            "    spec = nh16 * nh4 * 0.42;\n" +
             "  }\n" +
-            "  vec3 lit = base * (0.34 + 0.74 * ndl) + vec3(1.0, 0.97, 0.90) * spec;\n" +
+            "  vec3 lit = base * (0.36 + 0.72 * ndl) + vec3(1.0, 0.97, 0.90) * spec;\n" +
             "  gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);\n" +
             "}\n";
 
     // =========================================================================
-    // 10. TRUE 3D VITA CHROME (CHAMFERED HARDWARE CAPSULES, OPTICAL GLASS TUBE, ORBIT RINGS)
+    // 10. TRUE 3D VITA CHROME (CAD ROUNDED-RECT PANELS & BUTTONS, GLASS TUBE, ORBIT RINGS)
     // =========================================================================
     public static final String VITA_3D_CHROME_VERTEX_SHADER =
             "uniform mat4 uVpMatrix;\n" +
             "uniform mat4 uModelMatrix;\n" +
+            "uniform vec4 uRoundBox;\n" +
             "attribute vec3 aPos;\n" +
             "attribute vec3 aNormal;\n" +
             "varying mediump vec3 vWorldPos;\n" +
             "varying mediump vec3 vWorldNormal;\n" +
             "varying mediump vec3 vLocalPos;\n" +
             "void main() {\n" +
-            "  vec4 wp = uModelMatrix * vec4(aPos, 1.0);\n" +
+            "  vec3 objPos = aPos;\n" +
+            "  vec3 localNormPos = aPos;\n" +
+            "  if (uRoundBox.w > 0.0001) {\n" +
+            "    float cr = min(uRoundBox.w, min(uRoundBox.x, uRoundBox.y));\n" +
+            "    vec2 inner = max(uRoundBox.xy - vec2(cr), vec2(0.0));\n" +
+            "    vec2 isPerim = step(vec2(1.5), abs(aPos.xy));\n" +
+            "    vec2 qSign = sign(aPos.xy) * isPerim;\n" +
+            "    vec2 arcOff = aPos.xy - qSign * 2.0;\n" +
+            "    objPos = vec3(qSign.x * inner.x + arcOff.x * cr, qSign.y * inner.y + arcOff.y * cr, aPos.z * uRoundBox.z);\n" +
+            "    localNormPos = vec3(objPos.x / max(uRoundBox.x, 0.001), objPos.y / max(uRoundBox.y, 0.001), aPos.z);\n" +
+            "  }\n" +
+            "  vec4 wp = uModelMatrix * vec4(objPos, 1.0);\n" +
             "  gl_Position = uVpMatrix * wp;\n" +
             "  vWorldPos = wp.xyz;\n" +
             "  vec3 c0 = normalize(uModelMatrix[0].xyz);\n" +
             "  vec3 c1 = normalize(uModelMatrix[1].xyz);\n" +
             "  vec3 c2 = normalize(uModelMatrix[2].xyz);\n" +
             "  vWorldNormal = normalize(c0 * aNormal.x + c1 * aNormal.y + c2 * aNormal.z);\n" +
-            "  vLocalPos = aPos;\n" +
+            "  vLocalPos = localNormPos;\n" +
             "}\n";
 
     public static final String VITA_3D_CHROME_FRAGMENT_SHADER =
@@ -859,17 +874,17 @@ public final class ShaderProgram {
             "    gl_FragColor = vec4(clamp(glassCol, 0.0, 1.0), alpha);\n" +
             "    return;\n" +
             "  }\n" +
-            // Authentic Sony PS Vita System UI button: crisp crystal top-half glass sheen + razor hairline luminous rim!
-            "  float bevelMask = 1.0 - smoothstep(0.72, 0.96, abs(N.z));\n" +
-            "  float topHalfSheen = smoothstep(-0.06, 0.22, vLocalPos.y) * (1.0 - bevelMask) * (0.14 + 0.14 * uChromeParams.y);\n" +
-            "  float vertGrad = 0.88 + 0.18 * vLocalPos.y;\n" +
-            "  float hairlineRim = smoothstep(0.18, 0.88, bevelMask);\n" +
-            "  float topRim = smoothstep(0.10, 0.85, N.y) * bevelMask;\n" +
-            "  vec3 col = uBaseColor.rgb * vertGrad * (0.78 + 0.24 * diff);\n" +
-            "  col = mix(col, envRefl, (0.08 + fresnel * 0.28) * uChromeParams.y);\n" +
-            "  col += vec3(0.94, 0.99, 1.0) * (topHalfSheen + topRim * 0.42 + spec1 * 0.36 * uChromeParams.y);\n" +
-            "  vec3 vitaEdgeCol = mix(vec3(0.74, 0.94, 1.0), uThemeGlow * 0.65 + vec3(0.45), 0.35);\n" +
-            "  col += vitaEdgeCol * hairlineRim * (0.34 + 0.46 * uChromeParams.z);\n" +
+            // Crisp machined PS Vita × M3E rounded-rect UI surface: clean glass face + subtle upper gloss + razor chamfer rim!
+            "  float bevelMask = 1.0 - smoothstep(0.78, 0.97, abs(N.z));\n" +
+            "  float topSheen = smoothstep(0.08, 0.88, vLocalPos.y) * (1.0 - bevelMask) * (0.07 + 0.10 * uChromeParams.y);\n" +
+            "  float vertGrad = 0.91 + 0.11 * vLocalPos.y;\n" +
+            "  float hairlineRim = smoothstep(0.16, 0.82, bevelMask);\n" +
+            "  float topRim = smoothstep(0.15, 0.88, N.y) * bevelMask;\n" +
+            "  vec3 col = uBaseColor.rgb * vertGrad * (0.84 + 0.18 * diff);\n" +
+            "  col = mix(col, envRefl, (0.05 + fresnel * 0.18) * uChromeParams.y);\n" +
+            "  col += vec3(0.95, 0.99, 1.0) * (topSheen + topRim * 0.34 + spec1 * 0.24 * uChromeParams.y);\n" +
+            "  vec3 vitaEdgeCol = mix(vec3(0.76, 0.95, 1.0), uThemeGlow * 0.55 + vec3(0.45), 0.35);\n" +
+            "  col += vitaEdgeCol * hairlineRim * (0.28 + 0.36 * uChromeParams.z);\n" +
             "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), uBaseColor.a);\n" +
             "}\n";
 

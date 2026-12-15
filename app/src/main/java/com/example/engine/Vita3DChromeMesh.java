@@ -20,7 +20,7 @@ public final class Vita3DChromeMesh {
     private static final int FLOATS_PER_VERT = 6; // px, py, pz, nx, ny, nz
 
     private ShaderProgram chromeShader;
-    private int uVp, uModel, uCam, uBaseCol, uParams, uThemeGlow;
+    private int uVp, uModel, uRoundBox, uCam, uBaseCol, uParams, uThemeGlow;
     private int uEnvTop, uEnvMid, uEnvBot;
     private int aPos, aNormal;
 
@@ -45,6 +45,7 @@ public final class Vita3DChromeMesh {
         );
         uVp = chromeShader.getUniform("uVpMatrix");
         uModel = chromeShader.getUniform("uModelMatrix");
+        uRoundBox = chromeShader.getUniform("uRoundBox");
         uCam = chromeShader.getUniform("uCameraPos");
         uBaseCol = chromeShader.getUniform("uBaseColor");
         uParams = chromeShader.getUniform("uChromeParams");
@@ -88,12 +89,13 @@ public final class Vita3DChromeMesh {
     }
 
     /**
-     * Draws a solid glossy 3D beveled capsule (Category pill, ▶ START button, 3D page bead, 3D letter badge).
-     * Non-uniform scaling (halfW, halfH, halfD) turns the smooth superellipsoid into a sculpted 3D M3E pill!
+     * Draws a precision CAD 3D rounded-rectangle slab or stadium pill with razor-straight edges,
+     * true circular corner arcs (zero superellipse egg distortion!), and crisp machined bevels.
      */
-    public void draw3DCapsule(
+    public void draw3DRoundedBox(
             float wx, float wy, float wz,
             float halfW, float halfH, float halfD,
+            float cornerRadius,
             float rotXDeg, float rotYDeg,
             float r, float g, float b, float a,
             float gloss, float rimBoost
@@ -102,13 +104,29 @@ public final class Vita3DChromeMesh {
         Matrix.translateM(modelMat, 0, wx, wy, wz);
         if (Math.abs(rotYDeg) > 0.05f) Matrix.rotateM(modelMat, 0, rotYDeg, 0f, 1f, 0f);
         if (Math.abs(rotXDeg) > 0.05f) Matrix.rotateM(modelMat, 0, rotXDeg, 1f, 0f, 0f);
-        Matrix.scaleM(modelMat, 0, halfW, halfH, halfD);
 
+        float cr = Math.max(0.004f, Math.min(cornerRadius, Math.min(halfW, halfH)));
         GLES20.glUniformMatrix4fv(uModel, 1, false, modelMat, 0);
+        GLES20.glUniform4f(uRoundBox, halfW, halfH, halfD, cr);
         GLES20.glUniform4f(uBaseCol, r, g, b, a);
         GLES20.glUniform4f(uParams, 0.0f, gloss, rimBoost, 0f);
 
         bindAndDrawIndexed(pillVbo, pillIbo, pillIdxCount);
+    }
+
+    /** Convenience wrapper for stadium-pill capsules (semicircular ends + flat straight top/bottom). */
+    public void draw3DCapsule(
+            float wx, float wy, float wz,
+            float halfW, float halfH, float halfD,
+            float rotXDeg, float rotYDeg,
+            float r, float g, float b, float a,
+            float gloss, float rimBoost
+    ) {
+        draw3DRoundedBox(
+                wx, wy, wz, halfW, halfH, halfD,
+                Math.min(halfW, halfH) * 0.96f,
+                rotXDeg, rotYDeg, r, g, b, a, gloss, rimBoost
+        );
     }
 
     /**
@@ -136,6 +154,7 @@ public final class Vita3DChromeMesh {
         GLES20.glDepthMask(false);
 
         GLES20.glUniformMatrix4fv(uModel, 1, false, modelMat, 0);
+        GLES20.glUniform4f(uRoundBox, 0f, 0f, 0f, 0f);
         GLES20.glUniform4f(uBaseCol, r, g, b, alpha);
         GLES20.glUniform4f(uParams, 1.0f, 1.0f, 1.0f, 0f);
 
@@ -161,6 +180,7 @@ public final class Vita3DChromeMesh {
         GLES20.glDisable(GLES20.GL_BLEND);
 
         GLES20.glUniformMatrix4fv(uModel, 1, false, modelMat, 0);
+        GLES20.glUniform4f(uRoundBox, 0f, 0f, 0f, 0f);
         GLES20.glUniform4f(uBaseCol, r, g, b, a);
         GLES20.glUniform4f(uParams, 0.0f, gloss, rimBoost, 0f);
 
@@ -190,6 +210,7 @@ public final class Vita3DChromeMesh {
         );
 
         GLES20.glUniformMatrix4fv(uModel, 1, false, modelMat, 0);
+        GLES20.glUniform4f(uRoundBox, 0f, 0f, 0f, 0f);
         GLES20.glUniform4f(uBaseCol, r, g, b, alpha);
         GLES20.glUniform4f(uParams, 2.0f, 1.0f, 1.0f, 0f);
 
@@ -203,6 +224,7 @@ public final class Vita3DChromeMesh {
         Matrix.scaleM(modelMat, 0, rx, ry, 1f);
 
         GLES20.glUniformMatrix4fv(uModel, 1, false, modelMat, 0);
+        GLES20.glUniform4f(uRoundBox, 0f, 0f, 0f, 0f);
         GLES20.glUniform4f(uBaseCol, 0.01f, 0.04f, 0.14f, alpha);
         GLES20.glUniform4f(uParams, 3.0f, 0f, 0f, 0f);
 
@@ -234,45 +256,54 @@ public final class Vita3DChromeMesh {
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
     }
 
-    // Sleek authentic Sony PS Vita stadium lozenge UI button: wide flat glass face + crisp narrow Vita rim!
+    // Precision CAD parametric 3D rounded-rectangle mesh (4 exact 90-deg corner arcs + flat straight sides + crisp bevel)
     private void buildPillMesh() {
-        int segs = 36;
-        // 6 cross-section rings from back center -> back chamfer -> back rim -> front rim -> front chamfer -> front center
-        float[] ringScale = new float[]{ 0.0f, 0.90f, 1.00f, 1.00f, 0.90f, 0.0f };
-        float[] ringZ     = new float[]{ -1.00f, -1.00f, -0.45f, 0.45f, 1.00f, 1.00f };
-        float[] ringNz    = new float[]{ -1.00f, -0.94f, -0.22f, 0.22f, 0.94f, 1.00f };
-        float[] ringNr    = new float[]{  0.00f,  0.34f,  0.97f, 0.97f, 0.34f, 0.00f };
+        int arcSteps = 8; // 9 points per 90-deg corner -> 36 perimeter points + 1 closing point = 37
+        int segs = 4 * (arcSteps + 1);
+        // 6 cross-section rings: back-center, back-face chamfer, back-rim, front-rim, front-face chamfer, front-center
+        float[] ringScale = new float[]{ 0.0f, 0.76f, 1.00f, 1.00f, 0.76f, 0.0f };
+        float[] ringZ     = new float[]{ -1.00f, -1.00f, -0.52f, 0.52f, 1.00f, 1.00f };
+        float[] ringNz    = new float[]{ -1.00f, -0.985f, -0.18f, 0.18f, 0.985f, 1.00f };
+        float[] ringNr    = new float[]{  0.00f,  0.172f,  0.984f, 0.984f, 0.172f, 0.00f };
+        float[] cornerSx  = new float[]{  1f, -1f, -1f,  1f };
+        float[] cornerSy  = new float[]{  1f,  1f, -1f, -1f };
 
         int rings = ringScale.length;
         int vCount = rings * (segs + 1);
         float[] verts = new float[vCount * FLOATS_PER_VERT];
         short[] idx = new short[(rings - 1) * segs * 6];
 
-        // Authentic PS Vita rounded stadium lozenge silhouette (smooth rounded ends, sleek flat top & bottom)
-        float expX = 0.52f;
-        float expY = 0.72f;
         int p = 0;
         for (int r = 0; r < rings; r++) {
             float sc = ringScale[r];
             float z = ringZ[r];
             float nz = ringNz[r];
             float nr = ringNr[r];
+            boolean isCenter = (r == 0 || r == rings - 1);
             for (int j = 0; j <= segs; j++) {
-                double th = 2.0 * Math.PI * j / segs;
-                double ct = Math.cos(th), st = Math.sin(th);
-                float sx = signedPow(ct, expX);
-                float sy = signedPow(st, expY);
-                float gLen = Math.max(1e-5f, (float) Math.hypot(sx, sy));
-                float gx = (sx / gLen) * nr;
-                float gy = (sy / gLen) * nr;
-                float nLen = Math.max(1e-5f, (float) Math.sqrt(gx * gx + gy * gy + nz * nz));
+                int ptIdx = (j == segs) ? 0 : j;
+                int c = ptIdx / (arcSteps + 1);
+                int s = ptIdx % (arcSteps + 1);
+                double th = (c * 0.5 * Math.PI) + (0.5 * Math.PI * s / arcSteps);
+                float ct = (float) Math.cos(th);
+                float st = (float) Math.sin(th);
 
-                verts[p++] = sx * sc;
-                verts[p++] = sy * sc;
-                verts[p++] = z;
-                verts[p++] = gx / nLen;
-                verts[p++] = gy / nLen;
-                verts[p++] = nz / nLen;
+                if (isCenter) {
+                    verts[p++] = 0f;
+                    verts[p++] = 0f;
+                    verts[p++] = z;
+                    verts[p++] = 0f;
+                    verts[p++] = 0f;
+                    verts[p++] = nz;
+                } else {
+                    // Encode quadrant sign (±2.0) + exact unit-circle arc offset so VS expands ANY (halfW, halfH, cornerR)!
+                    verts[p++] = cornerSx[c] * 2.0f + ct * sc;
+                    verts[p++] = cornerSy[c] * 2.0f + st * sc;
+                    verts[p++] = z;
+                    verts[p++] = ct * nr;
+                    verts[p++] = st * nr;
+                    verts[p++] = nz;
+                }
             }
         }
         int ix = 0;

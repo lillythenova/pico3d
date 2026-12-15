@@ -25,6 +25,7 @@ public final class PoolSoundEngine {
     private int sndPocket = 0;
     private int sndCueStrike = 0;
     private volatile boolean initialized = false;
+    private volatile boolean initStarted = false;
     private volatile boolean enabled = true;
     private long lastClackMs = 0L;
     private long lastCushionMs = 0L;
@@ -35,6 +36,16 @@ public final class PoolSoundEngine {
 
     public boolean isEnabled() {
         return enabled;
+    }
+
+    /** Synthesizes WAV files and loads SoundPool asynchronously off the GL thread (0ms Pool entry!). */
+    public void ensureInitializedAsync(Context context) {
+        if (initialized || initStarted || context == null) return;
+        initStarted = true;
+        final Context appCtx = context.getApplicationContext();
+        Thread t = new Thread(() -> ensureInitialized(appCtx), "Vita3D-PoolAudio");
+        t.setDaemon(true);
+        t.start();
     }
 
     public void ensureInitialized(Context context) {

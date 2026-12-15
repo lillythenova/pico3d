@@ -26,12 +26,17 @@ public final class PoolTableMesh {
     private ShaderProgram tableShader;
     private ShaderProgram lineShader;
 
-    private int uVp, uCam, uPlayHalf;
+    private int uVp, uModel, uCam, uPlayHalf;
     private int aPos, aNormal, aColor;
     private int uLineMvp, uLineColor, aLinePos;
 
     private int tableVbo = 0;
     private int tableVertCount = 0;
+    private int cueVbo = 0;
+    private int cueVertCount = 0;
+    private int aimLineVbo = 0;
+    private int cachedAimVertCount = 0;
+    private float lastAimAngle = Float.NaN, lastAimCueX = Float.NaN, lastAimCueY = Float.NaN;
     private float builtHalfW = -1f, builtHalfH = -1f;
 
     private final float[] tableScratch = new float[MAX_TABLE_TRIS * 3 * FLOATS_PER_VERT];
@@ -48,6 +53,7 @@ public final class PoolTableMesh {
     private final float[] ballQuat = new float[ShaderProgram.VITA_ORB_BATCH_MAX * 4];
     private final float[] uvTmp = new float[4];
     private final float[] tableModelMat = new float[16];
+    private final float[] cueModelMat = new float[16];
     private final float[] tableVpMat = new float[16];
 
     private int buildCursor = 0;
@@ -66,6 +72,7 @@ public final class PoolTableMesh {
                 ShaderProgram.POOL_TABLE_FRAGMENT_SHADER
         );
         uVp = tableShader.getUniform("uVpMatrix");
+        uModel = tableShader.getUniform("uModelMatrix");
         uCam = tableShader.getUniform("uCameraPos");
         uPlayHalf = tableShader.getUniform("uPlayHalf");
         aPos = tableShader.getAttrib("aPos");
@@ -76,14 +83,20 @@ public final class PoolTableMesh {
         uLineColor = lineShader.getUniform("uColor");
         aLinePos = lineShader.getAttrib("aPosition");
 
-        int[] b = new int[1];
-        GLES20.glGenBuffers(1, b, 0);
+        int[] b = new int[3];
+        GLES20.glGenBuffers(3, b, 0);
         tableVbo = b[0];
+        cueVbo = b[1];
+        aimLineVbo = b[2];
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, aimLineVbo);
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, MAX_AIM_VERTS * 3 * 4, null, GLES20.GL_DYNAMIC_DRAW);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
         builtHalfW = -1f;
+        lastAimAngle = Float.NaN;
     }
 
     public int getGpuBytes() {
-        return tableVertCount * FLOATS_PER_VERT * 4;
+        return (tableVertCount + cueVertCount) * FLOATS_PER_VERT * 4 + MAX_AIM_VERTS * 3 * 4;
     }
 
     public void ensureGeometryBuilt(PoolPhysics3D pool) {
@@ -258,7 +271,52 @@ public final class PoolTableMesh {
         fb.put(tableScratch, 0, buildCursor).position(0);
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, tableVbo);
         GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, buildCursor * 4, fb, GLES20.GL_STATIC_DRAW);
+
+        // Pre-build static GPU VBO for the 3D Cue Stick ONCE (zero per-frame CPU trig or Vulkan buffer staging!)
+        buildStaticCueStickVbo(r);
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+    }
+
+    private void buildStaticCueStickVbo(float r) {
+        buildCursor = 0;
+        float[] dists = new float[]{
+                0f, r * 0.32f, r * 0.72f, r * 6.80f, r * 7.25f, r * 11.4f, r * 14.5f
+        };
+        float[] radii = new float[]{ r * 0.18f, r * 0.20f, r * 0.22f, r * 0.34f, r * 0.35f, r * 0.44f, r * 0.49f };
+        float[] zLift = new float[]{ r * 1.05f, r * 1.08f, r * 1.12f, r * 1.48f, r * 1.51f, r * 1.82f, r * 2.08f };
+        float[][] cols = new float[][]{
+                {0.15f, 0.48f, 0.82f, 0.95f}, // blue Master chalk tip
+                {0.96f, 0.94f, 0.88f, 0.95f}, // ivory ferrule
+                {0.93f, 0.82f, 0.62f, 0.35f}, // hard-rock maple shaft
+                {0.85f, 0.70f, 0.34f, 0.72f}, // brass joint collar
+                {0.10f, 0.09f, 0.10f, 0.05f}, // black Irish linen grip wrap
+                {0.24f, 0.09f, 0.06f, 0.35f}  // spliced rosewood/ebony butt
+        };
+        int segs = 10;
+        for (int s = 0; s < 6; s++) {
+            float x0 = -dists[s], x1 = -dists[s + 1];
+            float r0 = radii[s], r1 = radii[s + 1];
+            float z0 = zLift[s], z1 = zLift[s + 1];
+            float[] c = cols[s];
+            for (int k = 0; k < segs; k++) {
+                float a0 = (float) (k * Math.PI * 2.0 / segs);
+                float a1 = (float) ((k + 1) * Math.PI * 2.0 / segs);
+                float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
+                float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
+                float mny = (c0 + c1) * 0.5f, mnz = (s0 + s1) * 0.5f;
+                addQuad(cueScratch,
+                        x0, c0 * r0, z0 + s0 * r0,
+                        x1, c0 * r1, z1 + s0 * r1,
+                        x1, c1 * r1, z1 + s1 * r1,
+                        x0, c1 * r0, z0 + s1 * r0,
+                        0f, mny, mnz, c[0], c[1], c[2], c[3]);
+            }
+        }
+        cueVertCount = buildCursor / FLOATS_PER_VERT;
+        cueBuf.position(0);
+        cueBuf.put(cueScratch, 0, buildCursor).position(0);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, cueVbo);
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, buildCursor * 4, cueBuf, GLES20.GL_STATIC_DRAW);
     }
 
     public int drawPoolScene(
@@ -292,7 +350,8 @@ public final class PoolTableMesh {
         GLES20.glDisable(GLES20.GL_BLEND);
 
         tableShader.use();
-        GLES20.glUniformMatrix4fv(uVp, 1, false, tableVpMat, 0);
+        GLES20.glUniformMatrix4fv(uVp, 1, false, vpMatrix, 0);
+        GLES20.glUniformMatrix4fv(uModel, 1, false, tableModelMat, 0);
         GLES20.glUniform3f(uCam, camX, camY, cameraZ);
         GLES20.glUniform2f(uPlayHalf, pool.playHalfW, pool.playHalfH);
 
@@ -395,7 +454,10 @@ public final class PoolTableMesh {
             );
         }
 
-        // 4. Aim guide + lathe-turned 12-sided spliced maple-and-ebony 3D Cue Stick (appears cleanly once balls land!)
+        // 4. Aim guide + pre-built static GPU VBO 3D Cue Stick (appears cleanly once balls land!)
+        if (!pool.areAllBallsStopped() || mp < 0.99f) {
+            lastAimAngle = Float.NaN;
+        }
         if (mp > 0.85f && !pool.isCueBallScratched() && (pool.areAllBallsStopped() || pool.cueStrikeAnim > 0.05f)) {
             if (pool.areAllBallsStopped()) {
                 drawCalls += drawAimGuide(pool, vpMatrix);
@@ -445,47 +507,65 @@ public final class PoolTableMesh {
     }
 
     private int drawAimGuide(PoolPhysics3D pool, float[] vpMatrix) {
-        pool.computeAimGuide(aimGuideOut);
-        float gx = aimGuideOut[5];
-        float gy = aimGuideOut[6];
-        boolean hitBall = aimGuideOut[2] > 0.5f;
-        float z = pool.ballRadius * 0.55f;
+        boolean dirty = Float.isNaN(lastAimAngle)
+                || Math.abs(pool.cueAngle - lastAimAngle) > 1e-4f
+                || Math.abs(pool.cueBall.x - lastAimCueX) > 1e-4f
+                || Math.abs(pool.cueBall.y - lastAimCueY) > 1e-4f;
+        if (dirty) {
+            lastAimAngle = pool.cueAngle;
+            lastAimCueX = pool.cueBall.x;
+            lastAimCueY = pool.cueBall.y;
+            pool.computeAimGuide(aimGuideOut);
+            float gx = aimGuideOut[5];
+            float gy = aimGuideOut[6];
+            boolean hitBall = aimGuideOut[2] > 0.5f;
+            float z = pool.ballRadius * 0.55f;
 
-        int v = 0;
-        float ox = pool.cueBall.x;
-        float oy = pool.cueBall.y;
-        float dx = gx - ox;
-        float dy = gy - oy;
-        float dist = (float) Math.hypot(dx, dy);
-        if (dist > 0.02f) {
-            float dash = 0.085f;
-            float gap = 0.065f;
-            float step = dash + gap;
-            float ux = dx / dist;
-            float uy = dy / dist;
-            for (float t = pool.ballRadius * 1.15f; t < dist && v + 2 <= MAX_AIM_VERTS; t += step) {
-                float t1 = Math.min(dist, t + dash);
-                v = putAimVert(v, ox + ux * t, oy + uy * t, z);
-                v = putAimVert(v, ox + ux * t1, oy + uy * t1, z);
+            int v = 0;
+            float ox = pool.cueBall.x;
+            float oy = pool.cueBall.y;
+            float dx = gx - ox;
+            float dy = gy - oy;
+            float dist = (float) Math.hypot(dx, dy);
+            if (dist > 0.02f) {
+                float dash = 0.085f;
+                float gap = 0.065f;
+                float step = dash + gap;
+                float ux = dx / dist;
+                float uy = dy / dist;
+                for (float t = pool.ballRadius * 1.15f; t < dist && v + 2 <= MAX_AIM_VERTS; t += step) {
+                    float t1 = Math.min(dist, t + dash);
+                    v = putAimVert(v, ox + ux * t, oy + uy * t, z);
+                    v = putAimVert(v, ox + ux * t1, oy + uy * t1, z);
+                }
+            }
+
+            float gr = pool.ballRadius * 0.96f;
+            for (int i = 0; i < 16 && v + 2 <= MAX_AIM_VERTS; i++) {
+                float a0 = (float) (i * Math.PI * 2.0 / 16.0);
+                float a1 = (float) ((i + 1) * Math.PI * 2.0 / 16.0);
+                v = putAimVert(v, gx + (float) Math.cos(a0) * gr, gy + (float) Math.sin(a0) * gr, z);
+                v = putAimVert(v, gx + (float) Math.cos(a1) * gr, gy + (float) Math.sin(a1) * gr, z);
+            }
+
+            float defLen = hitBall ? (pool.ballRadius * 5.2f) : (pool.ballRadius * 3.0f);
+            float startOff = hitBall ? (pool.ballRadius * 1.2f) : 0f;
+            if (v + 2 <= MAX_AIM_VERTS) {
+                v = putAimVert(v, gx + aimGuideOut[3] * startOff, gy + aimGuideOut[4] * startOff, z);
+                v = putAimVert(v, gx + aimGuideOut[3] * (startOff + defLen), gy + aimGuideOut[4] * (startOff + defLen), z);
+            }
+            cachedAimVertCount = v;
+            if (v > 0) {
+                aimLineBuf.position(0);
+                aimLineBuf.put(aimLineScratch, 0, v * 3).position(0);
+                GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, aimLineVbo);
+                GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, 0, v * 3 * 4, aimLineBuf);
+                GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
             }
         }
+        if (cachedAimVertCount == 0) return 0;
 
-        float gr = pool.ballRadius * 0.96f;
-        for (int i = 0; i < 16 && v + 2 <= MAX_AIM_VERTS; i++) {
-            float a0 = (float) (i * Math.PI * 2.0 / 16.0);
-            float a1 = (float) ((i + 1) * Math.PI * 2.0 / 16.0);
-            v = putAimVert(v, gx + (float) Math.cos(a0) * gr, gy + (float) Math.sin(a0) * gr, z);
-            v = putAimVert(v, gx + (float) Math.cos(a1) * gr, gy + (float) Math.sin(a1) * gr, z);
-        }
-
-        float defLen = hitBall ? (pool.ballRadius * 5.2f) : (pool.ballRadius * 3.0f);
-        float startOff = hitBall ? (pool.ballRadius * 1.2f) : 0f;
-        if (v + 2 <= MAX_AIM_VERTS) {
-            v = putAimVert(v, gx + aimGuideOut[3] * startOff, gy + aimGuideOut[4] * startOff, z);
-            v = putAimVert(v, gx + aimGuideOut[3] * (startOff + defLen), gy + aimGuideOut[4] * (startOff + defLen), z);
-        }
-
-        if (v == 0) return 0;
+        boolean hitBall = aimGuideOut[2] > 0.5f;
         GLES20.glEnable(GLES20.GL_BLEND);
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
         GLES20.glLineWidth(3.0f);
@@ -494,15 +574,12 @@ public final class PoolTableMesh {
         GLES20.glUniformMatrix4fv(uLineMvp, 1, false, vpMatrix, 0);
         GLES20.glUniform4f(uLineColor, hitBall ? 0.80f : 0.92f, 0.98f, 1.0f, 0.84f);
 
-        aimLineBuf.position(0);
-        aimLineBuf.put(aimLineScratch, 0, v * 3);
-        aimLineBuf.position(0);
-
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, aimLineVbo);
         GLES20.glEnableVertexAttribArray(aLinePos);
-        GLES20.glVertexAttribPointer(aLinePos, 3, GLES20.GL_FLOAT, false, 0, aimLineBuf);
-        GLES20.glDrawArrays(GLES20.GL_LINES, 0, v);
+        GLES20.glVertexAttribPointer(aLinePos, 3, GLES20.GL_FLOAT, false, 0, 0);
+        GLES20.glDrawArrays(GLES20.GL_LINES, 0, cachedAimVertCount);
         GLES20.glDisableVertexAttribArray(aLinePos);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
         return 1;
     }
 
@@ -513,69 +590,15 @@ public final class PoolTableMesh {
     }
 
     private int draw3DCueStick(PoolPhysics3D pool, float[] vpMatrix, float camX, float camY, float cameraZ) {
-        buildCursor = 0;
-        float dirX = (float) Math.cos(pool.cueAngle);
-        float dirY = (float) Math.sin(pool.cueAngle);
-        float sideX = -dirY;
-        float sideY = dirX;
-
+        if (cueVertCount <= 0 || cueVbo == 0) return 0;
         float r = pool.ballRadius;
         float pullback = r * 1.45f + pool.powerPull * (r * 5.2f) - pool.cueStrikeAnim * (r * 0.95f);
         float tipDist = Math.max(r * 0.95f, pullback);
 
-        // 6 authentic lathe-turned sections: chalked blue tip -> ivory ferrule -> maple shaft -> brass joint -> Irish linen grip -> ebony butt
-        float[] dists = new float[]{
-                tipDist,
-                tipDist + r * 0.32f,
-                tipDist + r * 0.72f,
-                tipDist + r * 6.80f,
-                tipDist + r * 7.25f,
-                tipDist + r * 11.4f,
-                tipDist + r * 14.5f
-        };
-        float[] radii = new float[]{ r * 0.18f, r * 0.20f, r * 0.22f, r * 0.34f, r * 0.35f, r * 0.44f, r * 0.49f };
-        float[] zLift = new float[]{ r * 1.05f, r * 1.08f, r * 1.12f, r * 1.48f, r * 1.51f, r * 1.82f, r * 2.08f };
-        float[][] cols = new float[][]{
-                {0.15f, 0.48f, 0.82f, 0.95f}, // blue Master chalk tip
-                {0.96f, 0.94f, 0.88f, 0.95f}, // ivory ferrule
-                {0.93f, 0.82f, 0.62f, 0.35f}, // hard-rock maple shaft
-                {0.85f, 0.70f, 0.34f, 0.72f}, // brass joint collar
-                {0.10f, 0.09f, 0.10f, 0.05f}, // black Irish linen grip wrap
-                {0.24f, 0.09f, 0.06f, 0.35f}  // spliced rosewood/ebony butt
-        };
-
-        int segs = 10;
-        for (int s = 0; s < 6; s++) {
-            float d0 = dists[s], d1 = dists[s + 1];
-            float r0 = radii[s], r1 = radii[s + 1];
-            float z0 = zLift[s], z1 = zLift[s + 1];
-            float x0 = pool.cueBall.x - dirX * d0;
-            float y0 = pool.cueBall.y - dirY * d0;
-            float x1 = pool.cueBall.x - dirX * d1;
-            float y1 = pool.cueBall.y - dirY * d1;
-            float[] c = cols[s];
-
-            for (int k = 0; k < segs; k++) {
-                float a0 = (float) (k * Math.PI * 2.0 / segs);
-                float a1 = (float) ((k + 1) * Math.PI * 2.0 / segs);
-                float c0 = (float) Math.cos(a0), s0 = (float) Math.sin(a0);
-                float c1 = (float) Math.cos(a1), s1 = (float) Math.sin(a1);
-
-                float nx0 = sideX * c0, ny0 = sideY * c0, nz0 = s0;
-                float nx1 = sideX * c1, ny1 = sideY * c1, nz1 = s1;
-                float mnx = (nx0 + nx1) * 0.5f, mny = (ny0 + ny1) * 0.5f, mnz = (nz0 + nz1) * 0.5f;
-
-                addQuad(cueScratch,
-                        x0 + nx0 * r0, y0 + ny0 * r0, z0 + nz0 * r0,
-                        x1 + nx0 * r1, y1 + ny0 * r1, z1 + nz0 * r1,
-                        x1 + nx1 * r1, y1 + ny1 * r1, z1 + nz1 * r1,
-                        x0 + nx1 * r0, y0 + ny1 * r0, z0 + nz1 * r0,
-                        mnx, mny, mnz, c[0], c[1], c[2], c[3]);
-            }
-        }
-
-        int vertCount = buildCursor / FLOATS_PER_VERT;
-        if (vertCount <= 0) return 0;
+        Matrix.setIdentityM(cueModelMat, 0);
+        Matrix.translateM(cueModelMat, 0, pool.cueBall.x, pool.cueBall.y, 0f);
+        Matrix.rotateM(cueModelMat, 0, (float) Math.toDegrees(pool.cueAngle), 0f, 0f, 1f);
+        Matrix.translateM(cueModelMat, 0, -tipDist, 0f, 0f);
 
         GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(true);
@@ -583,27 +606,23 @@ public final class PoolTableMesh {
 
         tableShader.use();
         GLES20.glUniformMatrix4fv(uVp, 1, false, vpMatrix, 0);
+        GLES20.glUniformMatrix4fv(uModel, 1, false, cueModelMat, 0);
         GLES20.glUniform3f(uCam, camX, camY, cameraZ);
         GLES20.glUniform2f(uPlayHalf, pool.playHalfW, pool.playHalfH);
 
-        cueBuf.position(0);
-        cueBuf.put(cueScratch, 0, buildCursor);
-
         int stride = FLOATS_PER_VERT * 4;
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, cueVbo);
         GLES20.glEnableVertexAttribArray(aPos);
-        cueBuf.position(0);
-        GLES20.glVertexAttribPointer(aPos, 3, GLES20.GL_FLOAT, false, stride, cueBuf);
+        GLES20.glVertexAttribPointer(aPos, 3, GLES20.GL_FLOAT, false, stride, 0);
         GLES20.glEnableVertexAttribArray(aNormal);
-        cueBuf.position(3);
-        GLES20.glVertexAttribPointer(aNormal, 3, GLES20.GL_FLOAT, false, stride, cueBuf);
+        GLES20.glVertexAttribPointer(aNormal, 3, GLES20.GL_FLOAT, false, stride, 3 * 4);
         GLES20.glEnableVertexAttribArray(aColor);
-        cueBuf.position(6);
-        GLES20.glVertexAttribPointer(aColor, 4, GLES20.GL_FLOAT, false, stride, cueBuf);
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertCount);
+        GLES20.glVertexAttribPointer(aColor, 4, GLES20.GL_FLOAT, false, stride, 6 * 4);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, cueVertCount);
         GLES20.glDisableVertexAttribArray(aPos);
         GLES20.glDisableVertexAttribArray(aNormal);
         GLES20.glDisableVertexAttribArray(aColor);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
         return 1;
     }
 

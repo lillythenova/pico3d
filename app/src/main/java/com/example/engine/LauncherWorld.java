@@ -17,7 +17,7 @@ public final class LauncherWorld {
 
     public static final int CATEGORY_COUNT = 6;
     public static final int ORBS_PER_PAGE = 10;
-    public static final int MAX_VISIBLE_ORBS = 16;
+    public static final int MAX_VISIBLE_ORBS = 20;
     public static final int MAX_ORBIT_SUBS = 4;
     public static final int MAX_SCRUBBER_FAN = 6;
     public static final int AZ_TICK_COUNT = 27; // 0..25='A'..'Z', 26='#' (zero star!)
@@ -647,6 +647,15 @@ public final class LauncherWorld {
         return clamp(1.0f - Math.abs(d), 0f, 1f);
     }
 
+    private float getPageStrideY() {
+        return Math.max(0.88f, (gridBotNorm - gridTopNorm) + baseOrbNormR * aspect * 2.8f);
+    }
+
+    private static int floorMod(int a, int m) {
+        int r = a % m;
+        return (r < 0) ? (r + m) : r;
+    }
+
     public void onVerticalDrag(float deltaNormY) {
         if (orbitOpen || scrubberActive || poolActive) return;
         vertDragging = true;
@@ -662,7 +671,12 @@ public final class LauncherWorld {
         } else {
             pullSearchProgress = 0f;
             swipeUpDrawerProgress = 0f;
-            pageVisualPos -= deltaNormY * 1.25f;
+            // True 1:1 vertical tracking so icons slide all the way off screen before disappearing!
+            pageVisualPos -= deltaNormY / getPageStrideY();
+            if (pageCount > 1) {
+                if (pageVisualPos < -0.35f) pageVisualPos = -0.35f;
+                if (pageVisualPos > pageCount + 0.35f) pageVisualPos -= pageCount;
+            }
         }
         settledTimerSec = 0f;
     }
@@ -696,10 +710,14 @@ public final class LauncherWorld {
 
         if (pageCount > 1) {
             float delta = pageVisualPos - pageIndex;
-            if (delta > 0.22f || velocityNormY < -0.65f) {
-                pageIndex = (pageIndex + 1) % pageCount;
-                if (pageIndex == 0) pageVisualPos -= pageCount;
-            } else if (delta < -0.22f || velocityNormY > 0.65f) {
+            if (delta > 0.20f || velocityNormY < -0.60f) {
+                int nextPage = (pageIndex + 1) % pageCount;
+                if (nextPage == 0 && pageIndex == pageCount - 1) {
+                    // Seamless wrap: keep pageVisualPos continuous so last page finishes gliding off top!
+                    pageVisualPos -= pageCount;
+                }
+                pageIndex = nextPage;
+            } else if (delta < -0.20f || velocityNormY > 0.60f) {
                 pageIndex = (pageIndex > 0) ? (pageIndex - 1) : 0;
             }
             rebuildVisibleOrbs();
@@ -1496,6 +1514,8 @@ public final class LauncherWorld {
     }
 
     private void resolveVisibleOrbRepulsion() {
+        // Skip inter-page repulsion while two pages are scrolling smoothly past each other
+        if (vertDragging || Math.abs(pageVisualPos - pageIndex) > 0.02f) return;
         int n = Math.min(visibleOrbCount, ORBS_PER_PAGE);
         float minD = baseOrbNormR * 2.08f;
         float minDSq = minD * minD;
@@ -1524,9 +1544,7 @@ public final class LauncherWorld {
     }
 
     private void rebuildVisibleOrbs() {
-        int start = pageIndex * ORBS_PER_PAGE;
-        int count = Math.min(ORBS_PER_PAGE, Math.max(0, filteredCount - start));
-        visibleOrbCount = count;
+        visibleOrbCount = 0;
 
         boolean landscape = aspect >= 1.0f;
         float gridW = (azRailLeftNorm - 0.030f) - gridLeftNorm;
@@ -1535,19 +1553,46 @@ public final class LauncherWorld {
         float botCenterY = gridBotNorm - rPadY - (landscape ? 0.065f : 0.032f);
         float rowStepY = landscape ? Math.max(0.08f, (botCenterY - topCenterY)) : ((botCenterY - topCenterY) / 3.0f);
 
-        float pageShiftY = (pageIndex - pageVisualPos) * 0.72f + pullSearchProgress * 0.14f - swipeUpDrawerProgress * 0.12f;
+        float strideY = getPageStrideY();
+        float pullOffsetY = pullSearchProgress * 0.14f - swipeUpDrawerProgress * 0.12f;
         float catShiftX = getClampedCategoryDelta() * 0.78f;
         float dimFactor = Math.max(orbitProgress * 0.68f, settingsProgress * 0.76f);
-        float swipeArcDepth = -0.65f * Math.min(1f, Math.abs(catShiftX) * 1.4f + Math.abs(pageShiftY) * 0.8f);
 
         float[] colFracs = landscape ? SLOT_COL_FRAC_LAND : SLOT_COL_FRAC;
         int[] rowIdxs = landscape ? SLOT_ROW_IDX_LAND : SLOT_ROW_IDX;
 
-        for (int i = 0; i < count; i++) {
-            int appIdx = filteredApps[start + i];
-            orbAppIdx[i] = appIdx;
-            orbAtlasSlot[i] = appAtlasSlot[appIdx];
+        int baseRaw = (int) Math.floor(pageVisualPos);
+        float frac = pageVisualPos - baseRaw;
+        boolean dualPage = (pageCount > 1) && (frac > 0.004f && frac < 0.996f);
 
+        if (!dualPage) {
+            float pageShiftY = (pageIndex - pageVisualPos) * strideY + pullOffsetY;
+            emitPageOrbs(pageIndex, true, pageShiftY, catShiftX, dimFactor,
+                    gridW, topCenterY, rowStepY, colFracs, rowIdxs);
+        } else {
+            int p0 = floorMod(baseRaw, pageCount);
+            int p1 = floorMod(baseRaw + 1, pageCount);
+            float dy0 = -frac * strideY + pullOffsetY;
+            float dy1 = (1.0f - frac) * strideY + pullOffsetY;
+            emitPageOrbs(p0, p0 == pageIndex, dy0, catShiftX, dimFactor,
+                    gridW, topCenterY, rowStepY, colFracs, rowIdxs);
+            if (p1 != p0) {
+                emitPageOrbs(p1, p1 == pageIndex, dy1, catShiftX, dimFactor,
+                        gridW, topCenterY, rowStepY, colFracs, rowIdxs);
+            }
+        }
+    }
+
+    private void emitPageOrbs(
+            int targetPage, boolean isPrimaryPage, float pageShiftY, float catShiftX, float dimFactor,
+            float gridW, float topCenterY, float rowStepY, float[] colFracs, int[] rowIdxs
+    ) {
+        int start = targetPage * ORBS_PER_PAGE;
+        int count = Math.min(ORBS_PER_PAGE, Math.max(0, filteredCount - start));
+        float swipeArcDepth = -0.52f * Math.min(1f, Math.abs(catShiftX) * 1.4f + Math.abs(pageShiftY) * 0.35f);
+
+        for (int i = 0; i < count && visibleOrbCount < MAX_VISIBLE_ORBS; i++) {
+            int appIdx = filteredApps[start + i];
             float baseX = gridLeftNorm + colFracs[i] * gridW;
             float baseY = topCenterY + rowIdxs[i] * rowStepY;
 
@@ -1563,31 +1608,57 @@ public final class LauncherWorld {
             float px = baseX + (rackX - baseX) * pinchProgress;
             float py = baseY + (rackY - baseY) * pinchProgress;
 
-            orbNormX[i] = px + slotOffX[i] + swayX * 0.55f + floatX + catShiftX;
-            orbNormY[i] = py + slotOffY[i] + swayY * 0.55f + floatY + pageShiftY;
+            float offX = isPrimaryPage ? slotOffX[i] : 0f;
+            float offY = isPrimaryPage ? slotOffY[i] : 0f;
+            float offZ = isPrimaryPage ? slotOffZ[i] : 0f;
+            float sScale = isPrimaryPage ? slotScale[i] : 1.0f;
+
+            float nx = px + offX + swayX * 0.55f + floatX + catShiftX;
+            float ny = py + offY + swayY * 0.55f + floatY + pageShiftY;
 
             boolean isOrbitParent = (orbitProgress > 0.01f && appIdx == orbitParentAppIdx);
+            // Only cull individual orbs once completely past the top/bottom screen edge (NEVER disappear mid-screen!)
+            if (!isOrbitParent && (ny < -0.16f || ny > 1.16f)) {
+                continue;
+            }
+
+            // Gentle outer-edge fade only as an icon physically crosses past the top/bottom viewport edge
+            float edgeAlpha = 1.0f;
+            if (!isOrbitParent) {
+                if (ny < 0.06f) {
+                    edgeAlpha = clamp((ny + 0.12f) / 0.18f, 0f, 1f);
+                } else if (ny > 0.96f) {
+                    edgeAlpha = clamp((1.14f - ny) / 0.18f, 0f, 1f);
+                }
+            }
+
+            int outIdx = visibleOrbCount++;
+            orbAppIdx[outIdx] = appIdx;
+            orbAtlasSlot[outIdx] = appAtlasSlot[appIdx];
+            orbNormX[outIdx] = nx;
+            orbNormY[outIdx] = ny;
+
             float rxRad, ryRad;
             if (isOrbitParent) {
-                orbNormX[i] = orbNormX[i] + (orbitCenterNormX - orbNormX[i]) * orbitProgress;
-                orbNormY[i] = orbNormY[i] + (orbitCenterNormY - orbNormY[i]) * orbitProgress;
-                orbDepthZ[i] = 1.15f * orbitProgress;
-                orbScale[i] = 1.0f + 0.26f * orbitProgress;
-                orbAlpha[i] = 1.0f;
+                orbNormX[outIdx] = orbNormX[outIdx] + (orbitCenterNormX - orbNormX[outIdx]) * orbitProgress;
+                orbNormY[outIdx] = orbNormY[outIdx] + (orbitCenterNormY - orbNormY[outIdx]) * orbitProgress;
+                orbDepthZ[outIdx] = 1.15f * orbitProgress;
+                orbScale[outIdx] = 1.0f + 0.26f * orbitProgress;
+                orbAlpha[outIdx] = 1.0f;
                 rxRad = (float) Math.sin(waveTimePulse * 1.6f) * 0.09f;
                 ryRad = (float) Math.cos(waveTimePulse * 1.2f) * 0.14f;
             } else {
-                orbDepthZ[i] = 0.14f + slotOffZ[i] + floatZ + swipeArcDepth - 1.45f * dimFactor;
+                orbDepthZ[outIdx] = 0.14f + offZ + floatZ + swipeArcDepth - 1.45f * dimFactor;
                 float pinchScale = 1.0f - 0.48f * pinchProgress;
-                orbScale[i] = slotScale[i] * pinchScale * (1.0f - 0.08f * dimFactor);
-                orbAlpha[i] = 1.0f - dimFactor;
+                orbScale[outIdx] = sScale * pinchScale * (1.0f - 0.08f * dimFactor);
+                orbAlpha[outIdx] = (1.0f - dimFactor) * edgeAlpha;
                 rxRad = slotRotX[i] + (float) Math.sin(phase * 0.9f) * 0.055f;
-                ryRad = slotRotY[i] + (float) Math.cos(phase * 0.75f) * 0.065f - catShiftX * 0.65f;
+                ryRad = (isPrimaryPage ? slotRotY[i] : 0f) + (float) Math.cos(phase * 0.75f) * 0.065f - catShiftX * 0.65f;
             }
-            orbNormR[i] = baseOrbNormR * orbScale[i];
-            orbTiltX[i] = swayX * 14f;
-            orbTiltY[i] = swayY * 14f;
-            writeEulerToQuat(rxRad, ryRad, orbQuat, i * 4);
+            orbNormR[outIdx] = baseOrbNormR * orbScale[outIdx];
+            orbTiltX[outIdx] = swayX * 14f;
+            orbTiltY[outIdx] = swayY * 14f;
+            writeEulerToQuat(rxRad, ryRad, orbQuat, outIdx * 4);
         }
     }
 

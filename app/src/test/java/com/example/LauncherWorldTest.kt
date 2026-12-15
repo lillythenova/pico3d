@@ -339,4 +339,39 @@ class LauncherWorldTest {
         assertTrue("Adding beyond 20 spheres up to 64 must succeed", pw.addSphere())
         assertEquals(21, pw.bodyCount)
     }
+
+    @Test
+    fun verticalPageScroll_keepsBothPagesVisibleUntilIconsLeaveScreen() {
+        val w = LauncherWorld()
+        w.setViewport(1080f, 2400f, 140f, 80f)
+        val n = 20
+        val cats = IntArray(n) { 4 } // Tools (2 pages of 10 apps!)
+        val letters = CharArray(n) { ('A'.code + it).toChar() }
+        val atlas = IntArray(n) { it }
+        w.setCatalog(n, cats, letters, IntArray(0), atlas)
+        w.setCategory(4)
+        repeat(90) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        assertEquals(2, w.pageCount)
+        assertEquals(10, w.visibleOrbCount)
+
+        // Drag upward ~35% of screen -> BOTH Page 0 and Page 1 must be visible simultaneously (nothing vanishes early!)
+        w.onVerticalDrag(-0.35f)
+        w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+        val hasPage0WhileDragging = (0 until w.visibleOrbCount).any { w.orbAppIdx[it] in 0..9 }
+        val hasPage1WhileDragging = (0 until w.visibleOrbCount).any { w.orbAppIdx[it] in 10..19 }
+        assertTrue("Page 0 icons must stay visible until off-screen while dragging", hasPage0WhileDragging)
+        assertTrue("Page 1 icons must slide in simultaneously from bottom", hasPage1WhileDragging)
+
+        // Release finger -> pageIndex advances to 1, and Page 0 icons MUST stay visible as they glide off top!
+        w.onVerticalRelease(-0.8f)
+        w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+        assertEquals(1, w.pageIndex)
+        val hasPage0AfterRelease = (0 until w.visibleOrbCount).any { w.orbAppIdx[it] in 0..9 }
+        assertTrue("Page 0 must keep gliding off screen after release instead of disappearing mid-screen", hasPage0AfterRelease)
+
+        // Once spring settles on Page 1 -> exactly Page 1's 10 orbs remain
+        repeat(120) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        assertEquals(10, w.visibleOrbCount)
+        assertTrue("Settled Page 1 should show apps 10..19", (0 until w.visibleOrbCount).all { w.orbAppIdx[it] in 10..19 })
+    }
 }

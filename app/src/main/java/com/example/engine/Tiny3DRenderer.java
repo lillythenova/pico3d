@@ -283,7 +283,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         this.engineMode = mode;
         if (mode == MODE_POOL) {
             launcherWorld.poolActive = true;
-            poolSoundEngine.ensureInitialized(appContext);
+            poolSoundEngine.ensureInitializedAsync(appContext);
             rackPoolFromCurrentPage();
         } else {
             // Always reset pinchTarget & poolActive cleanly (fixes Back from pinch-entered Pool!)
@@ -1170,7 +1170,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         if (gestureController != null) {
             gestureController.onFrame(SystemClock.uptimeMillis());
         }
-        int uploaded = iconAtlas.uploadPendingBatchOnGlThread(4);
+        int uploaded = iconAtlas.uploadPendingBatchOnGlThread(2);
         updateThemeColorsSmooth(dt);
         syncActiveEnvironmentToLauncher();
 
@@ -1263,12 +1263,11 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         GLES20.glDisable(GLES20.GL_BLEND);
         GLES20.glDepthMask(true);
 
+        // Keep Pool continuously responsive at native 120Hz while open (zero 30<->120Hz SurfaceFlinger stutter!)
         boolean ballsMoving = !poolPhysics.areAllBallsStopped() || poolPhysics.cueStrikeAnim > 0.02f;
         boolean aiming = (gestureController != null && gestureController.isPoolAiming());
-        boolean active = ballsMoving || aiming || poolPhysics.powerPull > 0.01f
-                || uploaded > 0 || modeTrans < 0.999f || poolMorphProgress < 0.999f || isThemeTransitioning();
         if (frameListener != null) {
-            frameListener.onFrameRendered(active, ballsMoving, null);
+            frameListener.onFrameRendered(true, ballsMoving || aiming || poolPhysics.powerPull > 0.01f, null);
         }
     }
 

@@ -25,6 +25,7 @@ public final class VitaLauncherRenderer {
     private static final int SPARKLE_COUNT = 24;
     private static final int MAX_QUADS = 256;
     private static final int QUAD_FLOATS_PER_VERT = 8; // ndcX, ndcY, u, v, r, g, b, a
+    private static final int MAX_RENDER_ORBS = 32; // Holds up to 2 full pages during seamless scroll + Orbit + Settings orb!
 
     // Six Play-Store category Vita sapphire hues (Home, Games, Social, Media, Tools, Misc)
     private static final float[] CAT_R = new float[]{0.08f, 0.08f, 0.14f, 0.28f, 0.10f, 0.16f};
@@ -71,11 +72,11 @@ public final class VitaLauncherRenderer {
     private final float[] quadVerts = new float[MAX_QUADS * 4 * QUAD_FLOATS_PER_VERT];
     private int quadCount = 0;
 
-    // Pre-allocated uniform packing scratch arrays (0 GC!)
-    private final float[] orbPosR = new float[ShaderProgram.VITA_ORB_BATCH_MAX * 4];
-    private final float[] orbUvRect = new float[ShaderProgram.VITA_ORB_BATCH_MAX * 4];
-    private final float[] orbAccentAlpha = new float[ShaderProgram.VITA_ORB_BATCH_MAX * 4];
-    private final float[] orbQuat = new float[ShaderProgram.VITA_ORB_BATCH_MAX * 4];
+    // Pre-allocated uniform packing scratch arrays (0 GC, auto-chunked into <=16-orb GPU batches!)
+    private final float[] orbPosR = new float[MAX_RENDER_ORBS * 4];
+    private final float[] orbUvRect = new float[MAX_RENDER_ORBS * 4];
+    private final float[] orbAccentAlpha = new float[MAX_RENDER_ORBS * 4];
+    private final float[] orbQuat = new float[MAX_RENDER_ORBS * 4];
 
     private final float[] uvTmp = new float[4];
     private final float[] aspectTmp = new float[1];
@@ -394,9 +395,9 @@ public final class VitaLauncherRenderer {
      */
     public int drawLauncherOrbsPass(LauncherWorld world, float tiltX, float tiltY, float[] curTheme, float waveTimeSec) {
         int batchCount = 0;
-        // 1. Visible 3D honeycomb app orbs (Orbit parent first for Early-Z!)
+        // 1. Visible 3D honeycomb app orbs (supports 2 simultaneous pages during smooth vertical scroll; Orbit parent first for Early-Z!)
         for (int pass = 0; pass < 2; pass++) {
-            for (int i = 0; i < world.visibleOrbCount && batchCount < ShaderProgram.VITA_ORB_BATCH_MAX; i++) {
+            for (int i = 0; i < world.visibleOrbCount && batchCount < MAX_RENDER_ORBS; i++) {
                 boolean isParent = (world.orbitProgress > 0.01f && world.orbAppIdx[i] == world.orbitParentAppIdx);
                 if ((pass == 0) != isParent) continue;
                 int qOff = i * 4;
@@ -414,7 +415,7 @@ public final class VitaLauncherRenderer {
 
         // 2. Real 3D Pulsing Cyan Vita Settings Jewel Orb (top-right beside Category Bar!)
         float uiFade = 1.0f - Math.min(1.0f, world.pinchProgress * 1.4f);
-        if (uiFade > 0.05f && batchCount < ShaderProgram.VITA_ORB_BATCH_MAX) {
+        if (uiFade > 0.05f && batchCount < MAX_RENDER_ORBS) {
             float pulse = 0.5f + 0.5f * (float) Math.sin(waveTimeSec * 2.4f);
             float spin = waveTimeSec * 0.45f;
             packNormOrbQuat(
@@ -428,7 +429,7 @@ public final class VitaLauncherRenderer {
 
         // 3. 3D LiveArea Orbit glossy jewel sub-orbs (solid 3D spheres at z = +0.96)
         if (world.orbitProgress > 0.02f) {
-            for (int s = 0; s < world.orbitSubCount && batchCount < ShaderProgram.VITA_ORB_BATCH_MAX; s++) {
+            for (int s = 0; s < world.orbitSubCount && batchCount < MAX_RENDER_ORBS; s++) {
                 float p = world.orbitSubProgress[s];
                 if (p < 0.04f) continue;
                 float bob = (float) Math.sin(waveTimeSec * 2.6f + s * 1.4f) * 0.06f;
@@ -714,7 +715,7 @@ public final class VitaLauncherRenderer {
         int calls = 0;
         float sp = world.settingsProgress;
 
-        // Sleek smoked-crystal chamfered 3D backplate framing the redesigned Settings Hub (compacts when Wave Color row is hidden!)
+        // Precision CAD smoked-crystal 3D rounded-rectangle glass backplate (straight edges + clean circular corners!)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(false);
         GLES20.glEnable(GLES20.GL_BLEND);
@@ -727,15 +728,16 @@ public final class VitaLauncherRenderer {
         normToWorld(0.50f, world.getSettingsPanelCenterY(), 0.40f * sp, worldTmp);
         float bw = normRadiusToWorld(0.425f * sp, 0.40f * sp);
         float bh = world.getSettingsPanelHalfH() * 2f * worldHalfHAtZ0 * ((cameraZ - 0.40f * sp) / Math.max(1f, cameraZ)) * sp;
-        chromeMesh.draw3DCapsule(
+        chromeMesh.draw3DRoundedBox(
                 worldTmp[0], worldTmp[1], 0.40f * sp,
-                bw, bh, 0.055f,
+                bw, bh, 0.028f,
+                Math.min(bw, bh) * 0.16f,
                 0f, 0f,
-                0.04f, 0.09f, 0.22f, 0.90f * sp, 0.28f, 0.75f
+                0.04f, 0.09f, 0.21f, 0.90f * sp, 0.30f, 0.80f
         );
         calls++;
 
-        // Precision chamfered 3D Sony Vita hardware tiles (flat specular front + sharp beveled edges!)
+        // Precision machined 3D rounded-rectangle hardware keys (flat crystal face + razor chamfer rim!)
         GLES20.glDepthMask(true);
         GLES20.glDisable(GLES20.GL_BLEND);
 
@@ -744,7 +746,7 @@ public final class VitaLauncherRenderer {
             boolean active = isSettingControlActive(id);
             float r, g, b;
             if (id == LauncherWorld.SET_CLOSE) {
-                r = 0.16f; g = 0.26f; b = 0.46f;
+                r = 0.14f; g = 0.24f; b = 0.44f;
             } else if (id == LauncherWorld.SET_POOL) {
                 r = 0.07f; g = 0.46f; b = 0.34f;
             } else if (id == LauncherWorld.SET_SANDBOX) {
@@ -765,18 +767,20 @@ public final class VitaLauncherRenderer {
                 r = 0.08f; g = 0.20f; b = 0.44f;
             }
 
-            float pressOff = (world.settingsPressedId == id) ? (-0.20f * world.settingsPressAnim) : 0f;
-            float z = (active ? 0.78f : 0.68f) * sp + pressOff;
+            float pressOff = (world.settingsPressedId == id) ? (-0.18f * world.settingsPressAnim) : 0f;
+            float z = (active ? 0.76f : 0.68f) * sp + pressOff;
             float cy = world.getSettingControlCenterY(id);
             normToWorld(LauncherWorld.SET_CX[id], cy, z, worldTmp);
             float hw = normRadiusToWorld(LauncherWorld.SET_HW[id] * 0.95f * sp, z);
             float hh = normRadiusToWorld(LauncherWorld.SET_HH[id] * (viewportH / (float) viewportW) * 0.86f * sp, z);
-            float rotY = (LauncherWorld.SET_CX[id] - 0.5f) * -5f;
-            chromeMesh.draw3DCapsule(
+            float rotY = (LauncherWorld.SET_CX[id] - 0.5f) * -3.5f;
+            float cr = (id == LauncherWorld.SET_CLOSE) ? (Math.min(hw, hh) * 0.58f) : (Math.min(hw, hh) * 0.62f);
+            chromeMesh.draw3DRoundedBox(
                     worldTmp[0], worldTmp[1], z,
-                    hw, hh, hh * 0.28f,
+                    hw, hh, hh * 0.22f,
+                    cr,
                     0f, rotY,
-                    r, g, b, 1.0f, 0.95f, active ? 1.0f : 0.65f
+                    r, g, b, 1.0f, 0.75f, active ? 0.95f : 0.60f
             );
             calls++;
         }
