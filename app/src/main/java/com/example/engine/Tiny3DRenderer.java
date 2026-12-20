@@ -74,9 +74,11 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     private float curGx = 0f, curGy = -1f, curGz = 0f;
     private float curIx = 0f, curIy = 0f;
 
-    // Live OLED AOD Mode Area status (updated only on minute/battery broadcasts!)
+    // Live OLED StandBy AOD Mode Area status (updated only on minute/battery/media changes!)
     private volatile String aodClockText = "00:00";
-    private volatile String aodMetaText = "";
+    private volatile String aodStatusLabel = "MEDIA";
+    private volatile boolean aodIsPlaying = false;
+    private volatile boolean aodIsMuted = false;
     private volatile int aodMinuteShiftIdx = 0;
 
     private ShaderProgram sphereHeroShader;
@@ -269,15 +271,27 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         return engineMode;
     }
 
-    public void setAodStatus(String clockText, String metaText, int minuteShiftIdx) {
+    public void setAodStatus(
+            String clockText,
+            String statusLabel,
+            boolean isPlaying,
+            boolean isMuted,
+            int minuteShiftIdx
+    ) {
         this.aodClockText = (clockText != null && !clockText.isEmpty()) ? clockText : "00:00";
-        this.aodMetaText = (metaText != null) ? metaText : "";
+        this.aodStatusLabel = (statusLabel != null && !statusLabel.isEmpty()) ? statusLabel : "MEDIA";
+        this.aodIsPlaying = isPlaying;
+        this.aodIsMuted = isMuted;
         this.aodMinuteShiftIdx = minuteShiftIdx;
     }
 
     public void setEngineMode(int mode) {
-        if (this.engineMode != mode) {
+        int prevMode = this.engineMode;
+        if (prevMode != mode) {
             this.modeTrans = 0.0f;
+            if (prevMode == MODE_AOD) {
+                vitaLauncherRenderer.releaseAodResources();
+            }
         }
         this.engineMode = mode;
         if (mode == MODE_AOD) {
@@ -1146,7 +1160,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
         vitaLauncherRenderer.updateLiveCamera(vpMatrix, 0f, 0f, cameraZ);
         frameDrawCalls = vitaLauncherRenderer.drawAodModeFrame(
-                aodClockText, aodMetaText, aodMinuteShiftIdx, curTheme
+                aodClockText, aodStatusLabel, aodIsPlaying, aodIsMuted, aodMinuteShiftIdx
         );
         GLES20.glDisable(GLES20.GL_BLEND);
         GLES20.glDepthMask(true);

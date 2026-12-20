@@ -41,6 +41,7 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         void onOpenSearch();
         void onOpenSettings();
         void onSettingsAction(int controlId);
+        default void onAodMediaAction(int action) {}
         void onModeChanged(int mode);
         void onIdleStateChanged(boolean idle);
         void onSurfaceRecreated();
@@ -209,6 +210,15 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
                             wakeEngine(false);
                             if (launcherCallback != null) {
                                 launcherCallback.onModeChanged(Tiny3DRenderer.MODE_LAUNCHER);
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onAodMediaAction(int action) {
+                        mainHandler.post(() -> {
+                            if (launcherCallback != null) {
+                                launcherCallback.onAodMediaAction(action);
                             }
                         });
                     }
@@ -407,8 +417,14 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         }
     }
 
-    public void setAodStatus(String clockText, String metaText, int minuteShiftIdx) {
-        renderer.setAodStatus(clockText, metaText, minuteShiftIdx);
+    public void setAodStatus(
+            String clockText,
+            String statusLabel,
+            boolean isPlaying,
+            boolean isMuted,
+            int minuteShiftIdx
+    ) {
+        renderer.setAodStatus(clockText, statusLabel, isPlaying, isMuted, minuteShiftIdx);
         if (isResumed && renderer.getEngineMode() == Tiny3DRenderer.MODE_AOD) {
             requestRender();
         }

@@ -22,6 +22,7 @@ class LauncherGestureControllerTest {
         var sandboxExited = 0
         var aodEntered = 0
         var aodExited = 0
+        val aodMediaActions = ArrayList<Int>()
 
         override fun onOrbTap(appIdx: Int) { orbTaps.add(appIdx) }
         override fun onOrbLongPress(appIdx: Int) { orbLongPresses.add(appIdx) }
@@ -34,6 +35,7 @@ class LauncherGestureControllerTest {
         override fun onExitSandbox() { sandboxExited++ }
         override fun onEnterAod() { aodEntered++ }
         override fun onExitAod() { aodExited++ }
+        override fun onAodMediaAction(action: Int) { aodMediaActions.add(action) }
         override fun onHaptic(heavy: Boolean) {}
     }
 
@@ -163,8 +165,8 @@ class LauncherGestureControllerTest {
     }
 
     @Test
-    fun doubleTapEmptyHome_entersAod_andTapOrSwipeUpExitsAod() {
-        // Double-tap empty lower Home margin -> enters OLED AOD Mode Area!
+    fun doubleTapEmptyHome_entersAod_mediaButtonsStayInAod_andTapOutsideOrSwipeUpExits() {
+        // Double-tap empty lower Home margin -> enters StandBy OLED AOD Mode Area!
         ctl.onDown(0.50f, 0.90f, 100L)
         ctl.onUp(0.50f, 0.90f, 140L)
         assertFalse("Single tap must not enter AOD", world.aodActive)
@@ -174,13 +176,30 @@ class LauncherGestureControllerTest {
         assertTrue("Double-tap on empty Home space must enter AOD", world.aodActive)
         assertEquals(1, listener.aodEntered)
 
-        // Single tap anywhere in AOD wakes back to Home Launcher!
-        ctl.onDown(0.50f, 0.50f, 800L)
-        ctl.onUp(0.50f, 0.50f, 840L)
-        assertFalse("Tap in AOD must exit AOD back to Home", world.aodActive)
+        // Simulate landscape StandBy viewport: tapping << / Play / >> / Volume fires media controls WITHOUT exiting AOD!
+        world.setViewport(2856f, 1280f, 0f, 0f)
+        ctl.onDown(0.658f, 0.505f, 400L); ctl.onUp(0.658f, 0.505f, 440L)
+        ctl.onDown(0.765f, 0.505f, 500L); ctl.onUp(0.765f, 0.505f, 540L)
+        ctl.onDown(0.872f, 0.505f, 600L); ctl.onUp(0.872f, 0.505f, 640L)
+        ctl.onDown(0.592f, 0.778f, 700L); ctl.onUp(0.592f, 0.778f, 740L)
+        assertTrue("Tapping media controls must keep AOD active", world.aodActive)
+        assertEquals(
+            listOf(
+                LauncherGestureController.AOD_ACTION_PREV,
+                LauncherGestureController.AOD_ACTION_PLAY_PAUSE,
+                LauncherGestureController.AOD_ACTION_NEXT,
+                LauncherGestureController.AOD_ACTION_VOLUME
+            ),
+            listener.aodMediaActions
+        )
+
+        // Tap on clock / outside media controls wakes cleanly back to Home Launcher!
+        ctl.onDown(0.30f, 0.50f, 800L)
+        ctl.onUp(0.30f, 0.50f, 840L)
+        assertFalse("Tap outside media controls in AOD must exit AOD back to Home", world.aodActive)
         assertEquals(1, listener.aodExited)
 
-        // Swipe up also exits AOD cleanly!
+        // Swipe up anywhere also exits AOD cleanly!
         world.enterAodMode()
         ctl.onDown(0.50f, 0.70f, 1200L)
         ctl.onMove(0.50f, 0.55f, 1250L)

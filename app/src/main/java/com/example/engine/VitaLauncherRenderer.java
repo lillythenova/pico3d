@@ -46,6 +46,7 @@ public final class VitaLauncherRenderer {
     private ShaderProgram orbShader;
     private ShaderProgram quadShader;
     public final Vita3DChromeMesh chromeMesh = new Vita3DChromeMesh();
+    private final StandByAodRenderer standByAod = new StandByAodRenderer();
 
     // Sparkle locations & VBO
     private int uSpTime, uSpParallax, uSpAspect, uSpCol;
@@ -194,6 +195,8 @@ public final class VitaLauncherRenderer {
         this.orbBatch = orbBatch;
         this.iconAtlas = iconAtlas;
         this.labelAtlas = labelAtlas;
+        standByAod.init(context);
+        standByAod.releaseGl();
 
         // Lazy-compile sparkles only when Vita Wave sparkles are actually drawn
         sparkleShader = null;
@@ -325,7 +328,11 @@ public final class VitaLauncherRenderer {
     public int getGpuBytes() {
         int sparkleBytes = (sparkleVbo != 0) ? (SPARKLE_COUNT * 4 * 6 * 4 + SPARKLE_COUNT * 6 * 2) : 0;
         int quadBytes = (quadIbo != 0) ? (QUAD_VBO_RING * MAX_QUADS * 4 * QUAD_FLOATS_PER_VERT * 4 + MAX_QUADS * 6 * 2 + 128) : 0;
-        return sparkleBytes + quadBytes + chromeMesh.getGpuBytes() + customWallpaperBytes;
+        return sparkleBytes + quadBytes + chromeMesh.getGpuBytes() + customWallpaperBytes + standByAod.getGpuBytes();
+    }
+
+    public void releaseAodResources() {
+        standByAod.releaseGl();
     }
 
     public boolean hasCustomWallpaper() {
@@ -926,84 +933,48 @@ public final class VitaLauncherRenderer {
     }
 
     /**
-     * Ultra-low-power OLED Always-On Display (AOD) Mode Area in authentic PS Vita style:
-     * - Pure #000000 OLED black (>95% pixels completely OFF)
-     * - Deterministic minute-based pixel shift to prevent OLED burn-in
-     * - Subtle dim 3D PS Vita ambient sapphire ring + razor-sharp clock, date & live battery %
+     * Ultra-low-power StandBy-inspired OLED Always-On Display (AOD) Mode Area:
+     * - Pure #000000 OLED black with expressive pastel halftone clock + rounded media controls
+     * - Deterministic minute-based burn-in pixel shift
+     * - Single cached fullscreen textured quad draw call (0 FPS between minute/media updates!)
      */
-    public int drawAodModeFrame(String clockText, String metaText, int minuteShiftIdx, float[] curTheme) {
-        if (labelAtlas == null || labelAtlas.getTextureId() == 0) return 0;
-        boolean landscape = viewportW > viewportH;
-
-        // Deterministic slow Lissajous OLED burn-in pixel shift (shifts gently every minute!)
-        float shiftX = (float) Math.sin(minuteShiftIdx * 0.61f) * (landscape ? 0.045f : 0.032f);
-        float shiftY = (float) Math.cos(minuteShiftIdx * 0.43f) * (landscape ? 0.038f : 0.055f);
-        float cx = 0.50f + shiftX;
-        float cy = (landscape ? 0.48f : 0.42f) + shiftY;
-
-        int calls = 0;
-        // 1. Dim subtle 3D PS Vita glowing sapphire ambient ring framing the clock (very low luminance for OLED!)
-        chromeMesh.beginFrame(vpMatrix, camX, camY, cameraZ, curTheme, env9, false);
-        normToWorld(cx, cy, 0.22f, worldTmp);
-        float ringNormR = landscape ? 0.165f : 0.305f;
-        float ringWorldR = normRadiusToWorld(ringNormR, 0.22f);
-        float accentR = 0.14f + curTheme[18] * 0.18f;
-        float accentG = 0.48f + curTheme[19] * 0.20f;
-        float accentB = 0.82f + curTheme[20] * 0.16f;
-        chromeMesh.draw3DOrbitRing(
-                worldTmp[0], worldTmp[1], 0.22f,
-                ringWorldR,
-                14f, -8f, (minuteShiftIdx * 6f) % 360f,
-                accentR, accentG, accentB, 0.24f
+    public int drawAodModeFrame(
+            String clockText,
+            String statusLabel,
+            boolean isPlaying,
+            boolean isMuted,
+            int minuteShiftIdx
+    ) {
+        if (quadShader == null || wallpaperVbo == 0 || quadIbo == 0) return 0;
+        int texId = standByAod.ensureUpdatedTexture(
+                viewportW, viewportH, clockText, statusLabel, isPlaying, isMuted, minuteShiftIdx
         );
-        calls++;
+        if (texId == 0) return 0;
 
-        // 2. Crisp high-res OLED Clock + Date/Battery + subtle dim wake prompt (1 draw call!)
         GLES20.glDisable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(false);
         GLES20.glDisable(GLES20.GL_CULL_FACE);
-        GLES20.glEnable(GLES20.GL_BLEND);
-        GLES20.glBlendFuncSeparate(
-                GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA,
-                GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA
-        );
-        quadCount = 0;
+        GLES20.glDisable(GLES20.GL_BLEND);
 
-        float aspectInv = (float) viewportH / Math.max(1f, (float) viewportW);
-        // Large razor-sharp digital clock (220x56 high-res atlas slot)
-        labelAtlas.getAodClockUv(clockText, uvTmp, aspectTmp);
-        float clkH = landscape ? 0.160f : 0.088f;
-        float clkW = clkH * aspectTmp[0] * aspectInv;
-        float maxClkW = landscape ? 0.42f : 0.62f;
-        if (clkW > maxClkW) {
-            float fit = maxClkW / clkW;
-            clkW *= fit;
-            clkH *= fit;
-        }
-        emitQuad(cx, cy - (landscape ? 0.032f : 0.018f), clkW, clkH, uvTmp, 0.80f, 0.90f, 0.98f, 0.90f);
-
-        // Date & live battery % subtitle (280x28 high-res atlas slot)
-        if (metaText != null && !metaText.isEmpty()) {
-            labelAtlas.getAodMetaUv(metaText, uvTmp, aspectTmp);
-            float metaH = landscape ? 0.044f : 0.025f;
-            float metaW = metaH * aspectTmp[0] * aspectInv;
-            float maxMetaW = landscape ? 0.46f : 0.72f;
-            if (metaW > maxMetaW) {
-                float fit = maxMetaW / metaW;
-                metaW *= fit;
-                metaH *= fit;
-            }
-            emitQuad(cx, cy + (landscape ? 0.078f : 0.050f), metaW, metaH, uvTmp, 0.50f, 0.72f, 0.88f, 0.74f);
-        }
-
-        // Subtle dim bottom wake prompt (shifts gently with pixel shift too!)
-        labelAtlas.getFixedUv(GlLabelAtlas.FIXED_AOD_WAKE, uvTmp, aspectTmp);
-        float wakeH = landscape ? 0.034f : 0.019f;
-        float wakeW = wakeH * aspectTmp[0] * aspectInv;
-        emitQuad(0.50f + shiftX * 0.6f, (landscape ? 0.88f : 0.86f) + shiftY * 0.4f, wakeW, wakeH, uvTmp, 0.48f, 0.64f, 0.78f, 0.34f);
-
-        calls += flushQuadBatch();
-        return calls;
+        quadShader.use();
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId);
+        int stride = QUAD_FLOATS_PER_VERT * 4;
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, wallpaperVbo);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, quadIbo);
+        GLES20.glEnableVertexAttribArray(aQuadPos);
+        GLES20.glVertexAttribPointer(aQuadPos, 2, GLES20.GL_FLOAT, false, stride, 0);
+        GLES20.glEnableVertexAttribArray(aQuadUv);
+        GLES20.glVertexAttribPointer(aQuadUv, 2, GLES20.GL_FLOAT, false, stride, 2 * 4);
+        GLES20.glEnableVertexAttribArray(aQuadCol);
+        GLES20.glVertexAttribPointer(aQuadCol, 4, GLES20.GL_FLOAT, false, stride, 4 * 4);
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, 6, GLES20.GL_UNSIGNED_SHORT, 0);
+        GLES20.glDisableVertexAttribArray(aQuadPos);
+        GLES20.glDisableVertexAttribArray(aQuadUv);
+        GLES20.glDisableVertexAttribArray(aQuadCol);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
+        return 1;
     }
 
     private int drawAll3DProjectedLabels(LauncherWorld world, float fade, float[] curTheme) {

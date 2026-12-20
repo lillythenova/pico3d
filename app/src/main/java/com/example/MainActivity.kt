@@ -5,16 +5,20 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.media.AudioManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.format.DateFormat
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -42,6 +46,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.example.engine.AdaptiveSensorController
+import com.example.engine.LauncherGestureController
 import com.example.engine.LauncherWorld
 import com.example.engine.Pico3DSurfaceView
 import com.example.engine.TextureManager
@@ -280,6 +285,10 @@ class MainActivity : ComponentActivity() {
 
             override fun onSettingsAction(controlId: Int) {
                 handle3DSettingsAction(controlId)
+            }
+
+            override fun onAodMediaAction(action: Int) {
+                handleAodMediaAction(action)
             }
 
             override fun onModeChanged(mode: Int) {
@@ -584,6 +593,8 @@ class MainActivity : ComponentActivity() {
         val lp = window.attributes
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         if (enabled) {
+            // StandBy widescreen landscape mode (auto-rotates left/right even if system auto-rotate is off!)
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             lp.screenBrightness = 0.08f
             window.attributes = lp
@@ -593,6 +604,7 @@ class MainActivity : ComponentActivity() {
             pushAodClockAndBattery()
         } else {
             unregisterAodReceiver()
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
             window.attributes = lp
@@ -607,6 +619,7 @@ class MainActivity : ComponentActivity() {
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
             addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction("android.media.VOLUME_CHANGED_ACTION")
         }
         try {
             ContextCompat.registerReceiver(this, aodStatusReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -624,12 +637,50 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun pushAodClockAndBattery(batteryIntent: Intent? = null) {
+    private fun handleAodMediaAction(action: Int) {
+        val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+        when (action) {
+            LauncherGestureController.AOD_ACTION_PREV -> dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            LauncherGestureController.AOD_ACTION_PLAY_PAUSE -> {
+                val optimisticPlaying = !am.isMusicActive
+                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                pushAodClockAndBattery(overridePlaying = optimisticPlaying)
+                rootLayout?.postDelayed({
+                    if (engineModeState == Tiny3DRenderer.MODE_AOD) {
+                        pushAodClockAndBattery()
+                    }
+                }, 320L)
+                return
+            }
+            LauncherGestureController.AOD_ACTION_NEXT -> dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_NEXT)
+            LauncherGestureController.AOD_ACTION_VOLUME -> {
+                try {
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI)
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        pushAodClockAndBattery()
+    }
+
+    private fun dispatchMediaKey(am: AudioManager, keyCode: Int) {
+        val now = SystemClock.uptimeMillis()
+        try {
+            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun pushAodClockAndBattery(batteryIntent: Intent? = null, overridePlaying: Boolean? = null) {
         val cal = Calendar.getInstance()
         val locale = Locale.getDefault()
         val timeFmt = if (DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm"
         val clockText = SimpleDateFormat(timeFmt, locale).format(cal.time)
-        val dateText = SimpleDateFormat("EEE, MMM d", locale).format(cal.time).uppercase(locale)
+
+        val am = getSystemService(AUDIO_SERVICE) as? AudioManager
+        val isPlaying = overridePlaying ?: (am?.isMusicActive == true)
+        val isMuted = (am?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1) <= 0
 
         val batt = batteryIntent ?: try {
             ContextCompat.registerReceiver(
@@ -651,9 +702,10 @@ class MainActivity : ComponentActivity() {
             pct >= 0 -> "$pct%"
             else -> ""
         }
-        val metaText = if (battStr.isNotEmpty()) "$dateText  \u00B7  $battStr" else dateText
+        val mediaTag = if (isPlaying) "NOW PLAYING" else "MUSIC"
+        val statusLabel = if (battStr.isNotEmpty()) "$mediaTag  \u00B7  $battStr" else mediaTag
         val minuteShiftIdx = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-        glSurfaceView?.setAodStatus(clockText, metaText, minuteShiftIdx)
+        glSurfaceView?.setAodStatus(clockText, statusLabel, isPlaying, isMuted, minuteShiftIdx)
     }
 
     private fun setModal(modal: LauncherModal) {
