@@ -20,7 +20,7 @@ public final class Vita3DChromeMesh {
     private static final int FLOATS_PER_VERT = 6; // px, py, pz, nx, ny, nz
 
     private ShaderProgram chromeShader;
-    private int uVp, uModel, uRoundBox, uCam, uBaseCol, uParams, uThemeGlow, uVitaLightMap;
+    private int uVp, uModel, uRoundBox, uCam, uBaseCol, uParams, uThemeGlow, uEnvCube;
     private int uEnvTop, uEnvMid, uEnvBot;
     private int aPos, aNormal;
 
@@ -50,7 +50,7 @@ public final class Vita3DChromeMesh {
         uBaseCol = chromeShader.getUniform("uBaseColor");
         uParams = chromeShader.getUniform("uChromeParams");
         uThemeGlow = chromeShader.getUniform("uThemeGlow");
-        uVitaLightMap = chromeShader.getUniform("uVitaLightMap");
+        uEnvCube = chromeShader.getUniform("uEnvCube");
         uEnvTop = chromeShader.getUniform("uEnvTop");
         uEnvMid = chromeShader.getUniform("uEnvMid");
         uEnvBot = chromeShader.getUniform("uEnvBot");
@@ -58,7 +58,7 @@ public final class Vita3DChromeMesh {
         aNormal = chromeShader.getAttrib("aNormal");
 
         chromeShader.use();
-        GLES20.glUniform1i(uVitaLightMap, 2);
+        GLES20.glUniform1i(uEnvCube, 2);
 
         totalGpuBytes = 0;
         buildPillMesh();
@@ -78,12 +78,12 @@ public final class Vita3DChromeMesh {
 
     public void beginFrame(
             float[] vpMatrix, float camX, float camY, float camZ,
-            float[] curTheme, float[] env9, boolean useEnvGlow, int vitaLightMapTexId
+            float[] curTheme, float[] env9, boolean useEnvGlow, int envCubeTexId
     ) {
         chromeShader.use();
-        if (vitaLightMapTexId != 0) {
+        if (envCubeTexId != 0) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, vitaLightMapTexId);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_CUBE_MAP, envCubeTexId);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         }
         GLES20.glUniformMatrix4fv(uVp, 1, false, vpMatrix, 0);
