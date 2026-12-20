@@ -1,5 +1,7 @@
 package com.example.launcher
 
+import android.os.UserHandle
+
 data class AppShortcutInfo(
     val id: String,
     val packageName: String,
@@ -14,5 +16,7 @@ data class LauncherApp(
     val sortLetter: Char,
     val category: LauncherCategory,
     val isSystemApp: Boolean,
-    val shortcuts: List<AppShortcutInfo> = emptyList()
+    val shortcuts: List<AppShortcutInfo> = emptyList(),
+    val userHandle: UserHandle? = null,
+    val isPrivateSpace: Boolean = false
 )

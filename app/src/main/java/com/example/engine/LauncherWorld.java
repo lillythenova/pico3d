@@ -12,7 +12,6 @@ package com.example.engine;
  * - Niagara-style right-edge A-Z rail: two-zone drag (rail switches letter, slide-left locks letter
  *   and scrolls dense 7..30+ app lists) + lift-on-rail keeps scrollable 3D fan open.
  * - Pinch-in continuous progress (0..1) transitioning visible page orbs into 3D Physics Sandbox mode.
- * - Zero-FPS OLED-friendly Always-On Display (AOD) mode state.
  */
 public final class LauncherWorld {
 
@@ -106,6 +105,8 @@ public final class LauncherWorld {
     public float categoryVisualPos = 0f; // continuous wrap-aware position
     private float categoryVel = 0f;
     private boolean categoryWrapSwipe = false;
+    private int outgoingCategoryIdx = -1;
+    private int outgoingCategoryPage = 0;
     private float horizDragAccum = 0f;
     private boolean horizDragging = false;
     public float categoryMergeStrength = 0f;
@@ -128,7 +129,7 @@ public final class LauncherWorld {
     // 3D Floating Settings Deck control IDs (shared identically between VitaLauncherRenderer & touch hit-test)
     public static final int SET_NONE = -1;
     public static final int SET_SANDBOX = 0;
-    public static final int SET_AOD = 1;
+    public static final int SET_PRIVATE_SPACE = 1;
     public static final int SET_WP_VITA = 2;
     public static final int SET_WP_PHONE = 3;
     public static final int SET_WP_PHOTO = 4;
@@ -146,7 +147,7 @@ public final class LauncherWorld {
 
     // 3D Settings Hub normalized layout geometry (cx, cy, halfW, halfH) — clean symmetric Vita hardware tiles
     public static final float[] SET_CX = new float[]{
-            0.300f, 0.700f,                 // Physics Box (0), AOD Mode (1)
+            0.300f, 0.700f,                 // Physics Box (0), Private Space (1)
             0.225f, 0.500f, 0.775f,         // Vita Wave (2), Phone Wall (3), Photo (4)
             0.285f, 0.680f,                 // Auto Wave (5), Wave Color Picker (6) — visible ONLY on Vita Wave!
             0.225f, 0.500f, 0.775f,         // Sparkles (7), Labels (8), Tilt (9)
@@ -294,11 +295,10 @@ public final class LauncherWorld {
     public final float[] scrubberFanNormY = new float[MAX_SCRUBBER_FAN];
     public final float[] scrubberFanNormR = new float[MAX_SCRUBBER_FAN];
 
-    // Pinch-in to 3D Physics Sandbox + OLED AOD mode state
+    // Pinch-in to 3D Physics Sandbox state
     public float pinchProgress = 0f;
     private float pinchTarget = 0f;
     public boolean sandboxActive = false;
-    public boolean aodActive = false;
 
     // Idle tracking
     private float settledTimerSec = 0f;
@@ -480,6 +480,8 @@ public final class LauncherWorld {
         // Direct tab tap glides linearly across the top bar (e.g. Tools/Misc -> Home) with zero edge wrap/tweak!
         while (categoryVisualPos < 0f) categoryVisualPos += CATEGORY_COUNT;
         while (categoryVisualPos >= CATEGORY_COUNT) categoryVisualPos -= CATEGORY_COUNT;
+        outgoingCategoryIdx = categoryIndex;
+        outgoingCategoryPage = pageIndex;
         categoryWrapSwipe = false;
         categoryIndex = wrapped;
         pageIndex = 0;
@@ -547,7 +549,6 @@ public final class LauncherWorld {
         letterGlideOffset = 0f;
         letterGlideVel = 0f;
         sandboxActive = false;
-        aodActive = false;
         pinchTarget = 0f;
         pullSearchProgress = 0f;
         swipeUpDrawerProgress = 0f;
@@ -627,7 +628,7 @@ public final class LauncherWorld {
             if (id == SET_CLOSE) return getSettingsHeaderY();
             boolean hasWave = (settingsWallpaperMode == 0);
             int row;
-            if (id <= SET_AOD) row = 0;
+            if (id <= SET_PRIVATE_SPACE) row = 0;
             else if (id <= SET_WP_PHOTO) row = 1;
             else if (id <= SET_COLOR_PICKER) row = 2;
             else if (id <= SET_TOGGLE_TILT) row = hasWave ? 3 : 2;
@@ -673,7 +674,7 @@ public final class LauncherWorld {
 
     /** Super bouncy, joyful PS Vita jelly-wobble on shake (wiggles & jiggles playfully without chaotic pinballing!). */
     public void applyShakeImpulse(float dirX, float dirY, float strength) {
-        if (sandboxActive || aodActive || settingsOpen) return;
+        if (sandboxActive || settingsOpen) return;
         float s = clamp(strength * 0.85f, 0.45f, 1.65f);
         float len = (float) Math.hypot(dirX, dirY);
         float nx = (len > 1e-4f) ? (dirX / len) : 0.75f;
@@ -693,7 +694,7 @@ public final class LauncherWorld {
 
     /** Juicy elastic finger-proximity wobble wave so brushing across Home makes every icon jiggle & tilt! */
     public void nudgeOrbsNear(float normX, float normY, float dx, float dy) {
-        if (orbitOpen || settingsOpen || sandboxActive || aodActive) return;
+        if (orbitOpen || settingsOpen || sandboxActive) return;
         int n = Math.min(visibleOrbCount, ORBS_PER_PAGE);
         for (int i = 0; i < n; i++) {
             float ox = orbNormX[i] - normX;
@@ -723,7 +724,7 @@ public final class LauncherWorld {
     }
 
     public void onHorizontalDrag(float deltaNormX) {
-        if (orbitOpen || scrubberActive || sandboxActive || aodActive) return;
+        if (orbitOpen || scrubberActive || sandboxActive) return;
         horizDragging = true;
         categoryWrapSwipe = true;
         horizDragAccum += deltaNormX;
@@ -745,6 +746,8 @@ public final class LauncherWorld {
         }
         horizDragAccum = 0f;
         if (step != 0) {
+            outgoingCategoryIdx = categoryIndex;
+            outgoingCategoryPage = pageIndex;
             categoryWrapSwipe = true;
             tubeFilterActive = false;
             tubeFilterLetterIdx = 0;
@@ -788,7 +791,7 @@ public final class LauncherWorld {
     }
 
     public void onVerticalDrag(float deltaNormY) {
-        if (orbitOpen || scrubberActive || sandboxActive || aodActive) return;
+        if (orbitOpen || scrubberActive || sandboxActive) return;
         vertDragging = true;
         if (pageIndex == 0 && pageVisualPos <= 0.02f && deltaNormY > 0f) {
             // Pulling down past Page 1: closes 3D All-Apps Drawer if open, else pulls down Search
@@ -1316,10 +1319,10 @@ public final class LauncherWorld {
         return best;
     }
 
-    // --- Pinch-to-Physics Sandbox & OLED AOD Mode ---
+    // --- Pinch-to-Physics Sandbox ---
 
     public void onPinchProgress(float progress) {
-        if (orbitOpen || scrubberActive || aodActive) return;
+        if (orbitOpen || scrubberActive) return;
         pinchTarget = clamp(progress, 0f, 1f);
         pinchProgress = pinchTarget;
         settledTimerSec = 0f;
@@ -1340,21 +1343,6 @@ public final class LauncherWorld {
     public void exitSandboxMode() {
         sandboxActive = false;
         pinchTarget = 0f;
-        settledTimerSec = 0f;
-    }
-
-    public void enterAodMode() {
-        closeOrbit();
-        closeScrubber();
-        closeSettings();
-        sandboxActive = false;
-        pinchTarget = 0f;
-        aodActive = true;
-        settledTimerSec = 0f;
-    }
-
-    public void exitAodMode() {
-        aodActive = false;
         settledTimerSec = 0f;
     }
 
@@ -1384,7 +1372,7 @@ public final class LauncherWorld {
     }
 
     public int hitTestOrb(float normX, float normY) {
-        if (orbitOpen || scrubberActive || sandboxActive || aodActive) return -1;
+        if (orbitOpen || scrubberActive || sandboxActive) return -1;
         int best = -1;
         float bestDSq = Float.MAX_VALUE;
         for (int i = 0; i < visibleOrbCount; i++) {
@@ -1462,6 +1450,7 @@ public final class LauncherWorld {
                 categoryVisualPos = categoryIndex;
                 categoryVel = 0f;
                 categoryWrapSwipe = false;
+                outgoingCategoryIdx = -1;
             }
         }
         if (categoryWrapSwipe) {
@@ -1756,20 +1745,23 @@ public final class LauncherWorld {
         float[] colFracs = landscape ? SLOT_COL_FRAC_LAND : SLOT_COL_FRAC;
         int[] rowIdxs = landscape ? SLOT_ROW_IDX_LAND : SLOT_ROW_IDX;
 
-        // TRUE DUAL-CATEGORY HORIZONTAL GLIDE: outgoing AND incoming categories both remain visible until off-screen!
+        // TRUE DUAL-CATEGORY HORIZONTAL GLIDE: never vanishes when crossing intermediate integer category positions!
         if (!allAppsDrawerOpen && !tubeFilterActive) {
-            int cBase = (int) Math.floor(categoryVisualPos);
-            float cFrac = categoryVisualPos - cBase;
-            if (cFrac > 0.004f && cFrac < 0.996f) {
+            boolean catMoving = horizDragging
+                    || Math.abs(categoryVisualPos - categoryIndex) > 0.004f
+                    || Math.abs(categoryVel) > 0.01f;
+            if (catMoving) {
+                int cBase = (int) Math.floor(categoryVisualPos);
+                float cFrac = categoryVisualPos - cBase;
                 int cat0 = categoryWrapSwipe ? floorMod(cBase, CATEGORY_COUNT) : clampInt(cBase, 0, CATEGORY_COUNT - 1);
                 int cat1 = categoryWrapSwipe ? floorMod(cBase + 1, CATEGORY_COUNT) : clampInt(cBase + 1, 0, CATEGORY_COUNT - 1);
                 float dx0 = -cFrac * strideX;
                 float dx1 = (1.0f - cFrac) * strideX;
-                int page0 = (cat0 == categoryIndex) ? pageIndex : 0;
-                int page1 = (cat1 == categoryIndex) ? pageIndex : 0;
+                int page0 = (cat0 == categoryIndex) ? pageIndex : ((cat0 == outgoingCategoryIdx) ? outgoingCategoryPage : 0);
+                int page1 = (cat1 == categoryIndex) ? pageIndex : ((cat1 == outgoingCategoryIdx) ? outgoingCategoryPage : 0);
                 emitFromList(catApps[cat0], catCounts[cat0], page0, cat0 == categoryIndex, pullOffsetY, dx0, dimFactor,
                         gridW, topCenterY, rowStepY, colFracs, rowIdxs);
-                if (cat1 != cat0) {
+                if (cFrac > 0.001f && cat1 != cat0) {
                     emitFromList(catApps[cat1], catCounts[cat1], page1, cat1 == categoryIndex, pullOffsetY, dx1, dimFactor,
                             gridW, topCenterY, rowStepY, colFracs, rowIdxs);
                 }
@@ -1792,7 +1784,8 @@ public final class LauncherWorld {
 
         int baseRaw = (int) Math.floor(pageVisualPos);
         float frac = pageVisualPos - baseRaw;
-        boolean dualPage = (pageCount > 1) && (frac > 0.004f && frac < 0.996f);
+        boolean dualPage = (pageCount > 1)
+                && (vertDragging || Math.abs(pageVisualPos - pageIndex) > 0.004f || Math.abs(pageVel) > 0.01f);
 
         if (!dualPage) {
             float pageShiftY = (pageIndex - pageVisualPos) * strideY + pullOffsetY;
@@ -1805,7 +1798,7 @@ public final class LauncherWorld {
             float dy1 = (1.0f - frac) * strideY + pullOffsetY;
             emitFromList(filteredApps, filteredCount, p0, p0 == pageIndex, dy0, catShiftX, dimFactor,
                     gridW, topCenterY, rowStepY, colFracs, rowIdxs);
-            if (p1 != p0) {
+            if (frac > 0.001f && p1 != p0) {
                 emitFromList(filteredApps, filteredCount, p1, p1 == pageIndex, dy1, catShiftX, dimFactor,
                         gridW, topCenterY, rowStepY, colFracs, rowIdxs);
             }
@@ -1861,8 +1854,8 @@ public final class LauncherWorld {
                     float tTop = clamp((topClipStart - ny) / 0.14f, 0f, 1f);
                     topBarRecess = tTop * tTop * 0.82f;
                 }
-                float topFadeHi = gridTopNorm + 0.012f;
-                float topFadeLo = catBarNormY - 0.075f;
+                float topFadeHi = catBarNormY + catBarHalfH + 0.014f;
+                float topFadeLo = catBarNormY - 0.085f;
                 if (ny < topFadeHi) {
                     edgeAlpha = clamp((ny - topFadeLo) / Math.max(0.05f, topFadeHi - topFadeLo), 0f, 1f);
                 } else if (ny > 0.96f) {

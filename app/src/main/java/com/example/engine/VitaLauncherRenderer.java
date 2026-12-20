@@ -15,7 +15,7 @@ import java.util.Random;
 /**
  * 100% Pure-3D OpenGL ES 2.0 Launcher Renderer for PlayStation Vita × Material 3 Expressive:
  * - Zero full-screen SDF overdraw on Home/Orbit/Settings (butter-smooth & lightweight on Pixel 9 Pro!)
- * - Real 3D beveled capsules (Category Bar, 3D Settings Deck, OLED AOD ambient ring)
+ * - Real 3D beveled capsules (Category Bar & 3D Settings Deck)
  * - Real 3D crystal glass cylinder tube on right edge with a rolling 3D marble inside (A-Z in-grid filter)
  * - Real 3D LiveArea Orbit with translucent sapphire crystal bubble + 4 embossed 3D jewel sub-orbs
  * - GPU-resident VBO/IBO quad batching & perspective-projected 3D-locked labels via GlLabelAtlas
@@ -33,7 +33,7 @@ public final class VitaLauncherRenderer {
     private static final float[] CAT_B = new float[]{0.64f, 0.28f, 0.58f, 0.56f, 0.56f, 0.34f};
 
     private static final String[] SETTINGS_LABELS = new String[]{
-            "Physics Box", "AOD Mode",
+            "Physics Box", "Private",
             "Vita Wave", "Phone Wall", "Photo",
             "Auto Wave", "Wave Color",
             "Sparkles", "Labels", "Tilt",
@@ -46,7 +46,6 @@ public final class VitaLauncherRenderer {
     private ShaderProgram orbShader;
     private ShaderProgram quadShader;
     public final Vita3DChromeMesh chromeMesh = new Vita3DChromeMesh();
-    private final StandByAodRenderer standByAod = new StandByAodRenderer();
 
     // Sparkle locations & VBO
     private int uSpTime, uSpParallax, uSpAspect, uSpCol;
@@ -195,8 +194,6 @@ public final class VitaLauncherRenderer {
         this.orbBatch = orbBatch;
         this.iconAtlas = iconAtlas;
         this.labelAtlas = labelAtlas;
-        standByAod.init(context);
-        standByAod.releaseGl();
 
         // Lazy-compile sparkles only when Vita Wave sparkles are actually drawn
         sparkleShader = null;
@@ -328,11 +325,7 @@ public final class VitaLauncherRenderer {
     public int getGpuBytes() {
         int sparkleBytes = (sparkleVbo != 0) ? (SPARKLE_COUNT * 4 * 6 * 4 + SPARKLE_COUNT * 6 * 2) : 0;
         int quadBytes = (quadIbo != 0) ? (QUAD_VBO_RING * MAX_QUADS * 4 * QUAD_FLOATS_PER_VERT * 4 + MAX_QUADS * 6 * 2 + 128) : 0;
-        return sparkleBytes + quadBytes + chromeMesh.getGpuBytes() + customWallpaperBytes + standByAod.getGpuBytes();
-    }
-
-    public void releaseAodResources() {
-        standByAod.releaseGl();
+        return sparkleBytes + quadBytes + chromeMesh.getGpuBytes() + customWallpaperBytes;
     }
 
     public boolean hasCustomWallpaper() {
@@ -854,8 +847,8 @@ public final class VitaLauncherRenderer {
                 r = 0.14f; g = 0.24f; b = 0.44f;
             } else if (id == LauncherWorld.SET_SANDBOX) {
                 r = 0.10f; g = 0.36f; b = 0.78f;
-            } else if (id == LauncherWorld.SET_AOD) {
-                r = 0.06f; g = 0.12f; b = 0.28f;
+            } else if (id == LauncherWorld.SET_PRIVATE_SPACE) {
+                r = 0.18f; g = 0.14f; b = 0.46f;
             } else if (id == LauncherWorld.SET_PICK_HOME) {
                 r = 0.10f; g = 0.36f; b = 0.74f;
             } else if (id == LauncherWorld.SET_DEFAULT_HOME && isDefaultHome) {
@@ -930,51 +923,6 @@ public final class VitaLauncherRenderer {
         if (iconSpecular <= 0.45f) return "Gloss 35%";
         if (iconSpecular <= 0.80f) return "Gloss 65%";
         return "Gloss Max";
-    }
-
-    /**
-     * Ultra-low-power StandBy-inspired OLED Always-On Display (AOD) Mode Area:
-     * - Pure #000000 OLED black with expressive pastel halftone clock + rounded media controls
-     * - Deterministic minute-based burn-in pixel shift
-     * - Single cached fullscreen textured quad draw call (0 FPS between minute/media updates!)
-     */
-    public int drawAodModeFrame(
-            String clockText,
-            String statusLabel,
-            boolean isPlaying,
-            boolean isMuted,
-            int minuteShiftIdx
-    ) {
-        if (quadShader == null || wallpaperVbo == 0 || quadIbo == 0) return 0;
-        int texId = standByAod.ensureUpdatedTexture(
-                viewportW, viewportH, clockText, statusLabel, isPlaying, isMuted, minuteShiftIdx
-        );
-        if (texId == 0) return 0;
-
-        GLES20.glDisable(GLES20.GL_DEPTH_TEST);
-        GLES20.glDepthMask(false);
-        GLES20.glDisable(GLES20.GL_CULL_FACE);
-        GLES20.glDisable(GLES20.GL_BLEND);
-
-        quadShader.use();
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId);
-        int stride = QUAD_FLOATS_PER_VERT * 4;
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, wallpaperVbo);
-        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, quadIbo);
-        GLES20.glEnableVertexAttribArray(aQuadPos);
-        GLES20.glVertexAttribPointer(aQuadPos, 2, GLES20.GL_FLOAT, false, stride, 0);
-        GLES20.glEnableVertexAttribArray(aQuadUv);
-        GLES20.glVertexAttribPointer(aQuadUv, 2, GLES20.GL_FLOAT, false, stride, 2 * 4);
-        GLES20.glEnableVertexAttribArray(aQuadCol);
-        GLES20.glVertexAttribPointer(aQuadCol, 4, GLES20.GL_FLOAT, false, stride, 4 * 4);
-        GLES20.glDrawElements(GLES20.GL_TRIANGLES, 6, GLES20.GL_UNSIGNED_SHORT, 0);
-        GLES20.glDisableVertexAttribArray(aQuadPos);
-        GLES20.glDisableVertexAttribArray(aQuadUv);
-        GLES20.glDisableVertexAttribArray(aQuadCol);
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
-        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
-        return 1;
     }
 
     private int drawAll3DProjectedLabels(LauncherWorld world, float fade, float[] curTheme) {
@@ -1095,7 +1043,7 @@ public final class VitaLauncherRenderer {
                 if (txt == null || txt.isEmpty()) continue;
                 boolean active = isSettingControlActive(id);
                 boolean darkInk = active && id != LauncherWorld.SET_SANDBOX
-                        && id != LauncherWorld.SET_AOD
+                        && id != LauncherWorld.SET_PRIVATE_SPACE
                         && id != LauncherWorld.SET_PICK_HOME
                         && id != LauncherWorld.SET_DEFAULT_HOME
                         && id != LauncherWorld.SET_COLOR_PICKER;

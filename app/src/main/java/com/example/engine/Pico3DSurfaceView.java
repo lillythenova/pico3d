@@ -17,11 +17,11 @@ import android.view.Surface;
 import android.view.SurfaceHolder;
 
 /**
- * Lightweight, native-resolution OpenGL ES 2.0 GLSurfaceView for Vita3D Launcher,
- * OLED Always-On Display (AOD) Mode Area, and the primary 3D Physics Sandbox.
+ * Lightweight, native-resolution OpenGL ES 2.0 GLSurfaceView for Vita3D Launcher
+ * and the primary 3D Physics Sandbox.
  *
  * Uses zero-MSAA RGBA8888 + 16-bit depth for direct HWC scanout and ultra-cool pacing:
- * - 0 FPS LTPO 1Hz sleep (AOD mode & static wallpapers)
+ * - 0 FPS LTPO 1Hz sleep (static wallpapers)
  * - 60 Hz active UI/springs/physics
  * - 120 Hz active Sandbox benchmark
  */
@@ -41,7 +41,6 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         void onOpenSearch();
         void onOpenSettings();
         void onSettingsAction(int controlId);
-        default void onAodMediaAction(int action) {}
         void onModeChanged(int mode);
         void onIdleStateChanged(boolean idle);
         void onSurfaceRecreated();
@@ -112,6 +111,9 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         this.world = new PhysicsWorld();
         this.launcherWorld = new LauncherWorld();
         this.iconAtlas = new AppIconAtlas();
+        this.iconAtlas.setOnTileReadyListener(() -> {
+            if (isResumed) requestRender();
+        });
         this.haptics = new TactileHapticsEngine(context);
 
         this.gestureController = new LauncherGestureController(
@@ -188,37 +190,6 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
                             wakeEngine(false);
                             if (launcherCallback != null) {
                                 launcherCallback.onModeChanged(Tiny3DRenderer.MODE_LAUNCHER);
-                            }
-                        });
-                    }
-
-                    @Override
-                    public void onEnterAod() {
-                        renderer.setEngineMode(Tiny3DRenderer.MODE_AOD);
-                        mainHandler.post(() -> {
-                            renderSingleFrame();
-                            if (launcherCallback != null) {
-                                launcherCallback.onModeChanged(Tiny3DRenderer.MODE_AOD);
-                            }
-                        });
-                    }
-
-                    @Override
-                    public void onExitAod() {
-                        renderer.setEngineMode(Tiny3DRenderer.MODE_LAUNCHER);
-                        mainHandler.post(() -> {
-                            wakeEngine(false);
-                            if (launcherCallback != null) {
-                                launcherCallback.onModeChanged(Tiny3DRenderer.MODE_LAUNCHER);
-                            }
-                        });
-                    }
-
-                    @Override
-                    public void onAodMediaAction(int action) {
-                        mainHandler.post(() -> {
-                            if (launcherCallback != null) {
-                                launcherCallback.onAodMediaAction(action);
                             }
                         });
                     }
@@ -404,29 +375,9 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
 
     public void setEngineMode(int mode) {
         queueEvent(() -> renderer.setEngineMode(mode));
-        if (mode == Tiny3DRenderer.MODE_AOD) {
-            stopIdleWaveLoop();
-            continuousActive = false;
-            setRenderMode(RENDERMODE_WHEN_DIRTY);
-            if (isResumed) requestRender();
-        } else {
-            wakeEngine(false);
-        }
+        wakeEngine(false);
         if (launcherCallback != null) {
             launcherCallback.onModeChanged(mode);
-        }
-    }
-
-    public void setAodStatus(
-            String clockText,
-            String statusLabel,
-            boolean isPlaying,
-            boolean isMuted,
-            int minuteShiftIdx
-    ) {
-        renderer.setAodStatus(clockText, statusLabel, isPlaying, isMuted, minuteShiftIdx);
-        if (isResumed && renderer.getEngineMode() == Tiny3DRenderer.MODE_AOD) {
-            requestRender();
         }
     }
 
@@ -550,10 +501,10 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         wakeEngine(false);
     }
 
-    /** Returns true if an internal engine state (3D Settings, Orbit, Scrubber, Tube Filter, AOD, or Sandbox) was dismissed. */
+    /** Returns true if an internal engine state (3D Settings, Orbit, Scrubber, Tube Filter, or Sandbox) was dismissed. */
     public boolean handleBackPressed() {
         int mode = renderer.getEngineMode();
-        if (mode == Tiny3DRenderer.MODE_AOD || mode == Tiny3DRenderer.MODE_SANDBOX) {
+        if (mode == Tiny3DRenderer.MODE_SANDBOX) {
             setEngineMode(Tiny3DRenderer.MODE_LAUNCHER);
             return true;
         }
@@ -608,11 +559,7 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     public void resumeEngine() {
         isResumed = true;
         onResume();
-        if (renderer.getEngineMode() == Tiny3DRenderer.MODE_AOD) {
-            requestRender();
-        } else {
-            wakeEngine();
-        }
+        wakeEngine();
     }
 
     public void pauseEngine() {
@@ -688,7 +635,6 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
 
     public void setGravityVector(float gx, float gy, float gz, boolean virtualTilt, int sensorHz) {
         int mode = renderer.getEngineMode();
-        if (mode == Tiny3DRenderer.MODE_AOD) return;
         renderer.postGravityLockFree(gx, gy, gz, virtualTilt, sensorHz);
         if (!isResumed) return;
         if (mode == Tiny3DRenderer.MODE_SANDBOX) {
@@ -706,7 +652,6 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
 
     public void setInertialAccel(float ax, float ay, float az) {
         int mode = renderer.getEngineMode();
-        if (mode == Tiny3DRenderer.MODE_AOD) return;
         renderer.postInertialAccelLockFree(ax, ay, az);
         if (!isResumed) return;
         if (mode == Tiny3DRenderer.MODE_SANDBOX) {
@@ -867,14 +812,12 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
             }
         }
 
-        // MODE_LAUNCHER & MODE_AOD: multi-touch pinch + unified LauncherGestureController
-        if (mode != Tiny3DRenderer.MODE_AOD) {
-            scaleDetector.onTouchEvent(event);
-        }
+        // MODE_LAUNCHER: multi-touch pinch + unified LauncherGestureController
+        scaleDetector.onTouchEvent(event);
         final long nowMs = SystemClock.uptimeMillis();
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                if (mode != Tiny3DRenderer.MODE_AOD) wakeEngine(false);
+                wakeEngine(false);
                 queueEvent(() -> gestureController.onDown(normX, normY, nowMs));
                 return true;
             case MotionEvent.ACTION_POINTER_DOWN:

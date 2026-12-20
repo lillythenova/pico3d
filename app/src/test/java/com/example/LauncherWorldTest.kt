@@ -580,4 +580,45 @@ class LauncherWorldTest {
             }
         }
     }
+
+    @Test
+    fun categoryTabTapAndPage2Swipe_neverDropOrSnapIconsMidTransition() {
+        val w = LauncherWorld()
+        w.setViewport(1080f, 2400f, 140f, 80f)
+        // Populate every category (0..5) with apps, and give category 5 (Misc) 2 full pages (16 apps)
+        val cats = ArrayList<Int>()
+        val letters = ArrayList<Char>()
+        for (c in 1..4) {
+            repeat(6) { k -> cats.add(c); letters.add(('A'.code + k).toChar()) }
+        }
+        val miscStart = cats.size
+        repeat(16) { k -> cats.add(5); letters.add(('A'.code + k).toChar()) }
+        val n = cats.size
+        val pinned = IntArray(6) { it }
+        val atlas = IntArray(n) { it }
+        w.setCatalog(n, cats.toIntArray(), letters.toCharArray(), pinned, atlas)
+        w.setCategory(5)
+        repeat(90) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+
+        // Flip Misc to Page 2 (apps miscStart+10 .. miscStart+15)
+        w.onVerticalDrag(-0.35f)
+        w.onVerticalRelease(-0.9f)
+        repeat(90) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        assertEquals(1, w.pageIndex)
+
+        // Swipe horizontally from Misc Page 2 -> Tools: outgoing Page 2 icons must NOT snap to Page 1!
+        w.onHorizontalDrag(0.28f)
+        w.onHorizontalRelease(0.85f)
+        w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+        val hasMiscPage2 = (0 until w.visibleOrbCount).any { w.orbAppIdx[it] >= miscStart + 10 }
+        assertTrue("Outgoing Misc Page 2 icons must remain visible while gliding off-screen", hasMiscPage2)
+
+        // Tap Home (0) from Tools (4): crossing intermediate categories 3, 2, 1 must NEVER produce a 0-orb flash frame!
+        repeat(90) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        w.setCategory(0)
+        for (f in 0 until 60) {
+            w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+            assertTrue("Frame $f (pos=${w.categoryVisualPos}) flashed empty during Misc/Tools->Home glide!", w.visibleOrbCount > 0)
+        }
+    }
 }

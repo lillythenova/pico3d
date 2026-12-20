@@ -25,7 +25,6 @@ import javax.microedition.khronos.opengles.GL10;
 public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
     public static final int MODE_LAUNCHER = 0;
-    public static final int MODE_AOD = 1;
     public static final int MODE_SANDBOX = 2;
 
     // Matches LauncherCategory (Home=1, Games=3, Social=2, Media=6, Tools=0, Misc=4)
@@ -73,13 +72,6 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     private float worldHalfHAtZ0 = 2.6f;
     private float curGx = 0f, curGy = -1f, curGz = 0f;
     private float curIx = 0f, curIy = 0f;
-
-    // Live OLED StandBy AOD Mode Area status (updated only on minute/battery/media changes!)
-    private volatile String aodClockText = "00:00";
-    private volatile String aodStatusLabel = "MEDIA";
-    private volatile boolean aodIsPlaying = false;
-    private volatile boolean aodIsMuted = false;
-    private volatile int aodMinuteShiftIdx = 0;
 
     private ShaderProgram sphereHeroShader;
     private ShaderProgram sphereSwarmShader;
@@ -271,33 +263,13 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         return engineMode;
     }
 
-    public void setAodStatus(
-            String clockText,
-            String statusLabel,
-            boolean isPlaying,
-            boolean isMuted,
-            int minuteShiftIdx
-    ) {
-        this.aodClockText = (clockText != null && !clockText.isEmpty()) ? clockText : "00:00";
-        this.aodStatusLabel = (statusLabel != null && !statusLabel.isEmpty()) ? statusLabel : "MEDIA";
-        this.aodIsPlaying = isPlaying;
-        this.aodIsMuted = isMuted;
-        this.aodMinuteShiftIdx = minuteShiftIdx;
-    }
-
     public void setEngineMode(int mode) {
         int prevMode = this.engineMode;
         if (prevMode != mode) {
             this.modeTrans = 0.0f;
-            if (prevMode == MODE_AOD) {
-                vitaLauncherRenderer.releaseAodResources();
-            }
         }
         this.engineMode = mode;
-        if (mode == MODE_AOD) {
-            launcherWorld.enterAodMode();
-        } else if (mode == MODE_SANDBOX) {
-            launcherWorld.exitAodMode();
+        if (mode == MODE_SANDBOX) {
             launcherWorld.sandboxActive = true;
             // Compact, nimble 3D App Icon Orbs tumbling inside the full-screen 3D glass physics box!
             world.setSandboxRadiusScale(0.58f);
@@ -308,14 +280,13 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             world.resetSandbox(appCount);
         } else {
             launcherWorld.exitSandboxMode();
-            launcherWorld.exitAodMode();
         }
         resetFrameClock();
         forceStatsRefresh();
     }
 
     public boolean needsIdleAnimation() {
-        // AOD mode & static wallpapers (Phone Wall & Photo) enter TRUE 0-FPS LTPO 1Hz sleep when settled!
+        // Static wallpapers (Phone Wall & Photo) enter TRUE 0-FPS LTPO 1Hz sleep when settled!
         return engineMode == MODE_LAUNCHER && wallpaperMode == WALLPAPER_VITA_WAVE;
     }
 
@@ -720,7 +691,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         }
         float effectiveFovY = (float) Math.toDegrees(2.0 * Math.atan(tanHalfFovY));
 
-        float halfD = 1.45f;
+        float halfD = 2.15f;
         float targetVisibleHalfH = (aspect >= 1.0f) ? 1.98f : 2.38f;
         float frontDist = targetVisibleHalfH / tanHalfFovY;
         if (aspect < 1.0f) {
@@ -734,8 +705,8 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
                 0f, 0f, cameraZ,
                 0f, 0f, 0f,
                 0f, 1f, 0f);
-        float nearPlane = Math.max(1.0f, frontDist - 2.2f);
-        float farPlane = cameraZ + halfD + 3.0f;
+        float nearPlane = Math.max(1.0f, frontDist - 2.4f);
+        float farPlane = cameraZ + halfD + 4.0f;
         Matrix.perspectiveM(projMatrix, 0, effectiveFovY, aspect, nearPlane, farPlane);
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0);
         Matrix.invertM(invVpMatrix, 0, vpMatrix, 0);
@@ -743,9 +714,9 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         float visibleHalfH = frontDist * tanHalfFovY;
         float visibleHalfW = visibleHalfH * aspect;
 
-        // Make the 3D physics glass box fill the ENTIRE screen edge-to-edge in both portrait & landscape!
-        float boxHalfH = Math.max(1.35f, visibleHalfH * 0.985f);
-        float boxHalfW = Math.max(1.05f, visibleHalfW * 0.985f);
+        // Tuck front edges ~3.5% inside viewport so all 4 receding 3D perspective glass walls & corner rails pop unmistakably!
+        float boxHalfH = Math.max(1.35f, visibleHalfH * 0.962f);
+        float boxHalfW = Math.max(1.05f, visibleHalfW * 0.962f);
         world.setBoxBounds(boxHalfW, boxHalfH, halfD);
 
         // Fixed aspect-independent studio upper-front-left key light (consistent lighting in portrait & landscape!)
@@ -847,14 +818,28 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             drawLauncherModeFrame(dt);
             return;
         }
-        if (mode == MODE_AOD) {
-            drawAodModeFrame();
-            return;
-        }
 
         ensureSandboxResources();
+        iconAtlas.uploadPendingBatchOnGlThread(16);
         updateThemeColorsSmooth(dt);
         syncActiveEnvironmentToLauncher();
+
+        // Live 3D gyro-parallax camera inside Physics Sandbox so tilting reveals deep 3D chamber walls & parallax!
+        float sbEyeX = Math.max(-0.58f, Math.min(0.58f, waveTiltX * 0.62f));
+        float sbEyeY = Math.max(-0.36f, Math.min(0.36f, -waveTiltY * 0.40f));
+        Matrix.setLookAtM(liveViewMatrix, 0,
+                sbEyeX, sbEyeY, cameraZ,
+                0f, 0f, -0.45f,
+                0f, 1f, 0f);
+        Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, liveViewMatrix, 0);
+        Matrix.invertM(invVpMatrix, 0, vpMatrix, 0);
+        Matrix.multiplyMM(chamberMvpMatrix, 0, vpMatrix, 0, chamberModelMatrix, 0);
+        syncSandboxCameraUniforms();
+        if (sphereHeroShader != null) {
+            sphereHeroShader.use();
+            GLES20.glUniform3f(uHeroCamPos, sbEyeX, sbEyeY, cameraZ);
+        }
+        vitaLauncherRenderer.updateLiveCamera(vpMatrix, sbEyeX, sbEyeY, cameraZ);
 
         Bitmap pendingWpSb = this.pendingCustomWallpaper;
         if (pendingWpSb != null) {
@@ -1060,7 +1045,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         if (gestureController != null) {
             gestureController.onFrame(SystemClock.uptimeMillis());
         }
-        int uploadBudget = launcherWorld.isIdleSettled() ? 4 : 2;
+        int uploadBudget = 16;
         int uploaded = iconAtlas.uploadPendingBatchOnGlThread(uploadBudget);
 
         if (waveThemeLock != WAVE_THEME_CUSTOM) {
@@ -1147,27 +1132,6 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         // Authentic PS Vita 60Hz active launcher pacing (never pins Tensor GPU to 120Hz for simple UI glides!)
         if (frameListener != null) {
             frameListener.onFrameRendered(active, false, null);
-        }
-    }
-
-    private void drawAodModeFrame() {
-        GLES20.glClearColor(0f, 0f, 0f, 1.0f);
-        GLES20.glEnable(GLES20.GL_DEPTH_TEST);
-        GLES20.glDepthMask(true);
-        GLES20.glEnable(GLES20.GL_CULL_FACE);
-        GLES20.glDisable(GLES20.GL_BLEND);
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
-
-        vitaLauncherRenderer.updateLiveCamera(vpMatrix, 0f, 0f, cameraZ);
-        frameDrawCalls = vitaLauncherRenderer.drawAodModeFrame(
-                aodClockText, aodStatusLabel, aodIsPlaying, aodIsMuted, aodMinuteShiftIdx
-        );
-        GLES20.glDisable(GLES20.GL_BLEND);
-        GLES20.glDepthMask(true);
-
-        // Immediately settle into 0-FPS LTPO 1Hz OLED sleep until next minute/battery tick!
-        if (frameListener != null) {
-            frameListener.onFrameRendered(false, false, null);
         }
     }
 
@@ -1263,14 +1227,14 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             float h = b.y + halfH;
             if (h > maxFloorH) continue;
 
-            if (!isSwarm && h < b.radius * 2.2f) {
-                float prox = 1.0f - (h / (b.radius * 2.2f));
-                float aoRadius = b.radius * (1.05f + (1.0f - prox) * 0.30f);
+            if (!isSwarm && h < b.radius * 2.5f) {
+                float prox = 1.0f - (h / (b.radius * 2.5f));
+                float aoRadius = b.radius * (1.08f + (1.0f - prox) * 0.32f);
                 int p = batch * 4;
                 shadowData[p]     = b.x;
                 shadowData[p + 1] = b.z;
                 shadowData[p + 2] = aoRadius;
-                shadowData[p + 3] = 0.42f * prox * prox;
+                shadowData[p + 3] = 0.56f * prox * prox;
                 batch++;
                 if (batch == ShaderProgram.SHADOW_QUAD_BATCH_MAX) {
                     GLES20.glUniform4fv(uShData, batch, shadowData, 0);
@@ -1287,7 +1251,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             float spread = b.radius * (isSwarm ? (1.05f + t * 0.12f) : (1.14f + t * 0.16f));
             if (Math.abs(sx) - spread > halfW || Math.abs(sz) - spread > halfD) continue;
 
-            float opacity = (isSwarm ? 0.44f : 0.54f) / (1.0f + t * 0.45f);
+            float opacity = (isSwarm ? 0.48f : 0.62f) / (1.0f + t * 0.40f);
             int p = batch * 4;
             shadowData[p]     = sx;
             shadowData[p + 1] = sz;
@@ -1333,7 +1297,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             float spread = b.radius * (isSwarm ? (1.05f + t * 0.12f) : (1.12f + t * 0.16f));
             if (Math.abs(sx) - spread > halfW || Math.abs(sy) - spread > halfH) continue;
 
-            float opacity = (isSwarm ? 0.32f : 0.40f) / (1.0f + t * 0.48f);
+            float opacity = (isSwarm ? 0.36f : 0.48f) / (1.0f + t * 0.42f);
             int p = batch * 4;
             shadowData[p]     = sx;
             shadowData[p + 1] = sy;
@@ -1462,7 +1426,6 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
     private void drawAllSandboxAppOrbs(int count) {
         int totalInstalled = launcherWorld.getTotalAppCount();
         int visCount = launcherWorld.visibleOrbCount;
-        vitaLauncherRenderer.updateLiveCamera(vpMatrix, 0f, 0f, cameraZ);
         int offset = 0;
         while (offset < count) {
             int batch = Math.min(ShaderProgram.VITA_ORB_BATCH_MAX, count - offset);
@@ -1505,7 +1468,6 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         // Always render 3D Physics Box spheres as REAL rolling 3D App Icon Orbs (even when Home is empty!)
         int totalInstalled = launcherWorld.getTotalAppCount();
         if ((launcherWorld.visibleOrbCount > 0 || totalInstalled > 0) && count <= ShaderProgram.VITA_ORB_BATCH_MAX) {
-            vitaLauncherRenderer.updateLiveCamera(vpMatrix, 0f, 0f, cameraZ);
             int n = Math.min(count, ShaderProgram.VITA_ORB_BATCH_MAX);
             for (int i = 0; i < n; i++) {
                 int bodyIdx = sortedIndices[i];

@@ -263,10 +263,18 @@ public final class ShaderProgram {
             "void main() {\n" +
             "  vec3 wPos = (uModelMatrix * vec4(aPosition, 1.0)).xyz;\n" +
             "  float isFloor = max(aNormal.y, 0.0);\n" +
-            // Smooth linear depth/light-side gradient without spotlight cone -> zero diagonal triangle seam!
-            "  float grad = clamp(0.55 + dot(normalize(uLightPos - wPos), aNormal) * 0.45, 0.28, 1.0);\n" +
-            "  vec3 col = uGlassTint * mix(0.54, 0.44, isFloor) * grad;\n" +
-            "  vGlass = vec4(col, mix(0.034, 0.120, isFloor));\n" +
+            "  float isBack = max(aNormal.z, 0.0);\n" +
+            "  float isSide = abs(aNormal.x);\n" +
+            // Real 3D room perspective depth shading: darker recessed back corners -> bright near front glass opening!
+            "  float depth01 = clamp(0.5 - aPosition.z * 0.5, 0.0, 1.0);\n" +
+            "  float grad = clamp(0.42 + dot(normalize(uLightPos - wPos), aNormal) * 0.58, 0.20, 1.0);\n" +
+            "  float cornerShade = mix(1.08, 0.42, depth01);\n" +
+            "  vec3 col = uGlassTint * mix(0.56, 0.68, isFloor) * grad * cornerShade;\n" +
+            "  col = mix(col, uGlassTint * 0.24, isBack * 0.65);\n" +
+            "  float baseAlpha = mix(0.08 + 0.14 * depth01, 0.15 + 0.18 * depth01, isFloor);\n" +
+            "  baseAlpha = mix(baseAlpha, 0.10 + 0.15 * depth01, isSide);\n" +
+            "  baseAlpha = mix(baseAlpha, 0.17, isBack);\n" +
+            "  vGlass = vec4(col, baseAlpha);\n" +
             "  gl_Position = uMvpMatrix * vec4(aPosition, 1.0);\n" +
             "}\n";
 
@@ -566,12 +574,19 @@ public final class ShaderProgram {
             "  float specAmt = (uUseQuatUv > 0.5) ? max(0.65, clamp(uIconSpecular, 0.0, 1.0)) : clamp(uIconSpecular, 0.0, 1.0);\n" +
             "  vec3 Lkey = normalize(vec3(-0.30 + uTilt.x * 0.22, 0.76 - uTilt.y * 0.16, 0.72));\n" +
             "  vec3 Hkey = normalize(Lkey + V);\n" +
-            "  float diff = max(dot(N, Lkey), 0.0) * 0.24 + 0.78;\n" +
+            "  float ndl = max(dot(N, Lkey), 0.0);\n" +
+            // Home orbs stay bright & playful; 3D Sandbox spheres get dramatic studio 3D wrap lighting + Z-depth cue!
+            "  float diffHome = ndl * 0.24 + 0.78;\n" +
+            "  float rimBack = max(dot(N, normalize(vec3(0.50, -0.32, -0.58))), 0.0) * 0.22;\n" +
+            "  float depthCue = clamp(0.86 + wPos.z * 0.075, 0.70, 1.05);\n" +
+            "  float diffSandbox = (ndl * 0.74 + 0.30 + rimBack) * depthCue;\n" +
+            "  float diff = mix(diffHome, diffSandbox, step(0.5, uUseQuatUv));\n" +
             "  float nh = max(dot(N, Hkey), 0.0);\n" +
             "  float nh2 = nh * nh;\n" +
             "  float nh4 = nh2 * nh2;\n" +
             "  float nh16 = (nh4 * nh4) * (nh4 * nh4);\n" +
-            "  float vitaGloss = (nh16 * 0.68 + nh4 * 0.15) * specAmt;\n" +
+            "  float sbSpecBoost = mix(1.0, 1.38, step(0.5, uUseQuatUv));\n" +
+            "  float vitaGloss = (nh16 * 0.68 + nh4 * 0.15) * specAmt * sbSpecBoost;\n" +
             // Iconic 2011 PS Vita polycarbonate upper dome crescent reflection
             "  float vitaCrescent = smoothstep(0.20, 0.86, N.y) * smoothstep(0.26, 0.92, ndv) * 0.22 * specAmt;\n" +
             "  float edgeOnly = 1.0 - smoothstep(0.30, 0.80, ndv);\n" +

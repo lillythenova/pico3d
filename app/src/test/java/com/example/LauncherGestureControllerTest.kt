@@ -20,9 +20,6 @@ class LauncherGestureControllerTest {
         val settingsActions = ArrayList<Int>()
         var sandboxEntered = 0
         var sandboxExited = 0
-        var aodEntered = 0
-        var aodExited = 0
-        val aodMediaActions = ArrayList<Int>()
 
         override fun onOrbTap(appIdx: Int) { orbTaps.add(appIdx) }
         override fun onOrbLongPress(appIdx: Int) { orbLongPresses.add(appIdx) }
@@ -33,9 +30,6 @@ class LauncherGestureControllerTest {
         override fun onSettingsAction(controlId: Int) { settingsActions.add(controlId) }
         override fun onEnterSandbox() { sandboxEntered++ }
         override fun onExitSandbox() { sandboxExited++ }
-        override fun onEnterAod() { aodEntered++ }
-        override fun onExitAod() { aodExited++ }
-        override fun onAodMediaAction(action: Int) { aodMediaActions.add(action) }
         override fun onHaptic(heavy: Boolean) {}
     }
 
@@ -165,49 +159,6 @@ class LauncherGestureControllerTest {
     }
 
     @Test
-    fun doubleTapEmptyHome_entersAod_mediaButtonsStayInAod_andTapOutsideOrSwipeUpExits() {
-        // Double-tap empty lower Home margin -> enters StandBy OLED AOD Mode Area!
-        ctl.onDown(0.50f, 0.90f, 100L)
-        ctl.onUp(0.50f, 0.90f, 140L)
-        assertFalse("Single tap must not enter AOD", world.aodActive)
-
-        ctl.onDown(0.51f, 0.90f, 260L)
-        ctl.onUp(0.51f, 0.90f, 300L)
-        assertTrue("Double-tap on empty Home space must enter AOD", world.aodActive)
-        assertEquals(1, listener.aodEntered)
-
-        // Simulate landscape StandBy viewport: tapping << / Play / >> / Volume fires media controls WITHOUT exiting AOD!
-        world.setViewport(2856f, 1280f, 0f, 0f)
-        ctl.onDown(0.658f, 0.505f, 400L); ctl.onUp(0.658f, 0.505f, 440L)
-        ctl.onDown(0.765f, 0.505f, 500L); ctl.onUp(0.765f, 0.505f, 540L)
-        ctl.onDown(0.872f, 0.505f, 600L); ctl.onUp(0.872f, 0.505f, 640L)
-        ctl.onDown(0.592f, 0.778f, 700L); ctl.onUp(0.592f, 0.778f, 740L)
-        assertTrue("Tapping media controls must keep AOD active", world.aodActive)
-        assertEquals(
-            listOf(
-                LauncherGestureController.AOD_ACTION_PREV,
-                LauncherGestureController.AOD_ACTION_PLAY_PAUSE,
-                LauncherGestureController.AOD_ACTION_NEXT,
-                LauncherGestureController.AOD_ACTION_VOLUME
-            ),
-            listener.aodMediaActions
-        )
-
-        // Tap on clock / outside media controls wakes cleanly back to Home Launcher!
-        ctl.onDown(0.30f, 0.50f, 800L)
-        ctl.onUp(0.30f, 0.50f, 840L)
-        assertFalse("Tap outside media controls in AOD must exit AOD back to Home", world.aodActive)
-        assertEquals(1, listener.aodExited)
-
-        // Swipe up anywhere also exits AOD cleanly!
-        world.enterAodMode()
-        ctl.onDown(0.50f, 0.70f, 1200L)
-        ctl.onMove(0.50f, 0.55f, 1250L)
-        assertFalse("Swipe up in AOD must wake immediately", world.aodActive)
-        assertEquals(2, listener.aodExited)
-    }
-
-    @Test
     fun multiPageLetterFilter_allowsVerticalScrollingOnMain3DGrid() {
         // Populate 14 apps starting with 'S' (2 pages!)
         val n = 14
@@ -248,11 +199,11 @@ class LauncherGestureControllerTest {
         val sy = LauncherWorld.SET_CY[LauncherWorld.SET_SANDBOX]
         ctl.onDown(sx, sy, 600L)
         ctl.onUp(sx, sy, 640L)
-        val ax = LauncherWorld.SET_CX[LauncherWorld.SET_AOD]
-        val ay = LauncherWorld.SET_CY[LauncherWorld.SET_AOD]
-        ctl.onDown(ax, ay, 650L)
-        ctl.onUp(ax, ay, 670L)
-        assertEquals(listOf(LauncherWorld.SET_SANDBOX, LauncherWorld.SET_AOD), listener.settingsActions)
+        val wx = LauncherWorld.SET_CX[LauncherWorld.SET_WP_PHONE]
+        val wy = LauncherWorld.SET_CY[LauncherWorld.SET_WP_PHONE]
+        ctl.onDown(wx, wy, 650L)
+        ctl.onUp(wx, wy, 670L)
+        assertEquals(listOf(LauncherWorld.SET_SANDBOX, LauncherWorld.SET_WP_PHONE), listener.settingsActions)
 
         // Tapping gap INSIDE settings panel must consume touch (not close or click background!)
         ctl.onDown(0.50f, 0.355f, 680L)

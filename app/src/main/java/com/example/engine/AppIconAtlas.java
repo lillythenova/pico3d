@@ -19,6 +19,7 @@ import java.util.HashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Asynchronous GPU App Icon Atlas (2048x2048 RGBA_8888, up to 256 crisp 124x124 Vita icon tiles).
@@ -38,23 +39,28 @@ public final class AppIconAtlas {
         final int slot;
         final ByteBuffer rgba;
         final int dominantRgb;
+        final int generation;
 
-        PendingUpload(int slot, ByteBuffer rgba, int dominantRgb) {
+        PendingUpload(int slot, ByteBuffer rgba, int dominantRgb, int generation) {
             this.slot = slot;
             this.rgba = rgba;
             this.dominantRgb = dominantRgb;
+            this.generation = generation;
         }
     }
 
     private final HashMap<String, Integer> keyToSlot = new HashMap<>(MAX_TILES * 2);
     private final String[] slotKeys = new String[MAX_TILES];
     private final int[] dominantColors = new int[MAX_TILES];
-    private final boolean[] slotRasterized = new boolean[MAX_TILES];
+    private final int[] slotRasterizedGen = new int[MAX_TILES];
     private final boolean[] slotUploaded = new boolean[MAX_TILES];
     private int nextSlotCursor = 0;
 
     private final ConcurrentLinkedQueue<PendingUpload> highPriorityQueue = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<PendingUpload> normalPriorityQueue = new ConcurrentLinkedQueue<>();
+    private final AtomicInteger inFlightJobs = new AtomicInteger(0);
+    private volatile int glGeneration = 1;
+    private volatile Runnable onTileReadyListener = null;
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "Vita3D-IconRaster");
@@ -71,7 +77,12 @@ public final class AppIconAtlas {
     public AppIconAtlas() {
         for (int i = 0; i < MAX_TILES; i++) {
             dominantColors[i] = defaultPaletteForSlot(i);
+            slotRasterizedGen[i] = -1;
         }
+    }
+
+    public void setOnTileReadyListener(Runnable listener) {
+        this.onTileReadyListener = listener;
     }
 
     /**
@@ -105,14 +116,14 @@ public final class AppIconAtlas {
             keyToSlot.remove(evicted);
         }
         slotKeys[slot] = key;
-        slotRasterized[slot] = false;
+        slotRasterizedGen[slot] = -1;
         slotUploaded[slot] = false;
         keyToSlot.put(key, slot);
         return slot;
     }
 
     public synchronized boolean isSlotRasterized(int slot) {
-        return slot >= 0 && slot < MAX_TILES && slotRasterized[slot];
+        return slot >= 0 && slot < MAX_TILES && slotRasterizedGen[slot] == glGeneration;
     }
 
     public boolean isSlotUploaded(int slot) {
@@ -127,24 +138,48 @@ public final class AppIconAtlas {
     public void enqueueIconRasterize(String key, Drawable icon, boolean highPriority) {
         final int slot = allocateOrGetSlot(key);
         if (icon == null) return;
+        final int gen;
         synchronized (this) {
-            if (slotRasterized[slot]) return;
-            slotRasterized[slot] = true;
+            gen = glGeneration;
+            if (slotRasterizedGen[slot] == gen) return;
+            slotRasterizedGen[slot] = gen;
         }
+        inFlightJobs.incrementAndGet();
         worker.execute(() -> {
             try {
-                PendingUpload upload = rasterizeToVitaTile(slot, icon);
-                if (upload != null) {
+                if (gen != glGeneration) return;
+                PendingUpload upload = rasterizeToVitaTile(slot, icon, gen);
+                if (upload != null && gen == glGeneration) {
                     if (highPriority) highPriorityQueue.offer(upload);
                     else normalPriorityQueue.offer(upload);
+                    Runnable cb = onTileReadyListener;
+                    if (cb != null) cb.run();
+                } else {
+                    synchronized (AppIconAtlas.this) {
+                        if (slotRasterizedGen[slot] == gen) slotRasterizedGen[slot] = -1;
+                    }
                 }
             } catch (Throwable ignored) {
+                synchronized (AppIconAtlas.this) {
+                    if (slotRasterizedGen[slot] == gen) slotRasterizedGen[slot] = -1;
+                }
+            } finally {
+                inFlightJobs.decrementAndGet();
             }
         });
     }
 
     public void initGl() {
         delete();
+        synchronized (this) {
+            glGeneration++;
+            highPriorityQueue.clear();
+            normalPriorityQueue.clear();
+            for (int i = 0; i < MAX_TILES; i++) {
+                slotRasterizedGen[i] = -1;
+                slotUploaded[i] = false;
+            }
+        }
         int[] ids = new int[1];
         GLES20.glGenTextures(1, ids, 0);
         textureId = ids[0];
@@ -162,9 +197,6 @@ public final class AppIconAtlas {
                 GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null
         );
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
-        for (int i = 0; i < MAX_TILES; i++) {
-            slotUploaded[i] = false;
-        }
         glInitialized = true;
         mipmapsDirty = false;
         mipmapsReady = false;
@@ -172,11 +204,12 @@ public final class AppIconAtlas {
 
     /**
      * Drains up to {@code maxPerFrame} freshly rasterized icons directly into the GPU atlas via
-     * glTexSubImage2D. Regenerates mipmaps once a batch finishes draining.
+     * glTexSubImage2D. Regenerates mipmaps ONCE the full rasterization wave finishes!
      */
     public int uploadPendingBatchOnGlThread(int maxPerFrame) {
         if (!glInitialized || textureId == 0) return 0;
         int uploaded = 0;
+        int curGen = glGeneration;
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId);
         GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
@@ -185,6 +218,7 @@ public final class AppIconAtlas {
             PendingUpload item = highPriorityQueue.poll();
             if (item == null) item = normalPriorityQueue.poll();
             if (item == null) break;
+            if (item.generation != curGen) continue;
 
             dominantColors[item.slot] = item.dominantRgb;
             int col = item.slot % COLS;
@@ -208,7 +242,7 @@ public final class AppIconAtlas {
             mipmapsReady = false;
         }
 
-        if (mipmapsDirty && highPriorityQueue.isEmpty() && normalPriorityQueue.isEmpty()) {
+        if (mipmapsDirty && inFlightJobs.get() == 0 && highPriorityQueue.isEmpty() && normalPriorityQueue.isEmpty()) {
             GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR);
             mipmapsReady = true;
@@ -219,7 +253,7 @@ public final class AppIconAtlas {
     }
 
     public boolean hasPendingUploads() {
-        return !highPriorityQueue.isEmpty() || !normalPriorityQueue.isEmpty();
+        return inFlightJobs.get() > 0 || !highPriorityQueue.isEmpty() || !normalPriorityQueue.isEmpty();
     }
 
     public int getTextureId() {
@@ -240,13 +274,16 @@ public final class AppIconAtlas {
     }
 
     public synchronized void markAllForReupload() {
+        glGeneration++;
+        highPriorityQueue.clear();
+        normalPriorityQueue.clear();
         for (int i = 0; i < MAX_TILES; i++) {
-            slotRasterized[i] = false;
+            slotRasterizedGen[i] = -1;
             slotUploaded[i] = false;
         }
     }
 
-    private static PendingUpload rasterizeToVitaTile(int slot, Drawable icon) {
+    private static PendingUpload rasterizeToVitaTile(int slot, Drawable icon, int generation) {
         Bitmap bmp = Bitmap.createBitmap(TILE_SIZE, TILE_SIZE, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bmp);
         int fallback = defaultPaletteForSlot(slot);
@@ -311,7 +348,7 @@ public final class AppIconAtlas {
             buf.put((byte) 255); // Opaque enamel orb face
         }
         buf.position(0);
-        return new PendingUpload(slot, buf, rimColor);
+        return new PendingUpload(slot, buf, rimColor, generation);
     }
 
     /** Clips icon art into a clean Android Home-style circle over its exact rim color for a 100% seamless 3D wrap! */

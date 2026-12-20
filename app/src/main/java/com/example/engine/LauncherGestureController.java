@@ -1,21 +1,14 @@
 package com.example.engine;
 
 /**
- * Pure-Java, zero-GC multi-gesture state machine for Vita3D Launcher, 3D Physics Sandbox pinch,
- * and OLED Always-On Display (AOD) mode.
+ * Pure-Java, zero-GC multi-gesture state machine for Vita3D Launcher and 3D Physics Sandbox pinch.
  *
- * Isolates all touch routing, 420ms long-press detection, double-tap empty Home -> AOD mode,
- * horizontal category swipe, vertical paging / pull-down Search, two-zone Niagara A-Z rail,
- * 3D Orbit hit-testing, and pinch-in/out 3D Physics Sandbox transitions so everything is
- * deterministically unit-tested on the JVM.
+ * Isolates all touch routing, 420ms long-press detection, horizontal category swipe,
+ * vertical paging / pull-down Search, two-zone Niagara A-Z rail, 3D Orbit hit-testing,
+ * and pinch-in/out 3D Physics Sandbox transitions so everything is deterministically
+ * unit-tested on the JVM.
  */
 public final class LauncherGestureController {
-
-    public static final int AOD_ACTION_WAKE = 0;
-    public static final int AOD_ACTION_PREV = 1;
-    public static final int AOD_ACTION_PLAY_PAUSE = 2;
-    public static final int AOD_ACTION_NEXT = 3;
-    public static final int AOD_ACTION_VOLUME = 4;
 
     public interface Listener {
         void onOrbTap(int appIdx);
@@ -27,40 +20,10 @@ public final class LauncherGestureController {
         default void onSettingsAction(int controlId) {}
         void onEnterSandbox();
         void onExitSandbox();
-        void onEnterAod();
-        void onExitAod();
-        default void onAodMediaAction(int action) {}
         void onHaptic(boolean heavy);
     }
 
-    /** Pure-Java hit-test for StandBy AOD media buttons (matches StandByAodRenderer layout exactly!). */
-    public static int hitTestAodAction(float normX, float normY, float aspect) {
-        boolean landscape = aspect >= 1.0f;
-        float prevX = landscape ? 0.658f : 0.240f;
-        float playX = landscape ? 0.765f : 0.500f;
-        float nextX = landscape ? 0.872f : 0.760f;
-        float ctrlY = landscape ? 0.505f : 0.615f;
-        float volX = landscape ? 0.592f : 0.165f;
-        float volY = landscape ? 0.778f : 0.775f;
-
-        float btnRx = landscape ? 0.052f : 0.115f;
-        float btnRy = landscape ? 0.125f : 0.068f;
-        if (Math.abs(normY - ctrlY) <= btnRy) {
-            if (Math.abs(normX - playX) <= btnRx * 1.12f) return AOD_ACTION_PLAY_PAUSE;
-            if (Math.abs(normX - prevX) <= btnRx) return AOD_ACTION_PREV;
-            if (Math.abs(normX - nextX) <= btnRx) return AOD_ACTION_NEXT;
-        }
-        float volRx = landscape ? 0.055f : 0.110f;
-        float volRy = landscape ? 0.095f : 0.055f;
-        if (Math.abs(normX - volX) <= volRx && Math.abs(normY - volY) <= volRy) {
-            return AOD_ACTION_VOLUME;
-        }
-        return AOD_ACTION_WAKE;
-    }
-
     private static final long LONG_PRESS_MS = 420L;
-    private static final long DOUBLE_TAP_MAX_MS = 340L;
-    private static final float DOUBLE_TAP_MAX_DIST = 0.085f;
     private static final float DRAG_SLOP_NORM = 0.018f;
 
     private static final int MODE_NONE = 0;
@@ -71,7 +34,6 @@ public final class LauncherGestureController {
     private static final int MODE_ORBIT_TAP = 5;
     private static final int MODE_SCRUBBER_KEEP_OPEN = 6;
     private static final int MODE_SETTINGS_TAP = 7;
-    private static final int MODE_AOD_TOUCH = 8;
 
     private final LauncherWorld world;
     private final Listener listener;
@@ -87,11 +49,6 @@ public final class LauncherGestureController {
     private boolean pinchActive = false;
     private boolean sandboxExitPinchArmed = false;
     private boolean scrubberKeepOpenDragged = false;
-
-    // Empty-space double-tap -> OLED AOD Mode Area tracking
-    private long lastEmptyTapTimeMs = 0L;
-    private float lastEmptyTapX = -1f;
-    private float lastEmptyTapY = -1f;
 
     public LauncherGestureController(LauncherWorld world, Listener listener) {
         this.world = world;
@@ -112,30 +69,22 @@ public final class LauncherGestureController {
         longPressFired = false;
         scrubberKeepOpenDragged = false;
 
-        if (world.aodActive) {
-            gestureMode = MODE_AOD_TOUCH;
-            return;
-        }
-
         if (world.sandboxActive) {
             gestureMode = MODE_NONE;
             return;
         }
 
         if (world.settingsOpen) {
-            lastEmptyTapTimeMs = 0L;
             gestureMode = MODE_SETTINGS_TAP;
             return;
         }
 
         if (world.orbitOpen) {
-            lastEmptyTapTimeMs = 0L;
             gestureMode = MODE_ORBIT_TAP;
             return;
         }
 
         if (world.scrubberActive && world.scrubberKeepOpen) {
-            lastEmptyTapTimeMs = 0L;
             if (world.isInsideAzRail(normX, normY)) {
                 gestureMode = MODE_AZ_RAIL;
                 int prev = world.scrubberLetterIdx;
@@ -156,7 +105,6 @@ public final class LauncherGestureController {
         }
 
         if (world.isInsideAzRail(normX, normY)) {
-            lastEmptyTapTimeMs = 0L;
             gestureMode = MODE_AZ_RAIL;
             world.onAzTouchMove(normX, normY);
             if (listener != null) listener.onHaptic(false);
@@ -168,7 +116,6 @@ public final class LauncherGestureController {
         if (!world.isInsideTopBar(normX, normY)) {
             int hit = world.hitTestOrb(normX, normY);
             if (hit >= 0) {
-                lastEmptyTapTimeMs = 0L;
                 pressedOrbAppIdx = hit;
                 world.pressOrbRipple(hit);
                 if (listener != null) listener.onHaptic(false);
@@ -187,19 +134,6 @@ public final class LauncherGestureController {
         lastX = normX;
         lastY = normY;
         lastMoveTimeMs = timeMs;
-
-        if (gestureMode == MODE_AOD_TOUCH) {
-            if ((downY - normY) >= 0.08f) {
-                gestureMode = MODE_NONE;
-                lastEmptyTapTimeMs = 0L;
-                world.exitAodMode();
-                if (listener != null) {
-                    listener.onHaptic(false);
-                    listener.onExitAod();
-                }
-            }
-            return;
-        }
 
         if (gestureMode == MODE_AZ_RAIL) {
             int prevLetter = world.scrubberLetterIdx;
@@ -226,7 +160,6 @@ public final class LauncherGestureController {
             float totalDx = normX - downX;
             float totalDy = normY - downY;
             if (totalDx * totalDx + totalDy * totalDy >= DRAG_SLOP_NORM * DRAG_SLOP_NORM) {
-                lastEmptyTapTimeMs = 0L;
                 if (Math.abs(totalDx) > Math.abs(totalDy) * 1.15f) {
                     gestureMode = MODE_HORIZ;
                     world.onHorizontalDrag(totalDx);
@@ -250,7 +183,6 @@ public final class LauncherGestureController {
 
         if (gestureMode == MODE_PENDING && (nowMs - downTimeMs) >= LONG_PRESS_MS) {
             longPressFired = true;
-            lastEmptyTapTimeMs = 0L;
             if (pressedOrbAppIdx >= 0) {
                 // Hold down on an app icon -> bloom the 3D LiveArea / phone2 Orbit showing what you can do with the app!
                 world.openOrbit(pressedOrbAppIdx, true, LauncherWorld.MAX_ORBIT_SUBS);
@@ -273,22 +205,6 @@ public final class LauncherGestureController {
         int mode = gestureMode;
         gestureMode = MODE_NONE;
         if (pinchActive) return;
-
-        if (mode == MODE_AOD_TOUCH) {
-            lastEmptyTapTimeMs = 0L;
-            int act = hitTestAodAction(normX, normY, world.aspect);
-            if (act == AOD_ACTION_WAKE) {
-                world.exitAodMode();
-                if (listener != null) {
-                    listener.onHaptic(false);
-                    listener.onExitAod();
-                }
-            } else if (listener != null) {
-                listener.onHaptic(false);
-                listener.onAodMediaAction(act);
-            }
-            return;
-        }
 
         if (mode == MODE_SETTINGS_TAP) {
             int hit = world.hitTestSettingsDeck(normX, normY);
@@ -386,33 +302,13 @@ public final class LauncherGestureController {
         if (mode == MODE_PENDING && !longPressFired) {
             int catHit = world.hitTestCategoryBar(normX, normY);
             if (catHit >= 0) {
-                lastEmptyTapTimeMs = 0L;
                 world.setCategory(catHit);
                 if (listener != null) listener.onHaptic(false);
                 return;
             }
             if (pressedOrbAppIdx >= 0) {
-                lastEmptyTapTimeMs = 0L;
                 if (listener != null) {
                     listener.onOrbTap(pressedOrbAppIdx);
-                }
-                return;
-            }
-            // Double-tap empty Home space -> enters OLED AOD Mode Area!
-            if (!world.isInsideTopBar(normX, normY)) {
-                long dt = timeMs - lastEmptyTapTimeMs;
-                float dist = (float) Math.hypot(normX - lastEmptyTapX, normY - lastEmptyTapY);
-                if (lastEmptyTapTimeMs > 0L && dt > 0L && dt <= DOUBLE_TAP_MAX_MS && dist <= DOUBLE_TAP_MAX_DIST) {
-                    lastEmptyTapTimeMs = 0L;
-                    world.enterAodMode();
-                    if (listener != null) {
-                        listener.onHaptic(false);
-                        listener.onEnterAod();
-                    }
-                } else {
-                    lastEmptyTapTimeMs = timeMs;
-                    lastEmptyTapX = normX;
-                    lastEmptyTapY = normY;
                 }
             }
         }
@@ -433,7 +329,6 @@ public final class LauncherGestureController {
     }
 
     public void onPinch(float cumulativeScale) {
-        if (world.aodActive) return;
         if (!pinchActive) {
             onCancel();
             pinchActive = true;

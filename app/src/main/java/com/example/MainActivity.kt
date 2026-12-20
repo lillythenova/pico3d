@@ -1,24 +1,15 @@
 package com.example
 
 import android.app.WallpaperManager
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
-import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
-import android.media.AudioManager
 import android.net.Uri
-import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
-import android.text.format.DateFormat
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -30,9 +21,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import java.io.File
 import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Locale
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -40,13 +28,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import com.example.engine.AdaptiveSensorController
-import com.example.engine.LauncherGestureController
 import com.example.engine.LauncherWorld
 import com.example.engine.Pico3DSurfaceView
 import com.example.engine.TextureManager
@@ -60,6 +44,7 @@ import com.example.ui.CategoryPickerSheet
 import com.example.ui.HomeAppsPickerOverlay
 import com.example.ui.LauncherModal
 import com.example.ui.LauncherSettingsSheet
+import com.example.ui.PrivateSpaceVaultOverlay
 import com.example.ui.SandboxScreen
 import com.example.ui.SearchIslandOverlay
 import com.example.ui.WaveColorPickerOverlay
@@ -95,6 +80,8 @@ class MainActivity : ComponentActivity() {
     private var engineModeState by mutableIntStateOf(Tiny3DRenderer.MODE_LAUNCHER)
     private var allAppsState by mutableStateOf<List<LauncherApp>>(emptyList())
     private var pinnedKeysState by mutableStateOf<Set<String>>(emptySet())
+    private var privateSpaceState by mutableStateOf(AppRepository.PrivateSpaceState())
+    private var pendingOpenPrivateVaultAfterUnlock = false
     private var categoryPickerApp by mutableStateOf<LauncherApp?>(null)
     private var isDefaultHomeState by mutableStateOf(false)
     private var wallpaperModeState by mutableIntStateOf(LauncherPrefs.WALLPAPER_VITA_WAVE)
@@ -105,14 +92,6 @@ class MainActivity : ComponentActivity() {
     private var tiltEnabledState by mutableStateOf(true)
     private var hapticsEnabledState by mutableStateOf(true)
     private var iconSpecularState by mutableFloatStateOf(0.65f)
-
-    private var aodReceiverRegistered = false
-    private var aodWindowApplied = false
-    private val aodStatusReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            pushAodClockAndBattery(if (intent?.action == Intent.ACTION_BATTERY_CHANGED) intent else null)
-        }
-    }
 
     @Volatile
     private var currentAppsSnapshot: List<LauncherApp> = emptyList()
@@ -287,13 +266,8 @@ class MainActivity : ComponentActivity() {
                 handle3DSettingsAction(controlId)
             }
 
-            override fun onAodMediaAction(action: Int) {
-                handleAodMediaAction(action)
-            }
-
             override fun onModeChanged(mode: Int) {
                 engineModeState = mode
-                applyAodWindowState(mode == Tiny3DRenderer.MODE_AOD)
                 syncSensorOwner()
                 updateComposeOverlayVisibility()
             }
@@ -328,7 +302,16 @@ class MainActivity : ComponentActivity() {
             }
         })
 
-        // Load installed apps off the main thread & stream Favorites icons first!
+        // Load installed apps & Android 15/16 Private Space state off the main thread!
+        appRepo.setOnPrivateSpaceListener { ps ->
+            runOnUiThread {
+                privateSpaceState = ps
+                if (pendingOpenPrivateVaultAfterUnlock && ps.exists && !ps.isLocked) {
+                    pendingOpenPrivateVaultAfterUnlock = false
+                    setModal(LauncherModal.PRIVATE_SPACE)
+                }
+            }
+        }
         appRepo.registerCallbacks()
         appRepo.loadAsync { all, pinned ->
             pushCatalogToEngine(all, pinned)
@@ -354,6 +337,7 @@ class MainActivity : ComponentActivity() {
                                     LauncherModal.NONE -> Unit
                                     LauncherModal.SEARCH -> SearchIslandOverlay(
                                         allApps = allAppsState,
+                                        privateSpaceState = privateSpaceState,
                                         loadIcon = { key -> appRepo.loadAppIconBitmap(key, 96) },
                                         queryShortcuts = { pkg -> appRepo.queryShortcutsSafely(pkg) },
                                         onLaunchApp = { app ->
@@ -373,6 +357,19 @@ class MainActivity : ComponentActivity() {
                                             isDefaultHomeState = appRepo.isDefaultHome()
                                             sync3DSettingsVisuals()
                                             surfaceView.open3DSettings()
+                                        },
+                                        onOpenPrivateSpace = {
+                                            isDefaultHomeState = appRepo.isDefaultHome()
+                                            appRepo.refreshPrivateSpaceAsync()
+                                            setModal(LauncherModal.PRIVATE_SPACE)
+                                        },
+                                        onUnlockPrivateSpace = {
+                                            pendingOpenPrivateVaultAfterUnlock = true
+                                            setModal(LauncherModal.NONE)
+                                            appRepo.unlockPrivateSpace()
+                                        },
+                                        onLockPrivateSpace = {
+                                            appRepo.lockPrivateSpace()
                                         },
                                         onDismiss = { setModal(LauncherModal.NONE) }
                                     )
@@ -428,11 +425,6 @@ class MainActivity : ComponentActivity() {
                                         onOpenPhysicsChamber = {
                                             setModal(LauncherModal.NONE)
                                             surfaceView.setEngineMode(Tiny3DRenderer.MODE_SANDBOX)
-                                        },
-                                        onOpenAodMode = {
-                                            setModal(LauncherModal.NONE)
-                                            pushAodClockAndBattery()
-                                            surfaceView.setEngineMode(Tiny3DRenderer.MODE_AOD)
                                         },
                                         onDismiss = { setModal(LauncherModal.NONE) }
                                     )
@@ -519,6 +511,39 @@ class MainActivity : ComponentActivity() {
                                         },
                                         onDismiss = { setModal(LauncherModal.NONE) }
                                     )
+                                    LauncherModal.PRIVATE_SPACE -> PrivateSpaceVaultOverlay(
+                                        state = privateSpaceState,
+                                        isDefaultHome = isDefaultHomeState,
+                                        loadIcon = { key -> appRepo.loadAppIconBitmap(key, 96) },
+                                        onLaunchApp = { app ->
+                                            setModal(LauncherModal.NONE)
+                                            appRepo.launchApp(app)
+                                        },
+                                        onAppInfo = { app ->
+                                            setModal(LauncherModal.NONE)
+                                            appRepo.openAppInfo(app)
+                                        },
+                                        onUninstall = { app ->
+                                            setModal(LauncherModal.NONE)
+                                            appRepo.requestUninstall(app)
+                                        },
+                                        onUnlock = {
+                                            pendingOpenPrivateVaultAfterUnlock = true
+                                            appRepo.unlockPrivateSpace()
+                                        },
+                                        onLock = {
+                                            appRepo.lockPrivateSpace()
+                                        },
+                                        onOpenSettings = {
+                                            setModal(LauncherModal.NONE)
+                                            appRepo.openPrivateSpaceSettings(this@MainActivity)
+                                        },
+                                        onSetDefaultHome = {
+                                            setModal(LauncherModal.NONE)
+                                            appRepo.openDefaultHomeSettings()
+                                        },
+                                        onDismiss = { setModal(LauncherModal.NONE) }
+                                    )
                                 }
                             }
                         }
@@ -559,153 +584,31 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         isDefaultHomeState = appRepo.isDefaultHome()
+        appRepo.refreshPrivateSpaceAsync()
         sync3DSettingsVisuals()
         applyLauncher3WallpaperOffsets()
         if (wallpaperModeState == LauncherPrefs.WALLPAPER_SYSTEM) {
             syncSystemWallpaperEnvColors()
         }
-        applyAodWindowState(engineModeState == Tiny3DRenderer.MODE_AOD)
         glSurfaceView?.resumeEngine()
+        val apps = currentAppsSnapshot
+        if (apps.isNotEmpty()) {
+            enqueueAppIconsAsync(apps, appRepo.pinnedApps)
+        }
         syncSensorOwner()
     }
 
     override fun onPause() {
-        applyAodWindowState(false)
         launcherSensorController?.stop()
         glSurfaceView?.pauseEngine()
         super.onPause()
     }
 
     override fun onDestroy() {
-        unregisterAodReceiver()
         launcherSensorController?.stop()
         appRepo.unregisterCallbacks()
         iconLoaderExecutor.shutdownNow()
         super.onDestroy()
-    }
-
-    private fun applyAodWindowState(enabled: Boolean) {
-        if (enabled == aodWindowApplied) {
-            if (enabled) pushAodClockAndBattery()
-            return
-        }
-        aodWindowApplied = enabled
-        val lp = window.attributes
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        if (enabled) {
-            // StandBy widescreen landscape mode (auto-rotates left/right even if system auto-rotate is off!)
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            lp.screenBrightness = 0.08f
-            window.attributes = lp
-            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.hide(WindowInsetsCompat.Type.systemBars())
-            registerAodReceiver()
-            pushAodClockAndBattery()
-        } else {
-            unregisterAodReceiver()
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-            window.attributes = lp
-            controller.show(WindowInsetsCompat.Type.systemBars())
-        }
-    }
-
-    private fun registerAodReceiver() {
-        if (aodReceiverRegistered) return
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_TIME_TICK)
-            addAction(Intent.ACTION_TIME_CHANGED)
-            addAction(Intent.ACTION_TIMEZONE_CHANGED)
-            addAction(Intent.ACTION_BATTERY_CHANGED)
-            addAction("android.media.VOLUME_CHANGED_ACTION")
-        }
-        try {
-            ContextCompat.registerReceiver(this, aodStatusReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-            aodReceiverRegistered = true
-        } catch (_: Throwable) {
-        }
-    }
-
-    private fun unregisterAodReceiver() {
-        if (!aodReceiverRegistered) return
-        aodReceiverRegistered = false
-        try {
-            unregisterReceiver(aodStatusReceiver)
-        } catch (_: Throwable) {
-        }
-    }
-
-    private fun handleAodMediaAction(action: Int) {
-        val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
-        when (action) {
-            LauncherGestureController.AOD_ACTION_PREV -> dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-            LauncherGestureController.AOD_ACTION_PLAY_PAUSE -> {
-                val optimisticPlaying = !am.isMusicActive
-                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-                pushAodClockAndBattery(overridePlaying = optimisticPlaying)
-                rootLayout?.postDelayed({
-                    if (engineModeState == Tiny3DRenderer.MODE_AOD) {
-                        pushAodClockAndBattery()
-                    }
-                }, 320L)
-                return
-            }
-            LauncherGestureController.AOD_ACTION_NEXT -> dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_NEXT)
-            LauncherGestureController.AOD_ACTION_VOLUME -> {
-                try {
-                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_SAME, AudioManager.FLAG_SHOW_UI)
-                } catch (_: Throwable) {
-                }
-            }
-        }
-        pushAodClockAndBattery()
-    }
-
-    private fun dispatchMediaKey(am: AudioManager, keyCode: Int) {
-        val now = SystemClock.uptimeMillis()
-        try {
-            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
-            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
-        } catch (_: Throwable) {
-        }
-    }
-
-    private fun pushAodClockAndBattery(batteryIntent: Intent? = null, overridePlaying: Boolean? = null) {
-        val cal = Calendar.getInstance()
-        val locale = Locale.getDefault()
-        val timeFmt = if (DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm"
-        val clockText = SimpleDateFormat(timeFmt, locale).format(cal.time)
-
-        val am = getSystemService(AUDIO_SERVICE) as? AudioManager
-        val isPlaying = overridePlaying ?: (am?.isMusicActive == true)
-        val isMuted = (am?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1) <= 0
-
-        val batt = batteryIntent ?: try {
-            ContextCompat.registerReceiver(
-                this,
-                null,
-                IntentFilter(Intent.ACTION_BATTERY_CHANGED),
-                ContextCompat.RECEIVER_NOT_EXPORTED
-            )
-        } catch (_: Throwable) {
-            null
-        }
-        val level = batt?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-        val scale = batt?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
-        val status = batt?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
-        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
-        val pct = if (level >= 0 && scale > 0) ((level * 100) / scale).coerceIn(0, 100) else -1
-        val battStr = when {
-            pct >= 0 && charging -> "CHG $pct%"
-            pct >= 0 -> "$pct%"
-            else -> ""
-        }
-        val mediaTag = if (isPlaying) "NOW PLAYING" else "MUSIC"
-        val statusLabel = if (battStr.isNotEmpty()) "$mediaTag  \u00B7  $battStr" else mediaTag
-        val minuteShiftIdx = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-        glSurfaceView?.setAodStatus(clockText, statusLabel, isPlaying, isMuted, minuteShiftIdx)
     }
 
     private fun setModal(modal: LauncherModal) {
@@ -893,10 +796,17 @@ class MainActivity : ComponentActivity() {
                 sv.close3DSettings()
                 sv.setEngineMode(Tiny3DRenderer.MODE_SANDBOX)
             }
-            LauncherWorld.SET_AOD -> {
+            LauncherWorld.SET_PRIVATE_SPACE -> {
                 sv.close3DSettings()
-                pushAodClockAndBattery()
-                sv.setEngineMode(Tiny3DRenderer.MODE_AOD)
+                isDefaultHomeState = appRepo.isDefaultHome()
+                val ps = privateSpaceState
+                if (ps.exists && ps.isLocked) {
+                    pendingOpenPrivateVaultAfterUnlock = true
+                    appRepo.unlockPrivateSpace()
+                } else {
+                    appRepo.refreshPrivateSpaceAsync()
+                    setModal(LauncherModal.PRIVATE_SPACE)
+                }
             }
             LauncherWorld.SET_WP_VITA -> {
                 wallpaperModeState = LauncherPrefs.WALLPAPER_VITA_WAVE

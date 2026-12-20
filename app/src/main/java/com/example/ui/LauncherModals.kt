@@ -80,6 +80,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.example.engine.VitaWaveTheme
 import com.example.launcher.AppClassifier
+import com.example.launcher.AppRepository
 import com.example.launcher.AppShortcutInfo
 import com.example.launcher.LauncherApp
 import com.example.launcher.LauncherCategory
@@ -91,7 +92,8 @@ enum class LauncherModal {
     SETTINGS,
     CATEGORY_PICKER,
     PICK_HOME_APPS,
-    WAVE_COLOR_PICKER
+    WAVE_COLOR_PICKER,
+    PRIVATE_SPACE
 }
 
 private val VitaSapphireSurface = Color(0xEE0B1C42)
@@ -148,12 +150,16 @@ private fun AppLogoBubble(
 @Composable
 fun SearchIslandOverlay(
     allApps: List<LauncherApp>,
+    privateSpaceState: AppRepository.PrivateSpaceState,
     loadIcon: (String) -> Bitmap?,
     queryShortcuts: (String) -> List<AppShortcutInfo>,
     onLaunchApp: (LauncherApp) -> Unit,
     onLaunchShortcut: (AppShortcutInfo) -> Unit,
     onWebSearch: (String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenPrivateSpace: () -> Unit,
+    onUnlockPrivateSpace: () -> Unit,
+    onLockPrivateSpace: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
@@ -175,11 +181,22 @@ fun SearchIslandOverlay(
     }
 
     val trimmed = query.trim()
-    val results = remember(trimmed, allApps) {
+    val lowerQuery = trimmed.lowercase()
+    val matchesPrivateKeyword = lowerQuery.isEmpty()
+        || "private space".contains(lowerQuery)
+        || lowerQuery.contains("private")
+        || lowerQuery.contains("vault")
+        || lowerQuery.contains("lock")
+    val results = remember(trimmed, allApps, privateSpaceState) {
         if (trimmed.isEmpty()) {
             allApps.take(12)
         } else {
-            AppClassifier.fuzzyFilter(allApps, trimmed).take(24)
+            val pool = if (privateSpaceState.exists && !privateSpaceState.isLocked) {
+                allApps + privateSpaceState.apps
+            } else {
+                allApps
+            }
+            AppClassifier.fuzzyFilter(pool, trimmed).take(24)
         }
     }
 
@@ -351,11 +368,74 @@ fun SearchIslandOverlay(
                             )
                         }
                         Text(
-                            text = app.category.label,
-                            color = VitaCyan.copy(alpha = 0.85f),
+                            text = if (app.isPrivateSpace) "Private" else app.category.label,
+                            color = if (app.isPrivateSpace) Color(0xFFD6B4FF) else VitaCyan.copy(alpha = 0.85f),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
                         )
+                    }
+                }
+                if (privateSpaceState.supported && matchesPrivateKeyword) {
+                    item(key = "__private_space__") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xFF1C184A))
+                                .border(1.dp, Color(0x66B48CFF), RoundedCornerShape(18.dp))
+                                .clickable {
+                                    if (privateSpaceState.exists && privateSpaceState.isLocked) {
+                                        onUnlockPrivateSpace()
+                                    } else {
+                                        onOpenPrivateSpace()
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Private Space",
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                val sub = when {
+                                    !privateSpaceState.exists -> "Tap to set up or grant Default Home"
+                                    privateSpaceState.isLocked -> "Locked · Tap to unlock"
+                                    else -> "Unlocked · ${privateSpaceState.apps.size} apps"
+                                }
+                                Text(
+                                    text = sub,
+                                    color = Color(0xFFD6B4FF),
+                                    fontSize = 11.sp
+                                )
+                            }
+                            if (privateSpaceState.exists && !privateSpaceState.isLocked) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFF342878))
+                                        .clickable { onLockPrivateSpace() }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "Lock",
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = if (privateSpaceState.exists) "Unlock" else "Open",
+                                    color = VitaCyan,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
                 if (trimmed.isNotEmpty()) {
@@ -411,7 +491,6 @@ fun LauncherSettingsSheet(
     onToggleTilt: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onOpenPhysicsChamber: () -> Unit,
-    onOpenAodMode: () -> Unit,
     onDismiss: () -> Unit
 ) {
     Box(
@@ -477,64 +556,32 @@ fun LauncherSettingsSheet(
                 }
             }
 
-            // Quick-launch 3D experiences (Primary 3D Physics Sandbox + OLED AOD Mode Area)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            // Quick-launch 3D Physics Sandbox
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Color(0xFF2858C8))
+                    .border(1.dp, VitaCyan.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+                    .clickable { onOpenPhysicsChamber() }
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xFF2858C8))
-                        .border(1.dp, VitaCyan.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
-                        .clickable { onOpenPhysicsChamber() }
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = PicoIcons.Speed,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "3D Physics Box",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xFF0A142B))
-                        .border(1.dp, VitaCyan.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
-                        .clickable { onOpenAodMode() }
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = PicoIcons.Star,
-                            contentDescription = null,
-                            tint = VitaCyan,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "AOD Mode",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                    Icon(
+                        imageVector = PicoIcons.Speed,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "3D Physics Box",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 
@@ -1280,6 +1327,277 @@ fun WaveColorPickerOverlay(
                                 onSelectPreset(id)
                             }
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PrivateSpaceVaultOverlay(
+    state: AppRepository.PrivateSpaceState,
+    isDefaultHome: Boolean,
+    loadIcon: (String) -> Bitmap?,
+    onLaunchApp: (LauncherApp) -> Unit,
+    onAppInfo: (LauncherApp) -> Unit,
+    onUninstall: (LauncherApp) -> Unit,
+    onUnlock: () -> Unit,
+    onLock: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onSetDefaultHome: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val enterAnim = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        enterAnim.animateTo(1f, spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow))
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xAA04081A))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(16.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.Center)
+                .graphicsLayer {
+                    val t = enterAnim.value
+                    alpha = t.coerceIn(0f, 1f)
+                    scaleX = 0.92f + 0.08f * t
+                    scaleY = 0.92f + 0.08f * t
+                }
+                .clip(RoundedCornerShape(28.dp))
+                .background(Color(0xF2101538))
+                .border(1.2.dp, Color(0x66B48CFF), RoundedCornerShape(28.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Private Space",
+                        color = Color.White,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    val subtitle = when {
+                        !state.supported -> "Requires Android 15 or newer"
+                        !state.exists -> if (isDefaultHome) "Not set up yet" else "Requires Default Home role"
+                        state.isLocked -> "Locked"
+                        else -> "Unlocked · ${state.apps.size} apps"
+                    }
+                    Text(
+                        text = subtitle,
+                        color = Color(0xFFD6B4FF),
+                        fontSize = 12.sp
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (state.exists && !state.isLocked) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF392B80))
+                                .border(1.dp, Color(0x88C8A6FF), RoundedCornerShape(16.dp))
+                                .clickable { onLock() }
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = "Lock",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = PicoIcons.Settings,
+                            contentDescription = "Private Space Settings",
+                            tint = VitaCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            when {
+                !state.supported -> {
+                    Text(
+                        text = "Android Private Space is available on Android 15 and newer.",
+                        color = Color(0xCCD8E8FF),
+                        fontSize = 13.sp
+                    )
+                }
+                !state.exists -> {
+                    Text(
+                        text = if (isDefaultHome) {
+                            "Create a Private Space in Android Settings → Security & privacy → Private space, and your private apps will appear here automatically."
+                        } else {
+                            "Android only exposes Private Space to your Default Home launcher. Set Vita3D as Default Home (and enable Private Space in Android Security settings)."
+                        },
+                        color = Color(0xCCD8E8FF),
+                        fontSize = 13.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (!isDefaultHome) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(VitaPillActive)
+                                    .clickable { onSetDefaultHome() }
+                                    .padding(vertical = 11.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Set Default Home",
+                                    color = VitaNavyInk,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(Color(0xFF2B2266))
+                                .border(1.dp, Color(0x77B48CFF), RoundedCornerShape(20.dp))
+                                .clickable { onOpenSettings() }
+                                .padding(vertical = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Privacy Settings",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+                state.isLocked -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(22.dp))
+                            .background(Color(0xFF2D2470))
+                            .border(1.dp, Color(0x88C8A6FF), RoundedCornerShape(22.dp))
+                            .clickable { onUnlock() }
+                            .padding(vertical = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Unlock Private Space",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                state.apps.isEmpty() -> {
+                    Text(
+                        text = "Private Space is unlocked, with no launchable apps installed inside it yet.",
+                        color = Color(0xCCD8E8FF),
+                        fontSize = 13.sp
+                    )
+                }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(340.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(state.apps, key = { it.key }) { app ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Color(0xCC1A204E))
+                                    .clickable { onLaunchApp(app) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    AppLogoBubble(app = app, loadIcon = loadIcon)
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        text = app.label,
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFF24346C))
+                                            .clickable { onAppInfo(app) }
+                                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = "Info",
+                                            color = VitaCyan,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    if (!app.isSystemApp) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xFF561D3A))
+                                                .clickable { onUninstall(app) }
+                                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                                        ) {
+                                            Text(
+                                                text = "Remove",
+                                                color = Color(0xFFFFB0C4),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
