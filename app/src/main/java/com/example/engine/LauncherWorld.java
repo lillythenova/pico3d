@@ -122,6 +122,37 @@ public final class LauncherWorld {
     public float drawerAnimProgress = 0f;
     private float drawerAnimVel = 0f;
 
+    // Isolated 3D Private Space Bubbles view (apps never leak into normal categories or A-Z tube!)
+    public static final int MAX_PRIVATE_APPS = 128;
+    public static final int PRIVATE_APP_IDX_BASE = 10000;
+    public static final int PRIV_ACT_NONE = -1;
+    public static final int PRIV_ACT_LOCK = 0;
+    public static final int PRIV_ACT_MANAGE = 1;
+    public static final int PRIV_ACT_EXIT = 2;
+    public static final int PRIV_ACT_COUNT = 3;
+    public static final float[] PRIV_BAR_CX = new float[]{0.22f, 0.47f, 0.72f};
+    public static final float PRIV_BAR_Y = 0.915f;
+    public static final float PRIV_BAR_HW = 0.108f;
+    public static final float PRIV_BAR_HH = 0.024f;
+
+    private int privateAppCount = 0;
+    private final int[] privateAppAtlasSlot = new int[MAX_PRIVATE_APPS];
+    public boolean privateSpaceOpen = false;
+    public float privateSpaceAnimProgress = 0f;
+    private float privateSpaceAnimVel = 0f;
+
+    public static boolean isPrivateAppIdx(int appIdx) {
+        return appIdx >= PRIVATE_APP_IDX_BASE;
+    }
+
+    public static int toPrivateSlotIdx(int appIdx) {
+        return appIdx - PRIVATE_APP_IDX_BASE;
+    }
+
+    public int getPrivateAppCount() {
+        return privateAppCount;
+    }
+
     // 3D floating Favorite toast feedback ("Added to Home" / "Removed from Home")
     public String toastMessage = "";
     public float toastTimerSec = 0f;
@@ -432,7 +463,7 @@ public final class LauncherWorld {
         }
 
         // Prune open Orbit or Scrubber safely if an app was uninstalled/shifted mid-session
-        if (orbitOpen && (orbitParentAppIdx < 0
+        if (orbitOpen && !isPrivateAppIdx(orbitParentAppIdx) && (orbitParentAppIdx < 0
                 || orbitParentAppIdx >= totalApps
                 || appAtlasSlot[orbitParentAppIdx] != orbitParentAtlasSlot)) {
             orbitOpen = false;
@@ -463,13 +494,85 @@ public final class LauncherWorld {
         rebuildVisibleOrbs();
     }
 
+    /** Updates the isolated Private Space bubble catalog (never touches public categories or A-Z rail). */
+    public void setPrivateCatalog(int count, int[] atlasSlots) {
+        int clamped = Math.max(0, Math.min(MAX_PRIVATE_APPS, count));
+        this.privateAppCount = clamped;
+        for (int i = 0; i < clamped; i++) {
+            privateAppAtlasSlot[i] = (atlasSlots != null && i < atlasSlots.length) ? atlasSlots[i] : 0;
+        }
+        if (orbitOpen && isPrivateAppIdx(orbitParentAppIdx)) {
+            int pIdx = toPrivateSlotIdx(orbitParentAppIdx);
+            if (pIdx < 0 || pIdx >= privateAppCount || privateAppAtlasSlot[pIdx] != orbitParentAtlasSlot) {
+                orbitOpen = false;
+                orbitProgress = 0f;
+                orbitVel = 0f;
+                orbitParentAppIdx = -1;
+                orbitParentAtlasSlot = -1;
+                orbitSubCount = 0;
+            }
+        }
+        if (privateSpaceOpen) {
+            rebuildFilteredCategory();
+            rebuildVisibleOrbs();
+            settledTimerSec = 0f;
+        }
+    }
+
+    public void openPrivateSpace() {
+        closeOrbit();
+        closeScrubber();
+        closeSettings();
+        allAppsDrawerOpen = false;
+        tubeFilterActive = false;
+        tubeFilterLetterIdx = 0;
+        prevLetterCount = 0;
+        letterGlideOffset = 0f;
+        letterGlideVel = 0f;
+        privateSpaceOpen = true;
+        pageIndex = 0;
+        pageVisualPos = 0f;
+        pageVel = 0f;
+        rebuildFilteredCategory();
+        popVisibleOrbsCascade();
+        rebuildVisibleOrbs();
+        settledTimerSec = 0f;
+    }
+
+    public void closePrivateSpace() {
+        if (!privateSpaceOpen) return;
+        if (orbitOpen && isPrivateAppIdx(orbitParentAppIdx)) {
+            closeOrbit();
+        }
+        privateSpaceOpen = false;
+        pageIndex = 0;
+        pageVisualPos = 0f;
+        pageVel = 0f;
+        rebuildFilteredCategory();
+        popVisibleOrbsCascade();
+        rebuildVisibleOrbs();
+        settledTimerSec = 0f;
+    }
+
+    public int hitTestPrivateBar(float normX, float normY) {
+        if (!privateSpaceOpen || orbitOpen || settingsOpen || sandboxActive) return PRIV_ACT_NONE;
+        if (Math.abs(normY - PRIV_BAR_Y) > PRIV_BAR_HH * 1.45f) return PRIV_ACT_NONE;
+        for (int i = 0; i < PRIV_ACT_COUNT; i++) {
+            if (Math.abs(normX - PRIV_BAR_CX[i]) <= PRIV_BAR_HW * 1.12f) {
+                return i;
+            }
+        }
+        return PRIV_ACT_NONE;
+    }
+
     public void setCategory(int newIndex) {
         int wrapped = ((newIndex % CATEGORY_COUNT) + CATEGORY_COUNT) % CATEGORY_COUNT;
         boolean clearingTube = tubeFilterActive;
-        boolean closingDrawer = allAppsDrawerOpen;
+        boolean closingDrawer = allAppsDrawerOpen || privateSpaceOpen;
         tubeFilterActive = false;
         tubeFilterLetterIdx = 0;
         allAppsDrawerOpen = false;
+        privateSpaceOpen = false;
         prevLetterCount = 0;
         letterGlideOffset = 0f;
         letterGlideVel = 0f;
@@ -500,6 +603,7 @@ public final class LauncherWorld {
         closeOrbit();
         closeScrubber();
         closeSettings();
+        privateSpaceOpen = false;
         tubeFilterActive = false;
         tubeFilterLetterIdx = 0;
         prevLetterCount = 0;
@@ -543,6 +647,7 @@ public final class LauncherWorld {
         closeScrubber();
         closeSettings();
         allAppsDrawerOpen = false;
+        privateSpaceOpen = false;
         tubeFilterActive = false;
         tubeFilterLetterIdx = 0;
         prevLetterCount = 0;
@@ -724,7 +829,7 @@ public final class LauncherWorld {
     }
 
     public void onHorizontalDrag(float deltaNormX) {
-        if (orbitOpen || scrubberActive || sandboxActive) return;
+        if (orbitOpen || scrubberActive || sandboxActive || privateSpaceOpen) return;
         horizDragging = true;
         categoryWrapSwipe = true;
         horizDragAccum += deltaNormX;
@@ -774,7 +879,7 @@ public final class LauncherWorld {
 
     /** Smooth 0..1 active highlight weight for category pill idx (consistent across width, color, depth, and labels). */
     public float getCategoryActiveWeight(int idx) {
-        if (allAppsDrawerOpen) return 0f;
+        if (allAppsDrawerOpen || privateSpaceOpen) return 0f;
         float d = categoryWrapSwipe
                 ? wrappedDistance(categoryVisualPos, idx, CATEGORY_COUNT)
                 : (categoryVisualPos - idx);
@@ -797,7 +902,7 @@ public final class LauncherWorld {
             // Pulling down past Page 1: closes 3D All-Apps Drawer if open, else pulls down Search
             pullSearchProgress = clamp(pullSearchProgress + deltaNormY * 1.8f, 0f, 1.5f);
             swipeUpDrawerProgress = 0f;
-        } else if (!allAppsDrawerOpen && pageCount <= 1 && deltaNormY < 0f) {
+        } else if (!allAppsDrawerOpen && !privateSpaceOpen && pageCount <= 1 && deltaNormY < 0f) {
             // Swiping UP from single-page/empty Home smoothly lifts the 100% 3D All-Apps Drawer!
             swipeUpDrawerProgress = clamp(swipeUpDrawerProgress - deltaNormY * 1.9f, 0f, 1.5f);
             pullSearchProgress = 0f;
@@ -821,14 +926,19 @@ public final class LauncherWorld {
         settledTimerSec = 0f;
 
         // Swiping UP from Home opens the 100% 3D All-Apps Drawer directly inside OpenGL!
-        if (!allAppsDrawerOpen && (swipeUpDrawerProgress >= 0.24f || (pageCount <= 1 && swipeUpDrawerProgress > 0.06f && velocityNormY < -0.75f))) {
+        if (!allAppsDrawerOpen && !privateSpaceOpen && (swipeUpDrawerProgress >= 0.24f || (pageCount <= 1 && swipeUpDrawerProgress > 0.06f && velocityNormY < -0.75f))) {
             swipeUpDrawerProgress = 0f;
             openAllAppsDrawer();
             return false;
         }
         swipeUpDrawerProgress = 0f;
 
-        // Pulling DOWN at Page 0 of 3D All-Apps Drawer glides cleanly back to Home!
+        // Pulling DOWN at Page 0 of Private Space or 3D All-Apps Drawer glides cleanly back to Home!
+        if (privateSpaceOpen && (pullSearchProgress >= 0.22f || (pageIndex == 0 && pullSearchProgress > 0.06f && velocityNormY > 0.75f))) {
+            pullSearchProgress = 0f;
+            closePrivateSpace();
+            return false;
+        }
         if (allAppsDrawerOpen && (pullSearchProgress >= 0.22f || (pageIndex == 0 && pullSearchProgress > 0.06f && velocityNormY > 0.75f))) {
             pullSearchProgress = 0f;
             closeAllAppsDrawer();
@@ -886,13 +996,18 @@ public final class LauncherWorld {
     // --- 3D LiveArea Orbit ("sub thingies") ---
 
     public void openOrbit(int appIdx, boolean systemMode, int subCount) {
-        if (appIdx < 0 || appIdx >= totalApps) return;
+        if (isPrivateAppIdx(appIdx)) {
+            int p = toPrivateSlotIdx(appIdx);
+            if (p < 0 || p >= privateAppCount) return;
+        } else if (appIdx < 0 || appIdx >= totalApps) {
+            return;
+        }
         closeScrubber();
         int slot = findVisibleSlotForApp(appIdx);
         orbitOriginNormX = (slot >= 0) ? orbNormX[slot] : 0.48f;
         orbitOriginNormY = (slot >= 0) ? orbNormY[slot] : 0.48f;
         orbitParentAppIdx = appIdx;
-        orbitParentAtlasSlot = appAtlasSlot[appIdx];
+        orbitParentAtlasSlot = getAppAtlasSlot(appIdx);
         orbitIsSystemMode = systemMode;
         orbitSubCount = Math.max(0, Math.min(MAX_ORBIT_SUBS, subCount));
         orbitOpen = true;
@@ -1048,6 +1163,7 @@ public final class LauncherWorld {
     public void onAzTouchMove(float normX, float normY) {
         if (orbitOpen) closeOrbit();
         if (settingsOpen) closeSettings();
+        if (privateSpaceOpen) privateSpaceOpen = false;
         boolean wasActive = scrubberActive;
         scrubberActive = true;
         scrubberKeepOpen = false;
@@ -1332,6 +1448,7 @@ public final class LauncherWorld {
     public boolean onPinchRelease() {
         settledTimerSec = 0f;
         if (pinchProgress >= PINCH_ENTER_THRESHOLD) {
+            privateSpaceOpen = false;
             sandboxActive = true;
             pinchTarget = 1f;
             return true;
@@ -1487,6 +1604,14 @@ public final class LauncherWorld {
         if (Math.abs(targetDrawer - drawerAnimProgress) < 0.002f && Math.abs(drawerAnimVel) < 0.006f) {
             drawerAnimProgress = targetDrawer;
             drawerAnimVel = 0f;
+        }
+        float targetPriv = privateSpaceOpen ? 1.0f : 0.0f;
+        float prAcc = (targetPriv - privateSpaceAnimProgress) * 215f - privateSpaceAnimVel * 31.0f;
+        privateSpaceAnimVel += prAcc * dt;
+        privateSpaceAnimProgress = clamp(privateSpaceAnimProgress + privateSpaceAnimVel * dt, 0f, 1.0f);
+        if (Math.abs(targetPriv - privateSpaceAnimProgress) < 0.002f && Math.abs(privateSpaceAnimVel) < 0.006f) {
+            privateSpaceAnimProgress = targetPriv;
+            privateSpaceAnimVel = 0f;
         }
         if (toastTimerSec > 0f) {
             toastTimerSec = Math.max(0f, toastTimerSec - dt);
@@ -1669,6 +1794,7 @@ public final class LauncherWorld {
                 || Math.abs(scrubberDropletVel) > 0.008f || Math.abs(tubeBallVelY) > 0.008f
                 || Math.abs(scrollPitchDrive) > 0.008f
                 || Math.abs(drawerAnimVel) > 0.008f
+                || Math.abs(privateSpaceAnimVel) > 0.008f
                 || toastTimerSec > 0.001f
                 || (scrubberActive && !scrubberKeepOpen)
                 || pullSearchProgress > 0.002f
@@ -1697,13 +1823,23 @@ public final class LauncherWorld {
     }
 
     public int getAppAtlasSlot(int appIdx) {
+        if (isPrivateAppIdx(appIdx)) {
+            int p = toPrivateSlotIdx(appIdx);
+            if (p < 0 || p >= privateAppCount) return 0;
+            return privateAppAtlasSlot[p];
+        }
         if (appIdx < 0 || appIdx >= totalApps) return 0;
         return appAtlasSlot[appIdx];
     }
 
     private void rebuildFilteredCategory() {
         filteredCount = 0;
-        if (tubeFilterActive) {
+        if (privateSpaceOpen) {
+            // Isolated 3D Private Space Bubbles: strictly separate from normal apps & A-Z rail!
+            for (int i = 0; i < privateAppCount; i++) {
+                filteredApps[filteredCount++] = PRIVATE_APP_IDX_BASE + i;
+            }
+        } else if (tubeFilterActive) {
             char target = getActiveAzChar(tubeFilterLetterIdx);
             for (int i = 0; i < totalApps; i++) {
                 if (appSortLetter[i] == target) {
@@ -1746,7 +1882,7 @@ public final class LauncherWorld {
         int[] rowIdxs = landscape ? SLOT_ROW_IDX_LAND : SLOT_ROW_IDX;
 
         // TRUE DUAL-CATEGORY HORIZONTAL GLIDE: never vanishes when crossing intermediate integer category positions!
-        if (!allAppsDrawerOpen && !tubeFilterActive) {
+        if (!allAppsDrawerOpen && !privateSpaceOpen && !tubeFilterActive) {
             boolean catMoving = horizDragging
                     || Math.abs(categoryVisualPos - categoryIndex) > 0.004f
                     || Math.abs(categoryVel) > 0.01f;
@@ -1870,7 +2006,7 @@ public final class LauncherWorld {
 
             int outIdx = visibleOrbCount++;
             orbAppIdx[outIdx] = appIdx;
-            orbAtlasSlot[outIdx] = appAtlasSlot[appIdx];
+            orbAtlasSlot[outIdx] = getAppAtlasSlot(appIdx);
             orbNormX[outIdx] = nx;
             orbNormY[outIdx] = ny;
 

@@ -407,11 +407,10 @@ class AppRepository(
     }
 
     fun loadAppIconDrawable(key: String): Drawable? {
-        val isPrivate = privateActivityCache.containsKey(key)
         val info = activityCache[key] ?: privateActivityCache[key] ?: return null
         val dpi = appContext.resources.displayMetrics.densityDpi
         return try {
-            if (isPrivate) info.getBadgedIcon(dpi) else info.getIcon(dpi)
+            info.getIcon(dpi)
         } catch (_: Throwable) {
             try {
                 info.getIcon(0)

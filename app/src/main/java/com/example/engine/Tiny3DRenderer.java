@@ -1433,7 +1433,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             for (int i = 0; i < batch; i++) {
                 int bodyIdx = sortedIndices[offset + i];
                 Body3D b = world.getBody(bodyIdx);
-                int slot = (visCount > 0 && count <= visCount)
+                int slot = (visCount > 0 && count <= visCount && !launcherWorld.privateSpaceOpen)
                         ? launcherWorld.orbAtlasSlot[bodyIdx % visCount]
                         : (totalInstalled > 0 ? launcherWorld.getAppAtlasSlot(bodyIdx % totalInstalled) : bodyIdx);
                 int argb = iconAtlas.getDominantColorArgb(slot);
@@ -1473,7 +1473,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
             for (int i = 0; i < n; i++) {
                 int bodyIdx = sortedIndices[i];
                 Body3D b = world.getBody(bodyIdx);
-                int slot = (launcherWorld.visibleOrbCount > 0)
+                int slot = (launcherWorld.visibleOrbCount > 0 && !launcherWorld.privateSpaceOpen)
                         ? launcherWorld.orbAtlasSlot[bodyIdx % launcherWorld.visibleOrbCount]
                         : launcherWorld.getAppAtlasSlot(bodyIdx % totalInstalled);
                 int argb = iconAtlas.getDominantColorArgb(slot);

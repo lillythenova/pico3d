@@ -18,6 +18,7 @@ public final class LauncherGestureController {
         void onOpenSearch();
         void onOpenSettings();
         default void onSettingsAction(int controlId) {}
+        default void onPrivateSpaceAction(int actionId) {}
         void onEnterSandbox();
         void onExitSandbox();
         void onHaptic(boolean heavy);
@@ -112,8 +113,9 @@ public final class LauncherGestureController {
         }
 
         gestureMode = MODE_PENDING;
-        // Single-row PS Vita Category Bar takes priority over orbs underneath!
-        if (!world.isInsideTopBar(normX, normY)) {
+        // Single-row PS Vita Category Bar & Private Space Action Bar take priority over orbs underneath!
+        if (!world.isInsideTopBar(normX, normY)
+                && world.hitTestPrivateBar(normX, normY) == LauncherWorld.PRIV_ACT_NONE) {
             int hit = world.hitTestOrb(normX, normY);
             if (hit >= 0) {
                 pressedOrbAppIdx = hit;
@@ -195,7 +197,7 @@ public final class LauncherGestureController {
                     listener.onHaptic(true);
                     listener.onOrbLongPress(pressedOrbAppIdx);
                 }
-            } else {
+            } else if (world.hitTestPrivateBar(downX, downY) == LauncherWorld.PRIV_ACT_NONE) {
                 // Hold down on empty Home space OR PS Vita Top Bar -> opens 3D Settings Hub!
                 world.openSettings();
                 if (listener != null) {
@@ -305,6 +307,14 @@ public final class LauncherGestureController {
         }
 
         if (mode == MODE_PENDING && !longPressFired) {
+            int privHit = world.hitTestPrivateBar(normX, normY);
+            if (privHit != LauncherWorld.PRIV_ACT_NONE) {
+                if (listener != null) {
+                    listener.onHaptic(false);
+                    listener.onPrivateSpaceAction(privHit);
+                }
+                return;
+            }
             int catHit = world.hitTestCategoryBar(normX, normY);
             if (catHit >= 0) {
                 world.setCategory(catHit);

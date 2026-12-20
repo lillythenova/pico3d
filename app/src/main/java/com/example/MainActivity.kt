@@ -97,6 +97,9 @@ class MainActivity : ComponentActivity() {
     private var currentAppsSnapshot: List<LauncherApp> = emptyList()
 
     @Volatile
+    private var currentPrivateAppsSnapshot: List<LauncherApp> = emptyList()
+
+    @Volatile
     private var activeOrbitShortcuts: List<AppShortcutInfo> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -192,7 +195,12 @@ class MainActivity : ComponentActivity() {
 
         surfaceView.setLauncherCallback(object : Pico3DSurfaceView.LauncherCallback {
             override fun onOrbTap(appIdx: Int) {
-                val app = currentAppsSnapshot.getOrNull(appIdx) ?: return
+                val app = resolveAppForOrb(appIdx) ?: return
+                if (app.isPrivateSpace) {
+                    activeOrbitShortcuts = emptyList()
+                    appRepo.launchApp(app)
+                    return
+                }
                 val shortcuts = appRepo.queryShortcutsSafely(app.packageName)
                 if (shortcuts.isNotEmpty()) {
                     activeOrbitShortcuts = shortcuts
@@ -205,26 +213,51 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onOrbLongPress(appIdx: Int) {
-                val app = currentAppsSnapshot.getOrNull(appIdx) ?: return
+                val app = resolveAppForOrb(appIdx) ?: return
                 // Hold down blooms the 3D LiveArea / phone2 Orbit showing what you can do with this app!
-                val pinLabel = if (prefs.isPinned(app.key)) "Unpin" else "Favorite"
-                val fourthLabel = if (app.isSystemApp) "Settings" else "Uninstall"
-                surfaceView.setOrbitSubLabels(arrayOf(pinLabel, "Category", "App Info", fourthLabel))
+                if (app.isPrivateSpace) {
+                    val fourthLabel = if (app.isSystemApp) "Settings" else "Uninstall"
+                    surfaceView.setOrbitSubLabels(arrayOf("Lock", "Manage", "App Info", fourthLabel))
+                } else {
+                    val pinLabel = if (prefs.isPinned(app.key)) "Unpin" else "Favorite"
+                    val fourthLabel = if (app.isSystemApp) "Settings" else "Uninstall"
+                    surfaceView.setOrbitSubLabels(arrayOf(pinLabel, "Category", "App Info", fourthLabel))
+                }
             }
 
             override fun onLaunchApp(appIdx: Int) {
-                val app = currentAppsSnapshot.getOrNull(appIdx) ?: return
+                val app = resolveAppForOrb(appIdx) ?: return
                 appRepo.launchApp(app)
             }
 
             override fun onOrbitSubAction(appIdx: Int, subIdx: Int, systemMode: Boolean) {
-                val app = currentAppsSnapshot.getOrNull(appIdx) ?: return
+                val app = resolveAppForOrb(appIdx) ?: return
                 if (!systemMode) {
                     val sc = activeOrbitShortcuts.getOrNull(subIdx)
                     if (sc != null) {
                         appRepo.launchShortcut(sc)
                     } else {
                         appRepo.launchApp(app)
+                    }
+                    return
+                }
+                if (app.isPrivateSpace) {
+                    when (subIdx) {
+                        0 -> {
+                            surfaceView.clearPrivateCatalogData()
+                            appRepo.lockPrivateSpace()
+                        }
+                        1 -> appRepo.openPrivateSpaceSettings(this@MainActivity)
+                        2 -> appRepo.openAppInfo(app)
+                        3 -> {
+                            if (app.isSystemApp) {
+                                isDefaultHomeState = appRepo.isDefaultHome()
+                                sync3DSettingsVisuals()
+                                surfaceView.open3DSettings()
+                            } else {
+                                appRepo.requestUninstall(app)
+                            }
+                        }
                     }
                     return
                 }
@@ -239,14 +272,14 @@ class MainActivity : ComponentActivity() {
                         categoryPickerApp = app
                         setModal(LauncherModal.CATEGORY_PICKER)
                     }
-                    2 -> appRepo.openAppInfo(app.packageName)
+                    2 -> appRepo.openAppInfo(app)
                     3 -> {
                         if (app.isSystemApp) {
                             isDefaultHomeState = appRepo.isDefaultHome()
                             sync3DSettingsVisuals()
                             surfaceView.open3DSettings()
                         } else {
-                            appRepo.requestUninstall(app.packageName)
+                            appRepo.requestUninstall(app)
                         }
                     }
                 }
@@ -266,6 +299,21 @@ class MainActivity : ComponentActivity() {
                 handle3DSettingsAction(controlId)
             }
 
+            override fun onPrivateSpaceAction(actionId: Int) {
+                when (actionId) {
+                    LauncherWorld.PRIV_ACT_LOCK -> {
+                        surfaceView.clearPrivateCatalogData()
+                        appRepo.lockPrivateSpace()
+                    }
+                    LauncherWorld.PRIV_ACT_MANAGE -> {
+                        appRepo.openPrivateSpaceSettings(this@MainActivity)
+                    }
+                    LauncherWorld.PRIV_ACT_EXIT -> {
+                        surfaceView.closePrivateSpaceBubbles()
+                    }
+                }
+            }
+
             override fun onModeChanged(mode: Int) {
                 engineModeState = mode
                 syncSensorOwner()
@@ -280,6 +328,10 @@ class MainActivity : ComponentActivity() {
                 val apps = currentAppsSnapshot
                 if (apps.isNotEmpty()) {
                     enqueueAppIconsAsync(apps, appRepo.pinnedApps)
+                }
+                val privApps = currentPrivateAppsSnapshot
+                if (privApps.isNotEmpty() && !privateSpaceState.isLocked) {
+                    enqueuePrivateIconsAsync(privApps)
                 }
                 if (wallpaperModeState == LauncherPrefs.WALLPAPER_CUSTOM_PHOTO) {
                     loadSavedCustomWallpaperAsync()
@@ -306,9 +358,16 @@ class MainActivity : ComponentActivity() {
         appRepo.setOnPrivateSpaceListener { ps ->
             runOnUiThread {
                 privateSpaceState = ps
-                if (pendingOpenPrivateVaultAfterUnlock && ps.exists && !ps.isLocked) {
-                    pendingOpenPrivateVaultAfterUnlock = false
-                    setModal(LauncherModal.PRIVATE_SPACE)
+                if (ps.exists && !ps.isLocked) {
+                    pushPrivateCatalogToEngine(ps.apps)
+                    if (pendingOpenPrivateVaultAfterUnlock) {
+                        pendingOpenPrivateVaultAfterUnlock = false
+                        setModal(LauncherModal.NONE)
+                        glSurfaceView?.openPrivateSpaceBubbles()
+                    }
+                } else {
+                    currentPrivateAppsSnapshot = emptyList()
+                    glSurfaceView?.clearPrivateCatalogData()
                 }
             }
         }
@@ -361,7 +420,18 @@ class MainActivity : ComponentActivity() {
                                         onOpenPrivateSpace = {
                                             isDefaultHomeState = appRepo.isDefaultHome()
                                             appRepo.refreshPrivateSpaceAsync()
-                                            setModal(LauncherModal.PRIVATE_SPACE)
+                                            val ps = privateSpaceState
+                                            if (ps.exists && !ps.isLocked) {
+                                                setModal(LauncherModal.NONE)
+                                                pushPrivateCatalogToEngine(ps.apps)
+                                                surfaceView.openPrivateSpaceBubbles()
+                                            } else if (ps.exists && ps.isLocked) {
+                                                pendingOpenPrivateVaultAfterUnlock = true
+                                                setModal(LauncherModal.NONE)
+                                                appRepo.unlockPrivateSpace()
+                                            } else {
+                                                setModal(LauncherModal.PRIVATE_SPACE)
+                                            }
                                         },
                                         onUnlockPrivateSpace = {
                                             pendingOpenPrivateVaultAfterUnlock = true
@@ -595,6 +665,10 @@ class MainActivity : ComponentActivity() {
         if (apps.isNotEmpty()) {
             enqueueAppIconsAsync(apps, appRepo.pinnedApps)
         }
+        val privApps = currentPrivateAppsSnapshot
+        if (privApps.isNotEmpty() && !privateSpaceState.isLocked) {
+            enqueuePrivateIconsAsync(privApps)
+        }
         syncSensorOwner()
     }
 
@@ -628,6 +702,40 @@ class MainActivity : ComponentActivity() {
             ctl.start()
         } else {
             ctl.stop()
+        }
+    }
+
+    private fun resolveAppForOrb(appIdx: Int): LauncherApp? {
+        return if (LauncherWorld.isPrivateAppIdx(appIdx)) {
+            currentPrivateAppsSnapshot.getOrNull(LauncherWorld.toPrivateSlotIdx(appIdx))
+        } else {
+            currentAppsSnapshot.getOrNull(appIdx)
+        }
+    }
+
+    private fun pushPrivateCatalogToEngine(privApps: List<LauncherApp>) {
+        val sv = glSurfaceView ?: return
+        val count = minOf(privApps.size, LauncherWorld.MAX_PRIVATE_APPS)
+        val labels = Array(count) { privApps[it].label }
+        val keys = Array(count) { privApps[it].key }
+        currentPrivateAppsSnapshot = privApps.take(count)
+        sv.setPrivateCatalogData(count, labels, keys)
+        enqueuePrivateIconsAsync(currentPrivateAppsSnapshot)
+    }
+
+    private fun enqueuePrivateIconsAsync(privApps: List<LauncherApp>) {
+        if (privApps.isEmpty() || iconLoaderExecutor.isShutdown || isFinishing || isDestroyed) return
+        val sv = glSurfaceView ?: return
+        try {
+            iconLoaderExecutor.execute {
+                for (app in privApps) {
+                    val drawable = appRepo.loadAppIconDrawable(app.key)
+                    if (drawable != null) {
+                        sv.enqueueAppIcon(app.key, drawable, true)
+                    }
+                }
+            }
+        } catch (_: Throwable) {
         }
     }
 
@@ -803,6 +911,10 @@ class MainActivity : ComponentActivity() {
                 if (ps.exists && ps.isLocked) {
                     pendingOpenPrivateVaultAfterUnlock = true
                     appRepo.unlockPrivateSpace()
+                } else if (ps.exists && !ps.isLocked) {
+                    appRepo.refreshPrivateSpaceAsync()
+                    pushPrivateCatalogToEngine(ps.apps)
+                    sv.openPrivateSpaceBubbles()
                 } else {
                     appRepo.refreshPrivateSpaceAsync()
                     setModal(LauncherModal.PRIVATE_SPACE)

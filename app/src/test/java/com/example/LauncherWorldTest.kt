@@ -657,4 +657,46 @@ class LauncherWorldTest {
         gc.onUp(0.50f, 0.88f, 1520L)
         assertFalse("Releasing finger clears active touch flag", gc.isTouchActive)
     }
+
+    @Test
+    fun privateSpaceBubbles_stayIsolatedSupportOrbitAndHitTestActionBar() {
+        val w = buildWorldWithApps(8)
+        w.setPrivateCatalog(4, intArrayOf(200, 201, 202, 203))
+        assertFalse(w.privateSpaceOpen)
+        // Public grid must NOT contain any private app indices
+        for (i in 0 until w.visibleOrbCount) {
+            assertFalse(LauncherWorld.isPrivateAppIdx(w.orbAppIdx[i]))
+        }
+
+        // Open 3D Private Space Bubbles -> shows ONLY the 4 private orbs with exact atlas slots
+        w.openPrivateSpace()
+        repeat(60) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        assertTrue(w.privateSpaceOpen)
+        assertEquals(4, w.visibleOrbCount)
+        for (i in 0 until w.visibleOrbCount) {
+            assertTrue(LauncherWorld.isPrivateAppIdx(w.orbAppIdx[i]))
+            assertEquals(200 + i, w.orbAtlasSlot[i])
+        }
+        assertEquals(0f, w.getCategoryActiveWeight(0), 0.001f)
+
+        // Long-press 3D Orbit works cleanly on a Private Space bubble!
+        val firstPrivIdx = w.orbAppIdx[0]
+        w.openOrbit(firstPrivIdx, true, 4)
+        assertTrue(w.orbitOpen)
+        assertEquals(firstPrivIdx, w.orbitParentAppIdx)
+        w.closeOrbit()
+
+        // Bottom 3D Lock / Manage / Done bar hit-tests accurately
+        assertEquals(LauncherWorld.PRIV_ACT_LOCK, w.hitTestPrivateBar(LauncherWorld.PRIV_BAR_CX[0], LauncherWorld.PRIV_BAR_Y))
+        assertEquals(LauncherWorld.PRIV_ACT_MANAGE, w.hitTestPrivateBar(LauncherWorld.PRIV_BAR_CX[1], LauncherWorld.PRIV_BAR_Y))
+        assertEquals(LauncherWorld.PRIV_ACT_EXIT, w.hitTestPrivateBar(LauncherWorld.PRIV_BAR_CX[2], LauncherWorld.PRIV_BAR_Y))
+
+        // Locking/closing Private Space restores normal public orbs with zero leakage
+        w.closePrivateSpace()
+        w.setPrivateCatalog(0, null)
+        assertFalse(w.privateSpaceOpen)
+        for (i in 0 until w.visibleOrbCount) {
+            assertFalse(LauncherWorld.isPrivateAppIdx(w.orbAppIdx[i]))
+        }
+    }
 }

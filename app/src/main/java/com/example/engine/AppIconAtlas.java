@@ -109,8 +109,18 @@ public final class AppIconAtlas {
         Integer existing = keyToSlot.get(key);
         if (existing != null) return existing;
 
-        int slot = nextSlotCursor % MAX_TILES;
-        nextSlotCursor = (nextSlotCursor + 1) % MAX_TILES;
+        // Prefer any freed slot (e.g., after Private Space locks) before evicting normal app icons
+        int slot = -1;
+        for (int i = 0; i < MAX_TILES; i++) {
+            if (slotKeys[i] == null) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot < 0) {
+            slot = nextSlotCursor % MAX_TILES;
+            nextSlotCursor = (nextSlotCursor + 1) % MAX_TILES;
+        }
         String evicted = slotKeys[slot];
         if (evicted != null) {
             keyToSlot.remove(evicted);
@@ -120,6 +130,21 @@ public final class AppIconAtlas {
         slotUploaded[slot] = false;
         keyToSlot.put(key, slot);
         return slot;
+    }
+
+    /** Clears all cached icon slots matching {@code prefix} (e.g., "private:" when Private Space locks). */
+    public synchronized void evictKeysWithPrefix(String prefix) {
+        if (prefix == null || prefix.isEmpty()) return;
+        for (int i = 0; i < MAX_TILES; i++) {
+            String k = slotKeys[i];
+            if (k != null && k.startsWith(prefix)) {
+                keyToSlot.remove(k);
+                slotKeys[i] = null;
+                slotRasterizedGen[i] = -1;
+                slotUploaded[i] = false;
+                dominantColors[i] = defaultPaletteForSlot(i);
+            }
+        }
     }
 
     public synchronized boolean isSlotRasterized(int slot) {

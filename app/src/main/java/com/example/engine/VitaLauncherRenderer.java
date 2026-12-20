@@ -105,6 +105,7 @@ public final class VitaLauncherRenderer {
 
     // Live UI settings mirror for 3D Settings Deck visual states
     private volatile String[] appLabels = new String[0];
+    private volatile String[] privateAppLabels = new String[0];
     private volatile String[] orbitSubLabels = new String[LauncherWorld.MAX_ORBIT_SUBS];
     private volatile boolean showHomeLabels = true;
     private volatile int wallpaperMode = 0;
@@ -141,6 +142,10 @@ public final class VitaLauncherRenderer {
 
     public void setAppLabels(String[] labels) {
         this.appLabels = (labels != null) ? labels : new String[0];
+    }
+
+    public void setPrivateAppLabels(String[] labels) {
+        this.privateAppLabels = (labels != null) ? labels : new String[0];
     }
 
     public void setOrbitSubLabels(String[] labels) {
@@ -486,12 +491,20 @@ public final class VitaLauncherRenderer {
                 boolean isParent = (world.orbitProgress > 0.01f && world.orbAppIdx[i] == world.orbitParentAppIdx);
                 if ((pass == 0) != isParent) continue;
                 int qOff = i * 4;
+                int orbColor = iconAtlas.getDominantColorArgb(world.orbAtlasSlot[i]);
+                if (LauncherWorld.isPrivateAppIdx(world.orbAppIdx[i])) {
+                    // Subtle royal-violet crystal rim tint for Private Space bubbles while keeping icons crisp
+                    int cr = Math.min(255, (((orbColor >> 16) & 0xFF) * 3 + 150) / 4);
+                    int cg = Math.min(255, (((orbColor >> 8) & 0xFF) * 3 + 92) / 4);
+                    int cb = Math.min(255, ((orbColor & 0xFF) * 3 + 255) / 4);
+                    orbColor = (0xFF << 24) | (cr << 16) | (cg << 8) | cb;
+                }
                 packNormOrbQuat(
                         batchCount++,
                         world.orbNormX[i], world.orbNormY[i], world.orbDepthZ[i],
                         world.orbNormR[i],
                         world.orbAtlasSlot[i],
-                        iconAtlas.getDominantColorArgb(world.orbAtlasSlot[i]),
+                        orbColor,
                         isParent ? 2.0f : world.orbAlpha[i],
                         world.orbQuat[qOff], world.orbQuat[qOff + 1], world.orbQuat[qOff + 2], world.orbQuat[qOff + 3]
                 );
@@ -782,8 +795,38 @@ public final class VitaLauncherRenderer {
             calls += 4;
         }
 
-        // F2. 3D Floating Favorite Toast Pill ("Added to Home" / "Removed from Home") or 3D All-Apps Drawer badge
-        if (world.toastTimerSec > 0.01f || world.drawerAnimProgress > 0.05f) {
+        // F2. 3D Floating Private Space Bar (Lock / Manage / Done), Favorite Toast, or 3D All-Apps Drawer badge
+        if (world.privateSpaceAnimProgress > 0.05f && world.settingsProgress < 0.2f && world.toastTimerSec <= 0.01f) {
+            float pa = world.privateSpaceAnimProgress * uiFade;
+            float pz = 0.72f * pa;
+            GLES20.glEnable(GLES20.GL_DEPTH_TEST);
+            GLES20.glDepthMask(true);
+            GLES20.glDisable(GLES20.GL_BLEND);
+            GLES20.glEnable(GLES20.GL_CULL_FACE);
+            GLES20.glCullFace(GLES20.GL_BACK);
+            for (int act = 0; act < LauncherWorld.PRIV_ACT_COUNT; act++) {
+                float cx = LauncherWorld.PRIV_BAR_CX[act];
+                normToWorld(cx, LauncherWorld.PRIV_BAR_Y, pz, worldTmp);
+                float hw = normRadiusToWorld(LauncherWorld.PRIV_BAR_HW * 0.94f * pa, pz);
+                float hh = normRadiusToWorld(LauncherWorld.PRIV_BAR_HH * (viewportH / (float) viewportW) * 0.88f * pa, pz);
+                float r, g, b;
+                if (act == LauncherWorld.PRIV_ACT_LOCK) {
+                    r = 0.30f; g = 0.14f; b = 0.62f;
+                } else if (act == LauncherWorld.PRIV_ACT_MANAGE) {
+                    r = 0.08f; g = 0.22f; b = 0.46f;
+                } else {
+                    r = 0.88f; g = 0.95f; b = 1.00f;
+                }
+                chromeMesh.draw3DRoundedBox(
+                        worldTmp[0], worldTmp[1], pz,
+                        hw, hh, hh * 0.22f,
+                        Math.min(hw, hh) * 0.62f,
+                        0f, (cx - 0.47f) * -3.5f,
+                        r, g, b, 1.0f, 0.75f, act == LauncherWorld.PRIV_ACT_EXIT ? 0.92f : 0.65f
+                );
+                calls++;
+            }
+        } else if (world.toastTimerSec > 0.01f || world.drawerAnimProgress > 0.05f) {
             float ta = world.toastTimerSec > 0.01f
                     ? Math.min(1f, world.toastTimerSec * 2.5f)
                     : world.drawerAnimProgress;
@@ -952,17 +995,26 @@ public final class VitaLauncherRenderer {
 
         // 2. True 3D Extruded PS Vita app labels beneath each circular 3D app icon (fade cleanly before top Category Bar!)
         if (showHomeLabels && world.pinchProgress < 0.25f && world.settingsProgress < 0.4f) {
+            String[] privLabels = this.privateAppLabels;
             float barBottomClear = world.catBarNormY + world.catBarHalfH + 0.012f;
             for (int i = 0; i < world.visibleOrbCount; i++) {
                 int appIdx = world.orbAppIdx[i];
-                if (appIdx < 0 || appIdx >= labels.length) continue;
+                String lbl;
+                if (LauncherWorld.isPrivateAppIdx(appIdx)) {
+                    int pIdx = LauncherWorld.toPrivateSlotIdx(appIdx);
+                    if (pIdx < 0 || pIdx >= privLabels.length) continue;
+                    lbl = privLabels[pIdx];
+                } else {
+                    if (appIdx < 0 || appIdx >= labels.length) continue;
+                    lbl = labels[appIdx];
+                }
                 boolean isOrbitParent = (world.orbitProgress > 0.02f && appIdx == world.orbitParentAppIdx);
                 float orbitFade = isOrbitParent ? 1.0f : (1.0f - Math.min(1.0f, world.orbitProgress * 1.6f));
                 float labelY = world.orbNormY[i] + world.orbNormR[i] * world.aspect + 0.017f;
                 float topLabelFade = isOrbitParent ? 1.0f : Math.max(0f, Math.min(1f, (labelY - barBottomClear) / 0.045f));
                 float a = world.orbAlpha[i] * fade * orbitFade * topLabelFade;
                 if (a < 0.08f) continue;
-                emit3DExtrudedDynamicLabel(labels[appIdx], world.orbNormX[i], labelY, world.orbDepthZ[i] + 0.14f, 0.0205f, 1f, 1f, 1f, a, world.orbNormR[i] * 2.55f);
+                emit3DExtrudedDynamicLabel(lbl, world.orbNormX[i], labelY, world.orbDepthZ[i] + 0.14f, 0.0205f, 1f, 1f, 1f, a, world.orbNormR[i] * 2.55f);
             }
         }
 
@@ -985,10 +1037,29 @@ public final class VitaLauncherRenderer {
             }
         }
 
-        // 3B. 3D Floating Favorite Toast text or 3D All-Apps Drawer pill text
+        // 3B. 3D Floating Private Space Bar text, Favorite Toast text, or 3D All-Apps Drawer pill text
         if (world.toastTimerSec > 0.01f && world.toastMessage != null && !world.toastMessage.isEmpty()) {
             float ta = Math.min(1f, world.toastTimerSec * 2.5f);
             emit3DExtrudedDynamicLabel(world.toastMessage, 0.47f, 0.915f, 0.80f * ta, 0.019f, 0.84f, 0.97f, 1.0f, ta);
+        } else if (world.privateSpaceAnimProgress > 0.15f && world.settingsProgress < 0.2f) {
+            float pa = world.privateSpaceAnimProgress * fade;
+            String[] privBarLabels = new String[]{"Lock", "Manage", "Done"};
+            for (int act = 0; act < LauncherWorld.PRIV_ACT_COUNT; act++) {
+                boolean dark = (act == LauncherWorld.PRIV_ACT_EXIT);
+                emit3DExtrudedDynamicLabel(
+                        privBarLabels[act],
+                        LauncherWorld.PRIV_BAR_CX[act], LauncherWorld.PRIV_BAR_Y, 0.80f * pa,
+                        0.0185f * pa,
+                        dark ? 0.05f : 0.96f,
+                        dark ? 0.13f : 0.98f,
+                        dark ? 0.30f : 1.00f,
+                        pa, LauncherWorld.PRIV_BAR_HW * 1.60f
+                );
+            }
+            if (world.getPrivateAppCount() == 0 && world.orbitProgress < 0.1f) {
+                emit3DExtrudedDynamicLabel("Private Space Empty", 0.47f, 0.46f, 0.65f * pa, 0.024f * pa, 0.88f, 0.82f, 1.0f, pa, 0.72f);
+                emit3DExtrudedDynamicLabel("Tap Manage to add apps", 0.47f, 0.515f, 0.60f * pa, 0.018f * pa, 0.78f, 0.86f, 0.98f, pa * 0.88f, 0.72f);
+            }
         } else if (world.drawerAnimProgress > 0.15f && world.settingsProgress < 0.2f) {
             float da = world.drawerAnimProgress;
             emit3DExtrudedDynamicLabel("All Apps (3D)", 0.47f, 0.915f, 0.80f * da, 0.0185f, 0.82f, 0.95f, 1.0f, da);

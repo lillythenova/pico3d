@@ -41,6 +41,7 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         void onOpenSearch();
         void onOpenSettings();
         void onSettingsAction(int controlId);
+        default void onPrivateSpaceAction(int actionId) {}
         void onModeChanged(int mode);
         void onIdleStateChanged(boolean idle);
         void onSurfaceRecreated();
@@ -173,7 +174,16 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
                     }
 
                     @Override
+                    public void onPrivateSpaceAction(int actionId) {
+                        mainHandler.post(() -> {
+                            wakeEngine(false);
+                            if (launcherCallback != null) launcherCallback.onPrivateSpaceAction(actionId);
+                        });
+                    }
+
+                    @Override
                     public void onEnterSandbox() {
+                        launcherWorld.closePrivateSpace();
                         renderer.setEngineMode(Tiny3DRenderer.MODE_SANDBOX);
                         mainHandler.post(() -> {
                             wakeEngine(false);
@@ -374,7 +384,12 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     }
 
     public void setEngineMode(int mode) {
-        queueEvent(() -> renderer.setEngineMode(mode));
+        queueEvent(() -> {
+            if (mode == Tiny3DRenderer.MODE_SANDBOX) {
+                launcherWorld.closePrivateSpace();
+            }
+            renderer.setEngineMode(mode);
+        });
         wakeEngine(false);
         if (launcherCallback != null) {
             launcherCallback.onModeChanged(mode);
@@ -407,6 +422,41 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
             renderer.vitaLauncherRenderer.setAppLabels(labels);
             launcherWorld.setCatalog(count, categories, sortLetters, pinnedOrder, atlasSlots);
         });
+        wakeEngine(false);
+    }
+
+    /** Updates isolated Private Space bubble catalog & labels atomically on the GL thread. */
+    public void setPrivateCatalogData(int count, String[] labels, String[] keys) {
+        int clamped = Math.max(0, Math.min(LauncherWorld.MAX_PRIVATE_APPS, count));
+        int[] atlasSlots = new int[clamped];
+        for (int i = 0; i < clamped; i++) {
+            atlasSlots[i] = iconAtlas.allocateOrGetSlot(keys[i]);
+        }
+        queueEvent(() -> {
+            renderer.vitaLauncherRenderer.setPrivateAppLabels(labels);
+            launcherWorld.setPrivateCatalog(clamped, atlasSlots);
+        });
+        wakeEngine(false);
+    }
+
+    /** Immediately clears all Private Space bubbles, labels, and cached icon tiles (on lock/removal). */
+    public void clearPrivateCatalogData() {
+        iconAtlas.evictKeysWithPrefix("private:");
+        queueEvent(() -> {
+            launcherWorld.closePrivateSpace();
+            renderer.vitaLauncherRenderer.setPrivateAppLabels(new String[0]);
+            launcherWorld.setPrivateCatalog(0, null);
+        });
+        wakeEngine(false);
+    }
+
+    public void openPrivateSpaceBubbles() {
+        queueEvent(launcherWorld::openPrivateSpace);
+        wakeEngine(false);
+    }
+
+    public void closePrivateSpaceBubbles() {
+        queueEvent(launcherWorld::closePrivateSpace);
         wakeEngine(false);
     }
 
@@ -518,6 +568,11 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         }
         if (launcherWorld.tubeFilterActive) {
             queueEvent(() -> launcherWorld.setCategory(launcherWorld.categoryIndex));
+            wakeEngine(false);
+            return true;
+        }
+        if (launcherWorld.privateSpaceOpen) {
+            queueEvent(launcherWorld::closePrivateSpace);
             wakeEngine(false);
             return true;
         }
