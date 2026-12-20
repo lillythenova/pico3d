@@ -1125,6 +1125,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
         GLES20.glDepthMask(true);
 
         boolean active = !launcherWorld.isIdleSettled()
+                || gestureController.isTouchActive()
                 || iconAtlas.hasPendingUploads()
                 || uploaded > 0
                 || modeTrans < 0.999f

@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.engine.LauncherGestureController
 import com.example.engine.LauncherWorld
 import com.example.engine.PhysicsWorld
 import com.example.engine.VitaWaveTheme
@@ -467,8 +468,16 @@ class LauncherWorldTest {
         val pw = PhysicsWorld()
         pw.resetSandbox(20)
         assertEquals("Physics Sandbox must support >12 spheres", 20, pw.bodyCount)
-        assertTrue("Adding beyond 20 spheres up to 64 must succeed", pw.addSphere())
+        assertTrue("Adding beyond 20 spheres must succeed", pw.addSphere())
         assertEquals(21, pw.bodyCount)
+        val added = pw.addSpheres(250)
+        assertEquals("Sandbox must support up to MAX_SANDBOX_SPHERES (250)", PhysicsWorld.MAX_SANDBOX_SPHERES, pw.bodyCount)
+        assertEquals(PhysicsWorld.MAX_SANDBOX_SPHERES - 21, added)
+        repeat(10) { pw.step(1f / 60f) }
+        for (i in 0 until pw.bodyCount) {
+            val b = pw.getBody(i)
+            assertFalse("Sphere $i NaN at max capacity", b.x.isNaN() || b.y.isNaN() || b.z.isNaN())
+        }
     }
 
     @Test
@@ -620,5 +629,32 @@ class LauncherWorldTest {
             w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
             assertTrue("Frame $f (pos=${w.categoryVisualPos}) flashed empty during Misc/Tools->Home glide!", w.visibleOrbCount > 0)
         }
+    }
+
+    @Test
+    fun holdEmptySpaceFromIdle_staysTouchActiveAndOpensSettings() {
+        val w = buildWorldWithApps(5)
+        repeat(120) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        assertTrue("World should be settled in 0-FPS idle", w.isIdleSettled)
+
+        var opened = false
+        val gc = LauncherGestureController(w, object : LauncherGestureController.Listener {
+            override fun onOrbTap(appIdx: Int) {}
+            override fun onOrbLongPress(appIdx: Int) {}
+            override fun onLaunchApp(appIdx: Int) {}
+            override fun onOrbitSubAction(appIdx: Int, subIdx: Int, systemMode: Boolean) {}
+            override fun onOpenSearch() {}
+            override fun onOpenSettings() { opened = true }
+            override fun onEnterSandbox() {}
+            override fun onExitSandbox() {}
+            override fun onHaptic(heavy: Boolean) {}
+        })
+
+        gc.onDown(0.50f, 0.88f, 1000L)
+        assertTrue("Holding finger on empty space must keep render loop active from 0-FPS sleep", gc.isTouchActive)
+        gc.onFrame(1500L)
+        assertTrue("420ms hold on empty space must open 3D Settings", w.settingsOpen && opened)
+        gc.onUp(0.50f, 0.88f, 1520L)
+        assertFalse("Releasing finger clears active touch flag", gc.isTouchActive)
     }
 }

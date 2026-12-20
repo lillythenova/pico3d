@@ -757,6 +757,7 @@ fun PhysicsTuningPanel(
     onToggleHaptics: () -> Unit,
     onSelectWaveTheme: (Int) -> Unit,
     onAddSphere: () -> Unit,
+    onAddTenSpheres: () -> Unit = {},
     onRemoveSphere: () -> Unit,
     onReset: () -> Unit,
     onClose: () -> Unit,
@@ -917,7 +918,7 @@ fun PhysicsTuningPanel(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "Marble • Walnut • Copper • Basalt • Checker",
+                            text = "3D App Orbs (up to ${PhysicsWorld.MAX_SANDBOX_SPHERES})",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                         )
@@ -965,6 +966,32 @@ fun PhysicsTuningPanel(
                                 imageVector = PicoIcons.Add,
                                 contentDescription = stringResource(R.string.cd_add_sphere),
                                 tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    if (state.sphereCount < PhysicsWorld.MAX_SANDBOX_SPHERES) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                    }
+                                )
+                                .clickable(enabled = state.sphereCount < PhysicsWorld.MAX_SANDBOX_SPHERES) {
+                                    onAddTenSpheres()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("add_ten_spheres_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "+10",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }

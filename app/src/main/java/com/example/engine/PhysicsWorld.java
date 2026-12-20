@@ -24,10 +24,10 @@ public final class PhysicsWorld {
 
     public static final int DEFAULT_SPHERE_COUNT = 5;
     public static final int MIN_SPHERES = 1;
-    public static final int MAX_SANDBOX_SPHERES = 64;
+    public static final int MAX_SANDBOX_SPHERES = 250;
     public static final int BENCHMARK_SPHERE_COUNT = 100;
     public static final int BENCHMARK_200_COUNT = 200;
-    public static final int MAX_CAPACITY = 200;
+    public static final int MAX_CAPACITY = 250;
 
     public static final float BENCHMARK_DURATION_SEC = 10.0f;
 
@@ -305,6 +305,17 @@ public final class PhysicsWorld {
         return true;
     }
 
+    public int addSpheres(int count) {
+        if (benchmarkMode || count <= 0) return 0;
+        int added = 0;
+        while (added < count && bodyCount < MAX_SANDBOX_SPHERES) {
+            addSandboxSphereInternal(bodyCount);
+            added++;
+        }
+        if (added > 0) wake();
+        return added;
+    }
+
     public boolean removeSphere() {
         if (benchmarkMode || bodyCount <= MIN_SPHERES) {
             return false;
@@ -323,11 +334,11 @@ public final class PhysicsWorld {
         float r = radii[slot % radii.length] * sandboxRadiusScale;
         int material = slot % TextureManager.MATERIAL_COUNT;
 
-        float angle = slot * 1.256637f + 0.35f;
-        float ring = Math.min(boxHalfW, boxHalfH) * 0.46f;
+        float angle = slot * 2.399963f + 0.35f; // Golden-angle spiral spread for clean 250-orb distribution
+        float ring = Math.min(boxHalfW, boxHalfH) * (0.28f + 0.56f * ((slot % 7) / 6.0f));
         float sx = (float) Math.cos(angle) * ring * 0.85f;
-        float sy = Math.min(boxHalfH - r - 0.15f, 0.4f + (slot % 3) * 0.55f);
-        float sz = ((slot % 3) - 1) * (boxHalfD * 0.38f);
+        float sy = Math.min(boxHalfH - r - 0.12f, 0.25f + (slot % 4) * 0.48f);
+        float sz = (((slot % 5) - 2) * 0.42f) * boxHalfD;
 
         Body3D b = new Body3D(sx, sy, sz, r, material);
         b.vx = (rng.nextFloat() - 0.5f) * 1.8f;

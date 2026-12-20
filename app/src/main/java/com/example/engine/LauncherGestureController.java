@@ -178,6 +178,11 @@ public final class LauncherGestureController {
         }
     }
 
+    /** Keeps the render loop alive while a finger is down so 420ms hold-to-Settings fires even from 0 FPS sleep! */
+    public boolean isTouchActive() {
+        return gestureMode != MODE_NONE || pinchActive;
+    }
+
     public void onFrame(long nowMs) {
         if (pinchActive || longPressFired) return;
 

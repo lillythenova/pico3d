@@ -717,6 +717,14 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         wakeEngine();
     }
 
+    public void addSpheres(int count) {
+        queueEvent(() -> {
+            world.addSpheres(count);
+            renderer.forceStatsRefresh();
+        });
+        wakeEngine();
+    }
+
     public void removeSphere() {
         queueEvent(() -> {
             world.removeSphere();

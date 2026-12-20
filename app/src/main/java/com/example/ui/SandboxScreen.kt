@@ -282,6 +282,10 @@ fun SandboxScreen(
                         surfaceViewRef?.playUiClick(false)
                         surfaceViewRef?.addSphere()
                     },
+                    onAddTenSpheres = {
+                        surfaceViewRef?.playUiClick(true)
+                        surfaceViewRef?.addSpheres(10)
+                    },
                     onRemoveSphere = {
                         surfaceViewRef?.playUiClick(false)
                         surfaceViewRef?.removeSphere()
