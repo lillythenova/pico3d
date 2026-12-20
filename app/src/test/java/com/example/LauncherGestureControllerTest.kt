@@ -2,7 +2,6 @@ package com.example
 
 import com.example.engine.LauncherGestureController
 import com.example.engine.LauncherWorld
-import com.example.engine.PoolPhysics3D
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -19,10 +18,10 @@ class LauncherGestureControllerTest {
         var searchOpened = 0
         var settingsOpened = 0
         val settingsActions = ArrayList<Int>()
-        var poolEntered = 0
-        var poolExited = 0
-        var cueStrikes = 0
-        var reracks = 0
+        var sandboxEntered = 0
+        var sandboxExited = 0
+        var aodEntered = 0
+        var aodExited = 0
 
         override fun onOrbTap(appIdx: Int) { orbTaps.add(appIdx) }
         override fun onOrbLongPress(appIdx: Int) { orbLongPresses.add(appIdx) }
@@ -31,15 +30,14 @@ class LauncherGestureControllerTest {
         override fun onOpenSearch() { searchOpened++ }
         override fun onOpenSettings() { settingsOpened++ }
         override fun onSettingsAction(controlId: Int) { settingsActions.add(controlId) }
-        override fun onEnterPool() { poolEntered++ }
-        override fun onExitPool() { poolExited++ }
-        override fun onCueStrike(power01: Float) { cueStrikes++ }
-        override fun onPoolRerack() { reracks++ }
+        override fun onEnterSandbox() { sandboxEntered++ }
+        override fun onExitSandbox() { sandboxExited++ }
+        override fun onEnterAod() { aodEntered++ }
+        override fun onExitAod() { aodExited++ }
         override fun onHaptic(heavy: Boolean) {}
     }
 
     private lateinit var world: LauncherWorld
-    private lateinit var pool: PoolPhysics3D
     private lateinit var listener: FakeListener
     private lateinit var ctl: LauncherGestureController
 
@@ -55,10 +53,8 @@ class LauncherGestureControllerTest {
         world.setCatalog(n, cats, letters, pinned, slots)
         repeat(120) { world.step(1f / 60f, 0f, -1f, 0f, 0f, 0f) }
 
-        pool = PoolPhysics3D()
         listener = FakeListener()
-        ctl = LauncherGestureController(world, pool, listener)
-        ctl.setPoolWorldMapping(1.2f, 2.6f)
+        ctl = LauncherGestureController(world, listener)
     }
 
     @Test
@@ -153,48 +149,43 @@ class LauncherGestureControllerTest {
     }
 
     @Test
-    fun pinchIn_entersPool_andPinchOutExits() {
+    fun pinchIn_entersSandbox_andPinchOutExits() {
         ctl.onPinch(0.95f)
         ctl.onPinch(0.50f)
         ctl.onPinchEnd()
-        assertEquals(1, listener.poolEntered)
-        assertTrue(world.poolActive)
+        assertEquals(1, listener.sandboxEntered)
+        assertTrue(world.sandboxActive)
 
         ctl.onPinch(1.6f)
         ctl.onPinchEnd()
-        assertEquals(1, listener.poolExited)
-        assertFalse(world.poolActive)
+        assertEquals(1, listener.sandboxExited)
+        assertFalse(world.sandboxActive)
     }
 
     @Test
-    fun poolPowerSliderPullAndRelease_firesShot() {
-        world.poolActive = true
-        pool.rackFromApps(intArrayOf(1, 2, 3), 3, 0.9f, 1.7f)
-        val sx = LauncherGestureController.POOL_SLIDER_X
-        val top = LauncherGestureController.POOL_SLIDER_TOP_Y
-        val bot = LauncherGestureController.POOL_SLIDER_BOT_Y
-        ctl.onDown(sx, top, 0L)
-        ctl.onMove(sx, (top + bot) * 0.5f, 30L)
-        ctl.onMove(sx, bot, 60L)
-        assertTrue("Power should be near full", pool.powerPull > 0.9f)
-        ctl.onUp(sx, bot, 90L)
-        assertEquals(1, pool.shots)
-        assertEquals(1, listener.cueStrikes)
-    }
+    fun doubleTapEmptyHome_entersAod_andTapOrSwipeUpExitsAod() {
+        // Double-tap empty lower Home margin -> enters OLED AOD Mode Area!
+        ctl.onDown(0.50f, 0.90f, 100L)
+        ctl.onUp(0.50f, 0.90f, 140L)
+        assertFalse("Single tap must not enter AOD", world.aodActive)
 
-    @Test
-    fun poolFeltDrag_aimsCueTowardFinger() {
-        world.poolActive = true
-        pool.rackFromApps(intArrayOf(1), 1, 0.9f, 1.7f)
-        // Finger straight to the right of the cue ball in world space
-        val cue = pool.cueBall
-        val targetWx = cue.x + 0.6f
-        val nx = (targetWx / 1.2f + 1f) * 0.5f
-        val ny = (1f - cue.y / 2.6f) * 0.5f
-        ctl.onDown(nx, ny, 0L)
-        ctl.onMove(nx, ny, 16L)
-        ctl.onUp(nx, ny, 32L)
-        assertEquals(0f, pool.cueAngle, 0.05f)
+        ctl.onDown(0.51f, 0.90f, 260L)
+        ctl.onUp(0.51f, 0.90f, 300L)
+        assertTrue("Double-tap on empty Home space must enter AOD", world.aodActive)
+        assertEquals(1, listener.aodEntered)
+
+        // Single tap anywhere in AOD wakes back to Home Launcher!
+        ctl.onDown(0.50f, 0.50f, 800L)
+        ctl.onUp(0.50f, 0.50f, 840L)
+        assertFalse("Tap in AOD must exit AOD back to Home", world.aodActive)
+        assertEquals(1, listener.aodExited)
+
+        // Swipe up also exits AOD cleanly!
+        world.enterAodMode()
+        ctl.onDown(0.50f, 0.70f, 1200L)
+        ctl.onMove(0.50f, 0.55f, 1250L)
+        assertFalse("Swipe up in AOD must wake immediately", world.aodActive)
+        assertEquals(2, listener.aodExited)
     }
 
     @Test
@@ -234,40 +225,24 @@ class LauncherGestureControllerTest {
         ctl.onUp(0.50f, 0.90f, 500L)
         assertTrue("3D Settings Deck should open on hold-down", world.settingsOpen)
 
-        val px = LauncherWorld.SET_CX[LauncherWorld.SET_POOL]
-        val py = LauncherWorld.SET_CY[LauncherWorld.SET_POOL]
-        ctl.onDown(px, py, 600L)
-        ctl.onUp(px, py, 640L)
-        assertEquals(listOf(LauncherWorld.SET_POOL), listener.settingsActions)
+        val sx = LauncherWorld.SET_CX[LauncherWorld.SET_SANDBOX]
+        val sy = LauncherWorld.SET_CY[LauncherWorld.SET_SANDBOX]
+        ctl.onDown(sx, sy, 600L)
+        ctl.onUp(sx, sy, 640L)
+        val ax = LauncherWorld.SET_CX[LauncherWorld.SET_AOD]
+        val ay = LauncherWorld.SET_CY[LauncherWorld.SET_AOD]
+        ctl.onDown(ax, ay, 650L)
+        ctl.onUp(ax, ay, 670L)
+        assertEquals(listOf(LauncherWorld.SET_SANDBOX, LauncherWorld.SET_AOD), listener.settingsActions)
 
         // Tapping gap INSIDE settings panel must consume touch (not close or click background!)
-        ctl.onDown(0.50f, 0.355f, 660L)
-        ctl.onUp(0.50f, 0.355f, 680L)
+        ctl.onDown(0.50f, 0.355f, 680L)
+        ctl.onUp(0.50f, 0.355f, 700L)
         assertTrue("Tapping inside Settings panel gap must not dismiss or click through", world.settingsOpen)
 
-        ctl.onDown(0.02f, 0.96f, 700L)
-        ctl.onUp(0.02f, 0.96f, 740L)
+        ctl.onDown(0.02f, 0.96f, 720L)
+        ctl.onUp(0.02f, 0.96f, 760L)
         assertFalse("Tapping outside 3D Settings Deck must close it", world.settingsOpen)
-    }
-
-    @Test
-    fun poolRerackPill_triggersRerack_andBallInHandDragsCueBall() {
-        world.poolActive = true
-        pool.rackEightBall(intArrayOf(0, 1, 2), 3, 0.9f, 1.8f)
-        // Tap top-right Rack pill
-        ctl.onDown(0.86f, 0.07f, 0L)
-        ctl.onUp(0.86f, 0.07f, 40L)
-        assertEquals(1, listener.reracks)
-
-        // Activate Ball-In-Hand and drag cue ball slightly right
-        pool.ballInHand = true
-        val cue = pool.cueBall
-        val nx0 = (cue.x / 1.2f + 1f) * 0.5f
-        val ny0 = (1f - cue.y / 2.6f) * 0.5f
-        ctl.onDown(nx0, ny0, 100L)
-        ctl.onMove(nx0 + 0.10f, ny0, 140L)
-        ctl.onUp(nx0 + 0.10f, ny0, 180L)
-        assertTrue("Ball-In-Hand drag must move cue ball horizontally (x=${pool.cueBall.x})", pool.cueBall.x > 0.10f)
     }
 
     @Test

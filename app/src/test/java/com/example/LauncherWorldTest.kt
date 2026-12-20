@@ -175,15 +175,68 @@ class LauncherWorldTest {
     }
 
     @Test
-    fun exitPoolMode_recoversPinchProgressAndRestoresHome() {
+    fun exitSandboxMode_recoversPinchProgressAndRestoresHome() {
         val w = buildWorldWithApps(10)
         w.onPinchProgress(0.92f)
         assertTrue(w.onPinchRelease())
-        assertTrue(w.poolActive)
-        w.exitPoolMode()
-        assertFalse(w.poolActive)
+        assertTrue(w.sandboxActive)
+        w.exitSandboxMode()
+        assertFalse(w.sandboxActive)
         repeat(90) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
-        assertTrue("pinchProgress must return to 0 after exitPoolMode (was ${w.pinchProgress})", w.pinchProgress < 0.02f)
+        assertTrue("pinchProgress must return to 0 after exitSandboxMode (was ${w.pinchProgress})", w.pinchProgress < 0.02f)
+    }
+
+    @Test
+    fun missingLettersAzTransition_glidesSmoothlyWithZeroBounceAndCorrectMultiPageEntry() {
+        // Sparse alphabet with many missing letters: A(2), D(1), M(14 = 2 pages!), S(3), '1'(normalized to '#')
+        val lts = charArrayOf(
+            'A', 'A',
+            'D',
+            'M', 'M', 'M', 'M', 'M', 'M', 'M', 'M', 'M', 'M', 'M', 'M', 'M', 'M',
+            'S', 'S', 'S',
+            '1'
+        )
+        val n = lts.size
+        val w = LauncherWorld()
+        w.setViewport(1080f, 2400f, 140f, 80f)
+        w.setCatalog(n, IntArray(n) { 4 }, lts, IntArray(4) { it }, IntArray(n) { it })
+
+        assertEquals("Only 5 active buckets (A, D, M, S, #) should exist", 5, w.activeAzCount)
+        assertEquals(w.getAzTickNormY(0), w.tubeBallNormY, 0.002f)
+
+        val rx = w.azRailCenterNormX
+        // Touch 'A' then slide across missing-letter gap directly to 'D'
+        w.onAzTouchMove(rx, w.getAzTickNormY(0))
+        w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+        assertEquals(2, w.visibleOrbCount)
+
+        w.onAzTouchMove(rx, w.getAzTickNormY(1)) // A -> D (skips B, C)
+        assertTrue("Downward letter change must initiate positive glide offset", w.letterGlideOffset > 0.2f)
+        for (f in 0 until 60) {
+            w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+            assertTrue("Letter glide must NEVER bounce past 0 (offset=${w.letterGlideOffset})", w.letterGlideOffset >= -0.001f)
+        }
+        assertEquals(0f, w.letterGlideOffset, 0.005f)
+        assertEquals(1, w.visibleOrbCount)
+
+        // Jump to '#' (contains normalized '1' app) -> must remain filtered and show 1 orb!
+        w.onAzTouchMove(rx, w.getAzTickNormY(4))
+        repeat(40) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        assertTrue("Normalized '#' bucket must keep tubeFilterActive", w.tubeFilterActive)
+        assertEquals(1, w.visibleOrbCount)
+
+        // Slide UP from 'S' (idx 3) into the bottom edge of multi-page 'M' (idx 2, 2 pages):
+        // must land immediately on Page 2 (index 1) without snapping to Page 1 then reversing!
+        w.onAzTouchMove(rx, w.getAzTickNormY(3))
+        w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+        val mY = w.getAzTickNormY(2)
+        val sY = w.getAzTickNormY(3)
+        val bottomEdgeOfM = mY + (sY - mY) * 0.42f
+        w.onAzTouchMove(rx, bottomEdgeOfM)
+        assertEquals(2, w.scrubberLetterIdx)
+        assertEquals(2, w.pageCount)
+        assertEquals("Entering 2-page letter 'M' from below must land directly on Page 2", 1, w.pageIndex)
+        assertEquals(1f, w.pageVisualPos, 0.01f)
     }
 
     @Test

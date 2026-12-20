@@ -1,15 +1,20 @@
 package com.example
 
 import android.app.WallpaperManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.text.format.DateFormat
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -21,6 +26,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import java.io.File
 import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -28,8 +36,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.example.engine.AdaptiveSensorController
 import com.example.engine.LauncherWorld
 import com.example.engine.Pico3DSurfaceView
@@ -88,8 +99,14 @@ class MainActivity : ComponentActivity() {
     private var showHomeLabelsState by mutableStateOf(true)
     private var tiltEnabledState by mutableStateOf(true)
     private var hapticsEnabledState by mutableStateOf(true)
-    private var poolSoundsEnabledState by mutableStateOf(true)
     private var iconSpecularState by mutableFloatStateOf(0.65f)
+
+    private var aodReceiverRegistered = false
+    private val aodStatusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            pushAodClockAndBattery(if (intent?.action == Intent.ACTION_BATTERY_CHANGED) intent else null)
+        }
+    }
 
     @Volatile
     private var currentAppsSnapshot: List<LauncherApp> = emptyList()
@@ -98,9 +115,11 @@ class MainActivity : ComponentActivity() {
     private var activeOrbitShortcuts: List<AppShortcutInfo> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Kick off texture pack prewarm & app catalog load immediately before EGL or Compose start
-        TextureManager.prewarmAsync(applicationContext)
         prefs = LauncherPrefs(applicationContext)
+        // Only prewarm silk-wave texture pack off disk when Vita Wave wallpaper is actually active!
+        if (prefs.wallpaperMode == LauncherPrefs.WALLPAPER_VITA_WAVE) {
+            TextureManager.prewarmAsync(applicationContext)
+        }
         appRepo = AppRepository(applicationContext, prefs)
 
         wallpaperModeState = prefs.wallpaperMode
@@ -110,7 +129,6 @@ class MainActivity : ComponentActivity() {
         showHomeLabelsState = prefs.showHomeLabels
         tiltEnabledState = prefs.tiltEnabled
         hapticsEnabledState = prefs.hapticsEnabled
-        poolSoundsEnabledState = prefs.poolSoundsEnabled
         iconSpecularState = prefs.iconSpecular
 
         super.onCreate(savedInstanceState)
@@ -130,7 +148,6 @@ class MainActivity : ComponentActivity() {
         surfaceView.setShowSparkles(showSparklesState)
         surfaceView.setShowHomeLabels(showHomeLabelsState)
         surfaceView.setHapticsEnabled(hapticsEnabledState)
-        surfaceView.setPoolSoundsEnabled(poolSoundsEnabledState)
         surfaceView.setIconSpecular(iconSpecularState)
         applyWallpaperWindowMode(wallpaperModeState)
         sync3DSettingsVisuals()
@@ -163,7 +180,7 @@ class MainActivity : ComponentActivity() {
             this,
             object : AdaptiveSensorController.Listener {
                 override fun onGravityChanged(gx: Float, gy: Float, gz: Float, activeRateHz: Int) {
-                    if (tiltEnabledState && engineModeState != Tiny3DRenderer.MODE_SANDBOX) {
+                    if (tiltEnabledState && engineModeState == Tiny3DRenderer.MODE_LAUNCHER) {
                         surfaceView.setGravityVector(gx, gy, gz, false, activeRateHz)
                     }
                 }
@@ -181,7 +198,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 override fun onInertialAccel(ax: Float, ay: Float, az: Float) {
-                    if (tiltEnabledState && engineModeState != Tiny3DRenderer.MODE_SANDBOX) {
+                    if (tiltEnabledState && engineModeState == Tiny3DRenderer.MODE_LAUNCHER) {
                         surfaceView.setInertialAccel(ax, ay, az)
                     }
                 }
@@ -266,6 +283,7 @@ class MainActivity : ComponentActivity() {
 
             override fun onModeChanged(mode: Int) {
                 engineModeState = mode
+                applyAodWindowState(mode == Tiny3DRenderer.MODE_AOD)
                 syncSensorOwner()
                 updateComposeOverlayVisibility()
             }
@@ -356,7 +374,6 @@ class MainActivity : ComponentActivity() {
                                         showHomeLabels = showHomeLabelsState,
                                         tiltEnabled = tiltEnabledState,
                                         hapticsEnabled = hapticsEnabledState,
-                                        poolSoundsEnabled = poolSoundsEnabledState,
                                         onSetDefaultHome = { appRepo.openDefaultHomeSettings() },
                                         onSelectWallpaperMode = { mode ->
                                             wallpaperModeState = mode
@@ -398,18 +415,14 @@ class MainActivity : ComponentActivity() {
                                             prefs.hapticsEnabled = enabled
                                             surfaceView.setHapticsEnabled(enabled)
                                         },
-                                        onTogglePoolSounds = { enabled ->
-                                            poolSoundsEnabledState = enabled
-                                            prefs.poolSoundsEnabled = enabled
-                                            surfaceView.setPoolSoundsEnabled(enabled)
-                                        },
-                                        onOpenPoolMode = {
-                                            setModal(LauncherModal.NONE)
-                                            surfaceView.setEngineMode(Tiny3DRenderer.MODE_POOL)
-                                        },
                                         onOpenPhysicsChamber = {
                                             setModal(LauncherModal.NONE)
                                             surfaceView.setEngineMode(Tiny3DRenderer.MODE_SANDBOX)
+                                        },
+                                        onOpenAodMode = {
+                                            setModal(LauncherModal.NONE)
+                                            pushAodClockAndBattery()
+                                            surfaceView.setEngineMode(Tiny3DRenderer.MODE_AOD)
                                         },
                                         onDismiss = { setModal(LauncherModal.NONE) }
                                     )
@@ -541,21 +554,100 @@ class MainActivity : ComponentActivity() {
         if (wallpaperModeState == LauncherPrefs.WALLPAPER_SYSTEM) {
             syncSystemWallpaperEnvColors()
         }
+        applyAodWindowState(engineModeState == Tiny3DRenderer.MODE_AOD)
         glSurfaceView?.resumeEngine()
         syncSensorOwner()
     }
 
     override fun onPause() {
+        applyAodWindowState(false)
         launcherSensorController?.stop()
         glSurfaceView?.pauseEngine()
         super.onPause()
     }
 
     override fun onDestroy() {
+        unregisterAodReceiver()
         launcherSensorController?.stop()
         appRepo.unregisterCallbacks()
         iconLoaderExecutor.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun applyAodWindowState(enabled: Boolean) {
+        val lp = window.attributes
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            lp.screenBrightness = 0.08f
+            window.attributes = lp
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            registerAodReceiver()
+            pushAodClockAndBattery()
+        } else {
+            unregisterAodReceiver()
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            window.attributes = lp
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun registerAodReceiver() {
+        if (aodReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_TIME_TICK)
+            addAction(Intent.ACTION_TIME_CHANGED)
+            addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+        }
+        try {
+            ContextCompat.registerReceiver(this, aodStatusReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            aodReceiverRegistered = true
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun unregisterAodReceiver() {
+        if (!aodReceiverRegistered) return
+        aodReceiverRegistered = false
+        try {
+            unregisterReceiver(aodStatusReceiver)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun pushAodClockAndBattery(batteryIntent: Intent? = null) {
+        val cal = Calendar.getInstance()
+        val locale = Locale.getDefault()
+        val timeFmt = if (DateFormat.is24HourFormat(this)) "HH:mm" else "h:mm"
+        val clockText = SimpleDateFormat(timeFmt, locale).format(cal.time)
+        val dateText = SimpleDateFormat("EEE, MMM d", locale).format(cal.time).uppercase(locale)
+
+        val batt = batteryIntent ?: try {
+            ContextCompat.registerReceiver(
+                this,
+                null,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        } catch (_: Throwable) {
+            null
+        }
+        val level = batt?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = batt?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val status = batt?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        val pct = if (level >= 0 && scale > 0) ((level * 100) / scale).coerceIn(0, 100) else -1
+        val battStr = when {
+            pct >= 0 && charging -> "CHG $pct%"
+            pct >= 0 -> "$pct%"
+            else -> ""
+        }
+        val metaText = if (battStr.isNotEmpty()) "$dateText  \u00B7  $battStr" else dateText
+        val minuteShiftIdx = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        glSurfaceView?.setAodStatus(clockText, metaText, minuteShiftIdx)
     }
 
     private fun setModal(modal: LauncherModal) {
@@ -571,7 +663,7 @@ class MainActivity : ComponentActivity() {
 
     private fun syncSensorOwner() {
         val ctl = launcherSensorController ?: return
-        if (tiltEnabledState && engineModeState != Tiny3DRenderer.MODE_SANDBOX) {
+        if (tiltEnabledState && engineModeState == Tiny3DRenderer.MODE_LAUNCHER) {
             ctl.start()
         } else {
             ctl.stop()
@@ -731,7 +823,6 @@ class MainActivity : ComponentActivity() {
             showHomeLabelsState,
             tiltEnabledState,
             hapticsEnabledState,
-            poolSoundsEnabledState,
             iconSpecularState,
             isDefaultHomeState
         )
@@ -740,13 +831,14 @@ class MainActivity : ComponentActivity() {
     private fun handle3DSettingsAction(controlId: Int) {
         val sv = glSurfaceView ?: return
         when (controlId) {
-            LauncherWorld.SET_POOL -> {
-                sv.close3DSettings()
-                sv.setEngineMode(Tiny3DRenderer.MODE_POOL)
-            }
             LauncherWorld.SET_SANDBOX -> {
                 sv.close3DSettings()
                 sv.setEngineMode(Tiny3DRenderer.MODE_SANDBOX)
+            }
+            LauncherWorld.SET_AOD -> {
+                sv.close3DSettings()
+                pushAodClockAndBattery()
+                sv.setEngineMode(Tiny3DRenderer.MODE_AOD)
             }
             LauncherWorld.SET_WP_VITA -> {
                 wallpaperModeState = LauncherPrefs.WALLPAPER_VITA_WAVE
@@ -794,11 +886,6 @@ class MainActivity : ComponentActivity() {
                 hapticsEnabledState = !hapticsEnabledState
                 prefs.hapticsEnabled = hapticsEnabledState
                 sv.setHapticsEnabled(hapticsEnabledState)
-            }
-            LauncherWorld.SET_TOGGLE_POOL_SFX -> {
-                poolSoundsEnabledState = !poolSoundsEnabledState
-                prefs.poolSoundsEnabled = poolSoundsEnabledState
-                sv.setPoolSoundsEnabled(poolSoundsEnabledState)
             }
             LauncherWorld.SET_ICON_GLOSS -> {
                 val nextGloss = when {

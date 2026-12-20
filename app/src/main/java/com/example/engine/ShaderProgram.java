@@ -23,7 +23,6 @@ public final class ShaderProgram {
     public static final int SHADOW_QUAD_BATCH_MAX = 50;
     public static final int HERO_OCCLUDERS_MAX = 12;
     public static final int VITA_ORB_BATCH_MAX = 16;
-    public static final int GOOEY_PRIM_MAX = 12;
 
     // Shared precision preamble keeps VS/FS varying precision 100% identical on every GLES 2.0 GPU
     // while using full fp32 precision wherever supported (eliminating fp16 specular & gradient banding).
@@ -507,7 +506,7 @@ public final class ShaderProgram {
             "}\n";
 
     // =========================================================================
-    // 6. AUTHENTIC 2011 PS VITA HARDWARE VERTEX-LIT CANDY ORBS & BILLIARD BALLS
+    // 6. AUTHENTIC 2011 PS VITA HARDWARE VERTEX-LIT CANDY ORBS & PHYSICS ORBS
     //    (PowerVR SGX543MP4+ style: ALL lighting, gloss, Fresnel & env UV computed
     //     per-vertex -> ~75% less fragment ALU + iconic glossy 2011 PS Vita look!)
     // =========================================================================
@@ -534,7 +533,6 @@ public final class ShaderProgram {
             "varying mediump vec4 vSpecRefl;\n" +
             "varying mediump vec4 vEnvDim;\n" +
             "varying mediump vec2 vWallUv;\n" +
-            "varying mediump float vBallStyle;\n" +
             "vec3 qrot(vec4 q, vec3 v) {\n" +
             "  vec3 t = 2.0 * cross(q.xyz, v);\n" +
             "  return v + q.w * t + cross(q.xyz, t);\n" +
@@ -563,10 +561,9 @@ public final class ShaderProgram {
             "  vec3 envRefl = (R.y >= 0.0) ? mix(uEnvMid, uEnvTop, clamp(R.y * 1.25, 0.0, 1.0)) : mix(uEnvMid, uEnvBot, clamp(-R.y * 1.25, 0.0, 1.0));\n" +
             "  float hor = (R.y - 0.12) * 3.8;\n" +
             "  envRefl += uThemeGlow * (0.34 / (1.0 + hor * hor));\n" +
-            "  float focusBoost = (uUseQuatUv < 0.5) ? smoothstep(1.3, 1.9, accA.a) : 0.0;\n" +
+            "  float focusBoost = smoothstep(1.3, 1.9, accA.a);\n" +
             "  float dimMask = clamp(accA.a, 0.25, 1.0);\n" +
-            "  vBallStyle = (uUseQuatUv > 0.5) ? accA.a : 0.0;\n" +
-            "  float specAmt = (uUseQuatUv > 0.5) ? max(0.75, clamp(uIconSpecular, 0.0, 1.0)) : clamp(uIconSpecular, 0.0, 1.0);\n" +
+            "  float specAmt = (uUseQuatUv > 0.5) ? max(0.65, clamp(uIconSpecular, 0.0, 1.0)) : clamp(uIconSpecular, 0.0, 1.0);\n" +
             "  vec3 Lkey = normalize(vec3(-0.30 + uTilt.x * 0.22, 0.76 - uTilt.y * 0.16, 0.72));\n" +
             "  vec3 Hkey = normalize(Lkey + V);\n" +
             "  float diff = max(dot(N, Lkey), 0.0) * 0.24 + 0.78;\n" +
@@ -603,7 +600,6 @@ public final class ShaderProgram {
             "varying mediump vec4 vSpecRefl;\n" +
             "varying mediump vec4 vEnvDim;\n" +
             "varying mediump vec2 vWallUv;\n" +
-            "varying mediump float vBallStyle;\n" +
             "void main() {\n" +
             "  vec3 accent = vAccentDiff.rgb;\n" +
             "  vec3 baseCol = accent;\n" +
@@ -616,14 +612,8 @@ public final class ShaderProgram {
             "      float faceMask = smoothstep(0.03, 0.22, max(vLocalNormal.z, 0.0));\n" +
             "      baseCol = mix(accent, texCol, faceMask);\n" +
             "    } else {\n" +
-            // Authentic Aramith Pro-Cup 8-Ball Solid / Stripe / 8-Ball with crisp circular app medallions!
+            // Rolling 3D Physics Sandbox App Orbs: crisp circular app medallion on every face!
             "      vec3 ln = normalize(vLocalNormal);\n" +
-            "      vec3 bodyPaint = accent;\n" +
-            "      if (vBallStyle > 1.5 && vBallStyle < 2.5) {\n" +
-            // Stripe (balls 9-15): warm ivory poles + vivid colored Aramith equatorial band!
-            "        float stripeBand = 1.0 - smoothstep(0.50, 0.56, abs(ln.y));\n" +
-            "        bodyPaint = mix(vec3(0.95, 0.93, 0.87), accent, stripeBand);\n" +
-            "      }\n" +
             "      vec3 aln = abs(ln);\n" +
             "      vec2 faceP;\n" +
             "      if (aln.z >= aln.x && aln.z >= aln.y) {\n" +
@@ -634,21 +624,11 @@ public final class ShaderProgram {
             "        faceP = vec2(ln.x, ln.z * (ln.y >= 0.0 ? 1.0 : -1.0));\n" +
             "      }\n" +
             "      float fr = length(faceP);\n" +
-            "      float isEight = step(2.5, vBallStyle);\n" +
-            "      float medRad = mix(0.46, 0.44, isEight);\n" +
-            "      float medMask = 1.0 - smoothstep(medRad - 0.03, medRad + 0.03, fr);\n" +
-            "      float whiteRing = smoothstep(medRad - 0.02, medRad + 0.02, fr) * (1.0 - smoothstep(medRad + 0.06, medRad + 0.10, fr));\n" +
-            "      vec2 medUv = faceP * (0.46 / medRad) + vec2(0.5);\n" +
+            "      float medMask = 1.0 - smoothstep(0.45, 0.51, fr);\n" +
+            "      vec2 medUv = faceP * 0.95 + vec2(0.5);\n" +
             "      vec2 uv = vUvRect.xy + clamp(medUv, 0.015, 0.985) * vUvRect.zw;\n" +
-            "      vec3 texCol = texture2D(uAtlasTex, uv).rgb;\n" +
-            // Crisp Aramith white circle framing the icon (extra bold on obsidian 8-Ball!)
-            "      baseCol = mix(bodyPaint, texCol, medMask);\n" +
-            "      baseCol = mix(baseCol, vec3(0.96, 0.95, 0.90), whiteRing * mix(0.72, 0.96, isEight));\n" +
+            "      baseCol = mix(accent, texture2D(uAtlasTex, uv).rgb, medMask);\n" +
             "    }\n" +
-            "  } else if (uUseQuatUv > 0.5 && accent.r > 0.90 && accent.g > 0.90) {\n" +
-            "    vec3 ln = abs(normalize(vLocalNormal));\n" +
-            "    float dotMask = smoothstep(0.965, 0.985, max(ln.x, max(ln.y, ln.z)));\n" +
-            "    baseCol = mix(accent, vec3(0.84, 0.12, 0.14), dotMask);\n" +
             "  }\n" +
             "  vec3 envRefl = vEnvDim.rgb;\n" +
             "  if (uHasWallTex > 0.5) {\n" +
@@ -661,87 +641,7 @@ public final class ShaderProgram {
             "}\n";
 
     // =========================================================================
-    // 7. FP16 ANALYTICAL SDF GOOEY M3E CHROME (CATEGORY BAR, A-Z RAIL, ORBIT)
-    // =========================================================================
-    public static final String GOOEY_CHROME_VERTEX_SHADER =
-            "uniform vec4 uBoundsNdc;\n" +
-            "attribute vec2 aPos;\n" +
-            "varying mediump vec2 vScreenNorm;\n" +
-            "void main() {\n" +
-            "  vec2 ndc = vec2(mix(uBoundsNdc.x, uBoundsNdc.z, aPos.x), mix(uBoundsNdc.y, uBoundsNdc.w, aPos.y));\n" +
-            "  gl_Position = vec4(ndc, 0.0, 1.0);\n" +
-            "  vScreenNorm = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);\n" +
-            "}\n";
-
-    public static final String GOOEY_CHROME_FRAGMENT_SHADER =
-            "precision mediump float;\n" +
-            "uniform vec2 uAspectScale;\n" +
-            "uniform int uPrimCount;\n" +
-            "uniform vec4 uPrimBox[12];\n" +
-            "uniform vec4 uPrimParams[12];\n" +
-            "uniform vec4 uPrimCol[12];\n" +
-            "varying mediump vec2 vScreenNorm;\n" +
-            "void main() {\n" +
-            "  float sdTotal = 10.0;\n" +
-            "  vec3 colTotal = vec3(0.1, 0.3, 0.6);\n" +
-            "  float glossTotal = 0.5;\n" +
-            "  float alphaTotal = 0.0;\n" +
-            "  float bevelTotal = 0.5;\n" +
-            "  vec2 gradTotal = vec2(0.0, -1.0);\n" +
-            "  for (int i = 0; i < 12; i++) {\n" +
-            "    if (i >= uPrimCount) break;\n" +
-            "    vec4 box = uPrimBox[i];\n" +
-            "    vec4 prm = uPrimParams[i];\n" +
-            "    vec4 c = uPrimCol[i];\n" +
-            "    vec2 d = (vScreenNorm - box.xy) * uAspectScale;\n" +
-            "    vec2 b = box.zw * uAspectScale;\n" +
-            "    vec2 q = abs(d) - b;\n" +
-            "    vec2 mq = max(q, 0.0);\n" +
-            "    float sd = length(mq) + min(max(q.x, q.y), 0.0) - prm.x;\n" +
-            "    vec2 sgn = vec2(d.x < 0.0 ? -1.0 : 1.0, d.y < 0.0 ? -1.0 : 1.0);\n" +
-            "    vec2 g = (q.x > 0.0 || q.y > 0.0) ? (mq / max(length(mq), 0.0001)) * sgn : ((q.x > q.y) ? vec2(sgn.x, 0.0) : vec2(0.0, sgn.y));\n" +
-            "    float k = prm.y;\n" +
-            "    if (i == 0) {\n" +
-            "      sdTotal = sd;\n" +
-            "      colTotal = c.rgb;\n" +
-            "      glossTotal = prm.z;\n" +
-            "      alphaTotal = prm.w;\n" +
-            "      bevelTotal = c.a;\n" +
-            "      gradTotal = g;\n" +
-            "    } else if (k > 0.0005) {\n" +
-            "      float h = clamp(0.5 + 0.5 * (sd - sdTotal) / k, 0.0, 1.0);\n" +
-            "      sdTotal = mix(sd, sdTotal, h) - k * h * (1.0 - h);\n" +
-            "      colTotal = mix(c.rgb, colTotal, h);\n" +
-            "      glossTotal = mix(prm.z, glossTotal, h);\n" +
-            "      alphaTotal = mix(prm.w, alphaTotal, h);\n" +
-            "      bevelTotal = mix(c.a, bevelTotal, h);\n" +
-            "      gradTotal = normalize(mix(g, gradTotal, h) + vec2(0.0001));\n" +
-            "    } else if (sd < sdTotal) {\n" +
-            "      sdTotal = sd;\n" +
-            "      colTotal = c.rgb;\n" +
-            "      glossTotal = prm.z;\n" +
-            "      alphaTotal = prm.w;\n" +
-            "      bevelTotal = c.a;\n" +
-            "      gradTotal = g;\n" +
-            "    }\n" +
-            "  }\n" +
-            "  if (sdTotal > 0.045) discard;\n" +
-            "  float aa = 1.0 - smoothstep(-0.0022, 0.0022, sdTotal);\n" +
-            "  float shadow = exp(-max(sdTotal, 0.0) * 90.0) * 0.34 * alphaTotal;\n" +
-            "  float depth = clamp(-sdTotal / 0.022, 0.0, 1.0);\n" +
-            "  float edgeSlope = 1.0 - smoothstep(0.0, 1.0, depth);\n" +
-            "  vec3 N = normalize(vec3(gradTotal.x * edgeSlope * 0.85, -gradTotal.y * edgeSlope * 0.85, 0.45 + depth * 0.75));\n" +
-            "  float topRim = smoothstep(0.15, 0.82, N.y) * edgeSlope * (0.55 + 0.45 * glossTotal);\n" +
-            "  float botBounce = smoothstep(0.15, 0.82, -N.y) * edgeSlope * 0.32;\n" +
-            "  float sheen = smoothstep(0.45, 0.96, N.z + N.y * 0.42) * glossTotal * 0.24;\n" +
-            "  vec3 bodyCol = colTotal * (0.86 + 0.18 * N.y) + vec3(0.88, 0.97, 1.0) * (topRim * 0.58 + sheen) + colTotal * botBounce * (0.4 + 0.5 * bevelTotal);\n" +
-            "  float outAlpha = mix(shadow, alphaTotal, aa);\n" +
-            "  vec3 outCol = mix(vec3(0.02, 0.07, 0.20), clamp(bodyCol, 0.0, 1.0), aa);\n" +
-            "  gl_FragColor = vec4(outCol, outAlpha);\n" +
-            "}\n";
-
-    // =========================================================================
-    // 8. 0-FRAME-LOCKED GL LABEL & GLYPH ATLAS QUAD BATCH SHADER
+    // 7. 0-FRAME-LOCKED GL LABEL & GLYPH ATLAS QUAD BATCH SHADER
     // =========================================================================
     public static final String GL_QUAD_VERTEX_SHADER =
             "attribute vec2 aPos;\n" +
@@ -768,78 +668,7 @@ public final class ShaderProgram {
             "}\n";
 
     // =========================================================================
-    // 9. 2011 PS VITA VERTEX-LIT POOL TABLE (HUSTLE KINGS STYLE — ZERO PIXEL POW/NORM!)
-    // =========================================================================
-    public static final String POOL_TABLE_VERTEX_SHADER =
-            "uniform mat4 uVpMatrix;\n" +
-            "uniform mat4 uModelMatrix;\n" +
-            "uniform vec3 uCameraPos;\n" +
-            "uniform vec2 uPlayHalf;\n" +
-            "attribute vec3 aPos;\n" +
-            "attribute vec3 aNormal;\n" +
-            "attribute vec4 aColor;\n" +
-            "varying mediump vec3 vLitColor;\n" +
-            "varying mediump vec3 vPlayAndFelt;\n" +
-            "void main() {\n" +
-            "  vec4 wp = uModelMatrix * vec4(aPos, 1.0);\n" +
-            "  gl_Position = uVpMatrix * wp;\n" +
-            "  vec3 N = normalize((uModelMatrix * vec4(aNormal, 0.0)).xyz);\n" +
-            "  vec3 V = normalize(uCameraPos - wp.xyz);\n" +
-            "  vec3 L = normalize(vec3(-0.18, 0.22, 0.96));\n" +
-            "  vec3 H = normalize(L + V);\n" +
-            "  float ndl = max(dot(N, L), 0.0);\n" +
-            "  float nh = max(dot(N, H), 0.0);\n" +
-            "  float nh2 = nh * nh;\n" +
-            "  float nh4 = nh2 * nh2;\n" +
-            "  float nh16 = (nh4 * nh4) * (nh4 * nh4);\n" +
-            "  vec3 base = aColor.rgb;\n" +
-            "  float matTag = aColor.a;\n" +
-            "  vec2 pn = wp.xy / max(uPlayHalf, vec2(0.2));\n" +
-            "  float lampPool = 1.0 / (1.0 + pn.x * pn.x * 1.10 + pn.y * pn.y * 0.50);\n" +
-            "  float spec = 0.0;\n" +
-            "  float isFelt = 0.0;\n" +
-            "  if (matTag < 0.20) {\n" +
-            "    isFelt = 1.0;\n" +
-            "    spec = nh4 * nh4 * 0.06 * lampPool;\n" +
-            "  } else if (matTag < 0.55) {\n" +
-            "    float g = 0.5 + 0.5 * sin(wp.y * 20.0 + wp.x * 9.0);\n" +
-            "    base = base * (0.80 + 0.24 * g) * (0.86 + 0.24 * lampPool);\n" +
-            "    spec = nh16 * 0.52;\n" +
-            "  } else if (matTag < 0.85) {\n" +
-            "    float invV = 1.0 - clamp(dot(N, V), 0.0, 1.0);\n" +
-            "    base = base * (0.84 + 0.34 * ndl + 0.24 * invV * invV);\n" +
-            "    spec = nh16 * nh4 * 0.86;\n" +
-            "  } else {\n" +
-            "    spec = nh16 * 0.38;\n" +
-            "  }\n" +
-            "  vec3 lit = base * (0.38 + 0.70 * ndl) + vec3(1.0, 0.97, 0.90) * spec;\n" +
-            "  vLitColor = clamp(lit, 0.0, 1.0);\n" +
-            "  vPlayAndFelt = vec3(pn, isFelt);\n" +
-            "}\n";
-
-    public static final String POOL_TABLE_FRAGMENT_SHADER =
-            "precision mediump float;\n" +
-            "varying mediump vec3 vLitColor;\n" +
-            "varying mediump vec3 vPlayAndFelt;\n" +
-            "void main() {\n" +
-            "  vec3 col = vLitColor;\n" +
-            "  if (vPlayAndFelt.z > 0.5) {\n" +
-            "    vec2 pn = vPlayAndFelt.xy;\n" +
-            // Twin overhead tournament pool-hall lamp pools + crisp Simonis 860 worsted cloth grain + cushion overhang AO!
-            "    float dL1 = pn.x * pn.x * 1.15 + (pn.y - 0.36) * (pn.y - 0.36) * 0.95;\n" +
-            "    float dL2 = pn.x * pn.x * 1.15 + (pn.y + 0.36) * (pn.y + 0.36) * 0.95;\n" +
-            "    float lamp = 0.60 / (1.0 + dL1 * 1.35) + 0.60 / (1.0 + dL2 * 1.35);\n" +
-            "    float weave = 1.0 + sin(pn.x * 185.0) * sin(pn.y * 320.0) * 0.016;\n" +
-            "    float edgeX = 1.0 - smoothstep(0.80, 1.00, abs(pn.x));\n" +
-            "    float edgeY = 1.0 - smoothstep(0.84, 1.00, abs(pn.y));\n" +
-            "    float noseShadow = 1.0 - smoothstep(0.92, 1.00, max(abs(pn.x), abs(pn.y))) * 0.38;\n" +
-            "    col *= (0.58 + 0.42 * edgeX * edgeY) * noseShadow * (0.76 + 0.44 * lamp) * weave;\n" +
-            "  }\n" +
-            "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);\n" +
-            "}\n";
-
-    // =========================================================================
-    // 10. 2011 PS VITA VERTEX-LIT 3D CHROME (GOURAUD ACRYLIC KEYS & GLASS TUBE!)
+    // 8. 2011 PS VITA VERTEX-LIT 3D CHROME (GOURAUD ACRYLIC KEYS & GLASS TUBE!)
     //     Fragment shader is literally 1 line for UI pills & glass tube!
     // =========================================================================
     public static final String VITA_3D_CHROME_VERTEX_SHADER =

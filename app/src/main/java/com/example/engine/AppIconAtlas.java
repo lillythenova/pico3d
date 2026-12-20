@@ -50,6 +50,7 @@ public final class AppIconAtlas {
     private final String[] slotKeys = new String[MAX_TILES];
     private final int[] dominantColors = new int[MAX_TILES];
     private final boolean[] slotRasterized = new boolean[MAX_TILES];
+    private final boolean[] slotUploaded = new boolean[MAX_TILES];
     private int nextSlotCursor = 0;
 
     private final ConcurrentLinkedQueue<PendingUpload> highPriorityQueue = new ConcurrentLinkedQueue<>();
@@ -65,6 +66,7 @@ public final class AppIconAtlas {
     private int textureId = 0;
     private boolean glInitialized = false;
     private boolean mipmapsDirty = false;
+    private boolean mipmapsReady = false;
 
     public AppIconAtlas() {
         for (int i = 0; i < MAX_TILES; i++) {
@@ -104,12 +106,17 @@ public final class AppIconAtlas {
         }
         slotKeys[slot] = key;
         slotRasterized[slot] = false;
+        slotUploaded[slot] = false;
         keyToSlot.put(key, slot);
         return slot;
     }
 
     public synchronized boolean isSlotRasterized(int slot) {
         return slot >= 0 && slot < MAX_TILES && slotRasterized[slot];
+    }
+
+    public boolean isSlotUploaded(int slot) {
+        return slot >= 0 && slot < MAX_TILES && slotUploaded[slot];
     }
 
     public int getDominantColorArgb(int slot) {
@@ -144,25 +151,23 @@ public final class AppIconAtlas {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId);
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR);
+        // Start with GL_LINEAR until first mipmap chain builds -> avoids 16MB blank CPU buffer fill on Frame 1!
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
 
-        // Allocate clean Vita-sapphire blank atlas on GPU immediately (zero stalls on Frame 1)
-        ByteBuffer empty = ByteBuffer.allocateDirect(ATLAS_SIZE * ATLAS_SIZE * 4).order(ByteOrder.nativeOrder());
-        for (int i = 0; i < ATLAS_SIZE * ATLAS_SIZE; i++) {
-            empty.put((byte) 28).put((byte) 72).put((byte) 168).put((byte) 255);
-        }
-        empty.position(0);
         GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
         GLES20.glTexImage2D(
                 GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA,
                 ATLAS_SIZE, ATLAS_SIZE, 0,
-                GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, empty
+                GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null
         );
-        GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+        for (int i = 0; i < MAX_TILES; i++) {
+            slotUploaded[i] = false;
+        }
         glInitialized = true;
         mipmapsDirty = false;
+        mipmapsReady = false;
     }
 
     /**
@@ -191,12 +196,17 @@ public final class AppIconAtlas {
                     px, py, TILE_SIZE, TILE_SIZE,
                     GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, item.rgba
             );
+            slotUploaded[item.slot] = true;
             uploaded++;
             mipmapsDirty = true;
         }
 
         if (mipmapsDirty && highPriorityQueue.isEmpty() && normalPriorityQueue.isEmpty()) {
             GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
+            if (!mipmapsReady) {
+                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR);
+                mipmapsReady = true;
+            }
             mipmapsDirty = false;
         }
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
@@ -227,6 +237,7 @@ public final class AppIconAtlas {
     public synchronized void markAllForReupload() {
         for (int i = 0; i < MAX_TILES; i++) {
             slotRasterized[i] = false;
+            slotUploaded[i] = false;
         }
     }
 

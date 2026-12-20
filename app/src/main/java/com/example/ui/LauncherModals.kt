@@ -402,7 +402,6 @@ fun LauncherSettingsSheet(
     showHomeLabels: Boolean,
     tiltEnabled: Boolean,
     hapticsEnabled: Boolean,
-    poolSoundsEnabled: Boolean,
     onSetDefaultHome: () -> Unit,
     onSelectWallpaperMode: (Int) -> Unit,
     onPickCustomPhoto: () -> Unit,
@@ -411,9 +410,8 @@ fun LauncherSettingsSheet(
     onToggleShowLabels: (Boolean) -> Unit,
     onToggleTilt: (Boolean) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
-    onTogglePoolSounds: (Boolean) -> Unit,
-    onOpenPoolMode: () -> Unit,
     onOpenPhysicsChamber: () -> Unit,
+    onOpenAodMode: () -> Unit,
     onDismiss: () -> Unit
 ) {
     Box(
@@ -479,38 +477,11 @@ fun LauncherSettingsSheet(
                 }
             }
 
-            // Quick-launch 3D experiences (Pool Table + preserved Physics Chamber)
+            // Quick-launch 3D experiences (Primary 3D Physics Sandbox + OLED AOD Mode Area)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xFF126B56))
-                        .border(1.dp, VitaCyan.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
-                        .clickable { onOpenPoolMode() }
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = PicoIcons.SportsEsports,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "3D Pool Table",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -532,6 +503,33 @@ fun LauncherSettingsSheet(
                         )
                         Text(
                             text = "3D Physics Box",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFF0A142B))
+                        .border(1.dp, VitaCyan.copy(alpha = 0.5f), RoundedCornerShape(22.dp))
+                        .clickable { onOpenAodMode() }
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = PicoIcons.Star,
+                            contentDescription = null,
+                            tint = VitaCyan,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "AOD Mode",
                             color = Color.White,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold
@@ -605,7 +603,6 @@ fun LauncherSettingsSheet(
             SettingsToggleRow("Home Orb Labels", showHomeLabels, onToggleShowLabels)
             SettingsToggleRow("Tilt & Inertia Sway", tiltEnabled, onToggleTilt)
             SettingsToggleRow("HD Tactile Haptics", hapticsEnabled, onToggleHaptics)
-            SettingsToggleRow("3D Pool Sound Effects", poolSoundsEnabled, onTogglePoolSounds)
         }
     }
 }

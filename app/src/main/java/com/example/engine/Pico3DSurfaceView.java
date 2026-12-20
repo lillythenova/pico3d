@@ -18,12 +18,12 @@ import android.view.SurfaceHolder;
 
 /**
  * Lightweight, native-resolution OpenGL ES 2.0 GLSurfaceView for Vita3D Launcher,
- * 3D PS Vita Pool Table, and the preserved 3D Physics Chamber sandbox.
+ * OLED Always-On Display (AOD) Mode Area, and the primary 3D Physics Sandbox.
  *
- * Uses zero-MSAA opaque RGB888 + 16-bit depth for direct HWC scanout and 3-tier LTPO pacing:
- * - 30 Hz idle (Launcher settled + 15 Hz batched sensors)
- * - 60 Hz active UI/springs/aiming
- * - 120 Hz active Pool shots & Sandbox benchmark
+ * Uses zero-MSAA RGBA8888 + 16-bit depth for direct HWC scanout and ultra-cool pacing:
+ * - 0 FPS LTPO 1Hz sleep (AOD mode & static wallpapers)
+ * - 60 Hz active UI/springs/physics
+ * - 120 Hz active Sandbox benchmark
  */
 public final class Pico3DSurfaceView extends GLSurfaceView {
 
@@ -48,9 +48,7 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
 
     private final PhysicsWorld world;
     private final LauncherWorld launcherWorld;
-    private final PoolPhysics3D poolPhysics;
     private final AppIconAtlas iconAtlas;
-    private final PoolSoundEngine poolSoundEngine;
     private final TactileHapticsEngine haptics;
     private final LauncherGestureController gestureController;
     private final Tiny3DRenderer renderer;
@@ -60,7 +58,7 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     // Zero-hitch pacing: keep stable 60Hz vote in Launcher so RENDERMODE_WHEN_DIRTY lets Android LTPO drop to 1Hz seamlessly!
     private static final float FPS_ACTIVE = 60.0f;
     private static final float FPS_BENCHMARK = 120.0f;
-    private static final int VITA_MAX_SHORT_EDGE_PX = 900;
+    private static final int VITA_MAX_SHORT_EDGE_PX = 800;
     private static final long IDLE_WAVE_ACTIVE_NS = 64_000_000L;  // ~15 FPS calm PS Vita wave
     private static final long IDLE_WAVE_DEEP_NS = 96_000_000L;    // ~10 FPS ultra-cool ambient wave after 8s idle
 
@@ -112,14 +110,11 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
 
         this.world = new PhysicsWorld();
         this.launcherWorld = new LauncherWorld();
-        this.poolPhysics = new PoolPhysics3D();
         this.iconAtlas = new AppIconAtlas();
-        this.poolSoundEngine = new PoolSoundEngine();
         this.haptics = new TactileHapticsEngine(context);
 
         this.gestureController = new LauncherGestureController(
                 launcherWorld,
-                poolPhysics,
                 new LauncherGestureController.Listener() {
                     @Override
                     public void onOrbTap(int appIdx) {
@@ -175,18 +170,18 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
                     }
 
                     @Override
-                    public void onEnterPool() {
-                        renderer.setEngineMode(Tiny3DRenderer.MODE_POOL);
+                    public void onEnterSandbox() {
+                        renderer.setEngineMode(Tiny3DRenderer.MODE_SANDBOX);
                         mainHandler.post(() -> {
                             wakeEngine(false);
                             if (launcherCallback != null) {
-                                launcherCallback.onModeChanged(Tiny3DRenderer.MODE_POOL);
+                                launcherCallback.onModeChanged(Tiny3DRenderer.MODE_SANDBOX);
                             }
                         });
                     }
 
                     @Override
-                    public void onExitPool() {
+                    public void onExitSandbox() {
                         renderer.setEngineMode(Tiny3DRenderer.MODE_LAUNCHER);
                         mainHandler.post(() -> {
                             wakeEngine(false);
@@ -197,14 +192,25 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
                     }
 
                     @Override
-                    public void onCueStrike(float power01) {
-                        mainHandler.post(() -> wakeEngine(true));
+                    public void onEnterAod() {
+                        renderer.setEngineMode(Tiny3DRenderer.MODE_AOD);
+                        mainHandler.post(() -> {
+                            renderSingleFrame();
+                            if (launcherCallback != null) {
+                                launcherCallback.onModeChanged(Tiny3DRenderer.MODE_AOD);
+                            }
+                        });
                     }
 
                     @Override
-                    public void onPoolRerack() {
-                        renderer.rackPoolFromCurrentPage();
-                        mainHandler.post(() -> wakeEngine(false));
+                    public void onExitAod() {
+                        renderer.setEngineMode(Tiny3DRenderer.MODE_LAUNCHER);
+                        mainHandler.post(() -> {
+                            wakeEngine(false);
+                            if (launcherCallback != null) {
+                                launcherCallback.onModeChanged(Tiny3DRenderer.MODE_LAUNCHER);
+                            }
+                        });
                     }
 
                     @Override
@@ -218,10 +224,8 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
                 context,
                 world,
                 launcherWorld,
-                poolPhysics,
                 iconAtlas,
                 gestureController,
-                poolSoundEngine,
                 haptics,
                 new Tiny3DRenderer.FrameListener() {
                     @Override
@@ -390,9 +394,23 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
 
     public void setEngineMode(int mode) {
         queueEvent(() -> renderer.setEngineMode(mode));
-        wakeEngine(false);
+        if (mode == Tiny3DRenderer.MODE_AOD) {
+            stopIdleWaveLoop();
+            continuousActive = false;
+            setRenderMode(RENDERMODE_WHEN_DIRTY);
+            if (isResumed) requestRender();
+        } else {
+            wakeEngine(false);
+        }
         if (launcherCallback != null) {
             launcherCallback.onModeChanged(mode);
+        }
+    }
+
+    public void setAodStatus(String clockText, String metaText, int minuteShiftIdx) {
+        renderer.setAodStatus(clockText, metaText, minuteShiftIdx);
+        if (isResumed && renderer.getEngineMode() == Tiny3DRenderer.MODE_AOD) {
+            requestRender();
         }
     }
 
@@ -439,14 +457,13 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
             boolean showHomeLabels,
             boolean tiltEnabled,
             boolean hapticsEnabled,
-            boolean poolSoundsEnabled,
             float iconSpecular,
             boolean isDefaultHome
     ) {
         launcherWorld.settingsWallpaperMode = wallpaperMode;
         renderer.vitaLauncherRenderer.syncSettingsVisuals(
                 wallpaperMode, waveThemeLock, customWaveColorArgb, showSparkles, showHomeLabels,
-                tiltEnabled, hapticsEnabled, poolSoundsEnabled, iconSpecular, isDefaultHome
+                tiltEnabled, hapticsEnabled, iconSpecular, isDefaultHome
         );
         if (isResumed) requestRender();
     }
@@ -517,10 +534,10 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         wakeEngine(false);
     }
 
-    /** Returns true if an internal engine state (3D Settings, Orbit, Scrubber, Tube Filter, Pool, or Sandbox) was dismissed. */
+    /** Returns true if an internal engine state (3D Settings, Orbit, Scrubber, Tube Filter, AOD, or Sandbox) was dismissed. */
     public boolean handleBackPressed() {
         int mode = renderer.getEngineMode();
-        if (mode == Tiny3DRenderer.MODE_POOL || mode == Tiny3DRenderer.MODE_SANDBOX) {
+        if (mode == Tiny3DRenderer.MODE_AOD || mode == Tiny3DRenderer.MODE_SANDBOX) {
             setEngineMode(Tiny3DRenderer.MODE_LAUNCHER);
             return true;
         }
@@ -572,19 +589,14 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         renderSingleFrame();
     }
 
-    public void setPoolSoundsEnabled(boolean enabled) {
-        poolSoundEngine.setEnabled(enabled);
-    }
-
-    public void rerackPool() {
-        queueEvent(renderer::rackPoolFromCurrentPage);
-        wakeEngine(false);
-    }
-
     public void resumeEngine() {
         isResumed = true;
         onResume();
-        wakeEngine();
+        if (renderer.getEngineMode() == Tiny3DRenderer.MODE_AOD) {
+            requestRender();
+        } else {
+            wakeEngine();
+        }
     }
 
     public void pauseEngine() {
@@ -601,7 +613,6 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         super.onDetachedFromWindow();
         stopIdleWaveLoop();
         haptics.release();
-        poolSoundEngine.release();
     }
 
     public void setHapticsEnabled(boolean enabled) {
@@ -660,9 +671,11 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     // --- Thread-safe engine controls ---
 
     public void setGravityVector(float gx, float gy, float gz, boolean virtualTilt, int sensorHz) {
+        int mode = renderer.getEngineMode();
+        if (mode == Tiny3DRenderer.MODE_AOD) return;
         renderer.postGravityLockFree(gx, gy, gz, virtualTilt, sensorHz);
         if (!isResumed) return;
-        if (renderer.getEngineMode() == Tiny3DRenderer.MODE_SANDBOX) {
+        if (mode == Tiny3DRenderer.MODE_SANDBOX) {
             if (!continuousActive) wakeEngine();
         } else {
             // Wake smoothly on playful phone tilt (>0.10g) so 3D orbs immediately wobble & dance in your hand!
@@ -676,9 +689,11 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
     }
 
     public void setInertialAccel(float ax, float ay, float az) {
+        int mode = renderer.getEngineMode();
+        if (mode == Tiny3DRenderer.MODE_AOD) return;
         renderer.postInertialAccelLockFree(ax, ay, az);
         if (!isResumed) return;
-        if (renderer.getEngineMode() == Tiny3DRenderer.MODE_SANDBOX) {
+        if (mode == Tiny3DRenderer.MODE_SANDBOX) {
             if (!continuousActive) wakeEngine();
         } else if ((Math.abs(ax) + Math.abs(ay)) > 1.5f && !continuousActive) {
             wakeEngine(false);
@@ -806,6 +821,14 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         final int mode = renderer.getEngineMode();
 
         if (mode == Tiny3DRenderer.MODE_SANDBOX) {
+            // Support pinch-out in Physics Sandbox to smoothly return to Home Launcher!
+            scaleDetector.onTouchEvent(event);
+            if (isPinchingUi || event.getPointerCount() > 1) {
+                if (event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) {
+                    queueEvent(renderer::handleTouchUp);
+                }
+                return true;
+            }
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     wakeEngine();
@@ -828,12 +851,14 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
             }
         }
 
-        // MODE_LAUNCHER & MODE_POOL: multi-touch pinch + unified LauncherGestureController
-        scaleDetector.onTouchEvent(event);
+        // MODE_LAUNCHER & MODE_AOD: multi-touch pinch + unified LauncherGestureController
+        if (mode != Tiny3DRenderer.MODE_AOD) {
+            scaleDetector.onTouchEvent(event);
+        }
         final long nowMs = SystemClock.uptimeMillis();
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                wakeEngine(false);
+                if (mode != Tiny3DRenderer.MODE_AOD) wakeEngine(false);
                 queueEvent(() -> gestureController.onDown(normX, normY, nowMs));
                 return true;
             case MotionEvent.ACTION_POINTER_DOWN:

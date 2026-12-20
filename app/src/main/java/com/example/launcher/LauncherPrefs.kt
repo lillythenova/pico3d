@@ -114,10 +114,6 @@ class LauncherPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_HAPTICS_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_HAPTICS_ENABLED, value).apply()
 
-    var poolSoundsEnabled: Boolean
-        get() = prefs.getBoolean(KEY_POOL_SOUNDS_ENABLED, true)
-        set(value) = prefs.edit().putBoolean(KEY_POOL_SOUNDS_ENABLED, value).apply()
-
     /** 0.0 = Matte, 0.35 = Soft, 0.65 = PS Vita Gloss (default), 1.0 = High Crystal Gloss. */
     var iconSpecular: Float
         get() = prefs.getFloat(KEY_ICON_SPECULAR, 0.65f).coerceIn(0f, 1f)
@@ -136,7 +132,6 @@ class LauncherPrefs(context: Context) {
         private const val KEY_SHOW_LABELS = "show_home_labels"
         private const val KEY_TILT_ENABLED = "tilt_enabled"
         private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
-        private const val KEY_POOL_SOUNDS_ENABLED = "pool_sounds_enabled"
         private const val KEY_ICON_SPECULAR = "icon_specular"
 
         const val WAVE_THEME_CUSTOM = -2

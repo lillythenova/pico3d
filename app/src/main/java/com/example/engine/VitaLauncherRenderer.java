@@ -14,18 +14,18 @@ import java.util.Random;
 
 /**
  * 100% Pure-3D OpenGL ES 2.0 Launcher Renderer for PlayStation Vita × Material 3 Expressive:
- * - Zero full-screen SDF overdraw on Home/Orbit/Settings (butter-smooth 120 FPS on Pixel 9 Pro!)
- * - Real 3D beveled capsules (Category Bar, ▶ START, 3D Settings Deck, 3D Pool HUD)
+ * - Zero full-screen SDF overdraw on Home/Orbit/Settings (butter-smooth & lightweight on Pixel 9 Pro!)
+ * - Real 3D beveled capsules (Category Bar, 3D Settings Deck, OLED AOD ambient ring)
  * - Real 3D crystal glass cylinder tube on right edge with a rolling 3D marble inside (A-Z in-grid filter)
- * - Real 3D LiveArea Orbit with tilted glowing 3D orbital rings + 4 embossed 3D jewel sub-orbs
- * - Floating 3D drop shadows & perspective-projected 3D-locked labels via GlLabelAtlas
+ * - Real 3D LiveArea Orbit with translucent sapphire crystal bubble + 4 embossed 3D jewel sub-orbs
+ * - GPU-resident VBO/IBO quad batching & perspective-projected 3D-locked labels via GlLabelAtlas
  */
 public final class VitaLauncherRenderer {
 
     private static final int SPARKLE_COUNT = 24;
     private static final int MAX_QUADS = 256;
     private static final int QUAD_FLOATS_PER_VERT = 8; // ndcX, ndcY, u, v, r, g, b, a
-    private static final int MAX_RENDER_ORBS = 32; // Holds up to 2 full pages during seamless scroll + Orbit + Settings orb!
+    private static final int MAX_RENDER_ORBS = 32; // Holds up to 2 full pages during seamless scroll + Orbit!
 
     // Six Play-Store category Vita sapphire hues (Home, Games, Social, Media, Tools, Misc)
     private static final float[] CAT_R = new float[]{0.08f, 0.08f, 0.14f, 0.28f, 0.10f, 0.16f};
@@ -33,11 +33,11 @@ public final class VitaLauncherRenderer {
     private static final float[] CAT_B = new float[]{0.64f, 0.28f, 0.58f, 0.56f, 0.56f, 0.34f};
 
     private static final String[] SETTINGS_LABELS = new String[]{
-            "Pool Table", "Physics Box",
+            "Physics Box", "AOD Mode",
             "Vita Wave", "Phone Wall", "Photo",
             "Auto Wave", "Wave Color",
             "Sparkles", "Labels", "Tilt",
-            "Haptics", "Pool SFX", "Gloss 65%",
+            "Haptics", "Gloss 65%",
             "Set Home", "Home Apps",
             ""
     };
@@ -65,8 +65,9 @@ public final class VitaLauncherRenderer {
             0.08f, 0.16f, 0.42f
     };
 
-    // Batched 2D/3D-projected GL Quad locations & zero-GC client buffers
+    // Batched 2D/3D-projected GL Quad locations & persistent GPU VBO + static IBO (zero per-frame client staging!)
     private int uQuadTex, aQuadPos, aQuadUv, aQuadCol;
+    private int quadVbo = 0, quadIbo = 0;
     private final FloatBuffer quadVertBuf;
     private final ShortBuffer quadIdxBuf;
     private final float[] quadVerts = new float[MAX_QUADS * 4 * QUAD_FLOATS_PER_VERT];
@@ -108,7 +109,6 @@ public final class VitaLauncherRenderer {
     private volatile boolean showSparkles = true;
     private volatile boolean tiltEnabled = true;
     private volatile boolean hapticsEnabled = true;
-    private volatile boolean poolSoundsEnabled = true;
     private volatile float iconSpecular = 0.65f;
     private volatile boolean isDefaultHome = false;
 
@@ -167,7 +167,6 @@ public final class VitaLauncherRenderer {
             boolean showHomeLabels,
             boolean tiltEnabled,
             boolean hapticsEnabled,
-            boolean poolSoundsEnabled,
             float iconSpecular,
             boolean isDefaultHome
     ) {
@@ -178,7 +177,6 @@ public final class VitaLauncherRenderer {
         this.showHomeLabels = showHomeLabels;
         this.tiltEnabled = tiltEnabled;
         this.hapticsEnabled = hapticsEnabled;
-        this.poolSoundsEnabled = poolSoundsEnabled;
         this.iconSpecular = Math.max(0f, Math.min(1f, iconSpecular));
         this.isDefaultHome = isDefaultHome;
     }
@@ -193,10 +191,13 @@ public final class VitaLauncherRenderer {
         this.iconAtlas = iconAtlas;
         this.labelAtlas = labelAtlas;
 
-        sparkleShader = ShaderProgram.compile(
-                ShaderProgram.VITA_SPARKLE_VERTEX_SHADER,
-                ShaderProgram.VITA_SPARKLE_FRAGMENT_SHADER
-        );
+        // Lazy-compile sparkles only when Vita Wave sparkles are actually drawn
+        sparkleShader = null;
+        sparkleVbo = 0;
+        sparkleIbo = 0;
+        quadVbo = 0;
+        quadIbo = 0;
+
         orbShader = ShaderProgram.compile(
                 ShaderProgram.VITA_ORB_VERTEX_SHADER,
                 ShaderProgram.VITA_ORB_FRAGMENT_SHADER
@@ -206,13 +207,6 @@ public final class VitaLauncherRenderer {
                 ShaderProgram.GL_QUAD_FRAGMENT_SHADER
         );
         chromeMesh.onSurfaceCreated();
-
-        uSpTime = sparkleShader.getUniform("uTime");
-        uSpParallax = sparkleShader.getUniform("uParallaxX");
-        uSpAspect = sparkleShader.getUniform("uAspect");
-        uSpCol = sparkleShader.getUniform("uSparkleCol");
-        aSpCorner = sparkleShader.getAttrib("aCorner");
-        aSpSeed = sparkleShader.getAttrib("aSeed");
 
         uOrbVp = orbShader.getUniform("uVpMatrix");
         uOrbCam = orbShader.getUniform("uCameraPos");
@@ -239,7 +233,7 @@ public final class VitaLauncherRenderer {
         aQuadUv = quadShader.getAttrib("aUv");
         aQuadCol = quadShader.getAttrib("aColor");
 
-        buildSparkleVbo();
+        buildQuadBuffers();
         customWallpaperTexId = 0;
         customWallpaperBytes = 0;
 
@@ -248,6 +242,45 @@ public final class VitaLauncherRenderer {
         GLES20.glUniform1i(uOrbWallTex, 1);
         quadShader.use();
         GLES20.glUniform1i(uQuadTex, 0);
+    }
+
+    private void ensureSparkleResources() {
+        if (sparkleShader != null && sparkleVbo != 0) return;
+        sparkleShader = ShaderProgram.compile(
+                ShaderProgram.VITA_SPARKLE_VERTEX_SHADER,
+                ShaderProgram.VITA_SPARKLE_FRAGMENT_SHADER
+        );
+        uSpTime = sparkleShader.getUniform("uTime");
+        uSpParallax = sparkleShader.getUniform("uParallaxX");
+        uSpAspect = sparkleShader.getUniform("uAspect");
+        uSpCol = sparkleShader.getUniform("uSparkleCol");
+        aSpCorner = sparkleShader.getAttrib("aCorner");
+        aSpSeed = sparkleShader.getAttrib("aSeed");
+        buildSparkleVbo();
+    }
+
+    private void buildQuadBuffers() {
+        int[] bufs = new int[2];
+        GLES20.glGenBuffers(2, bufs, 0);
+        quadVbo = bufs[0];
+        quadIbo = bufs[1];
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, quadVbo);
+        GLES20.glBufferData(
+                GLES20.GL_ARRAY_BUFFER,
+                MAX_QUADS * 4 * QUAD_FLOATS_PER_VERT * 4,
+                null,
+                GLES20.GL_DYNAMIC_DRAW
+        );
+        quadIdxBuf.position(0);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, quadIbo);
+        GLES20.glBufferData(
+                GLES20.GL_ELEMENT_ARRAY_BUFFER,
+                MAX_QUADS * 6 * 2,
+                quadIdxBuf,
+                GLES20.GL_STATIC_DRAW
+        );
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
     }
 
     public void onSurfaceChanged(int w, int h, float[] vp, float camZ, float halfWAtZ0, float halfHAtZ0) {
@@ -267,17 +300,10 @@ public final class VitaLauncherRenderer {
         cameraZ = eyeZ;
     }
 
-    /** Converts normalized screen coords + radius into exact 3D world space (used for seamless Home->Pool orb flight!). */
-    public void projectNormOrbToWorld(float normX, float normY, float z, float normR, float[] out4) {
-        normToWorld(normX, normY, z, worldTmp);
-        out4[0] = worldTmp[0];
-        out4[1] = worldTmp[1];
-        out4[2] = z;
-        out4[3] = normRadiusToWorld(normR, z);
-    }
-
     public int getGpuBytes() {
-        return SPARKLE_COUNT * 4 * 6 * 4 + SPARKLE_COUNT * 6 * 2 + chromeMesh.getGpuBytes() + customWallpaperBytes;
+        int sparkleBytes = (sparkleVbo != 0) ? (SPARKLE_COUNT * 4 * 6 * 4 + SPARKLE_COUNT * 6 * 2) : 0;
+        int quadBytes = (quadVbo != 0) ? (MAX_QUADS * 4 * QUAD_FLOATS_PER_VERT * 4 + MAX_QUADS * 6 * 2) : 0;
+        return sparkleBytes + quadBytes + chromeMesh.getGpuBytes() + customWallpaperBytes;
     }
 
     public boolean hasCustomWallpaper() {
@@ -317,6 +343,7 @@ public final class VitaLauncherRenderer {
     }
 
     public void drawSparkles(float waveTimeSec, float parallaxX, float[] curTheme) {
+        ensureSparkleResources();
         GLES20.glEnable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(false);
         GLES20.glDisable(GLES20.GL_CULL_FACE);
@@ -782,10 +809,10 @@ public final class VitaLauncherRenderer {
             float r, g, b;
             if (id == LauncherWorld.SET_CLOSE) {
                 r = 0.14f; g = 0.24f; b = 0.44f;
-            } else if (id == LauncherWorld.SET_POOL) {
-                r = 0.07f; g = 0.46f; b = 0.34f;
             } else if (id == LauncherWorld.SET_SANDBOX) {
                 r = 0.10f; g = 0.36f; b = 0.78f;
+            } else if (id == LauncherWorld.SET_AOD) {
+                r = 0.06f; g = 0.12f; b = 0.28f;
             } else if (id == LauncherWorld.SET_PICK_HOME) {
                 r = 0.10f; g = 0.36f; b = 0.74f;
             } else if (id == LauncherWorld.SET_DEFAULT_HOME && isDefaultHome) {
@@ -849,7 +876,6 @@ public final class VitaLauncherRenderer {
             case LauncherWorld.SET_TOGGLE_LABELS: return showHomeLabels;
             case LauncherWorld.SET_TOGGLE_TILT: return tiltEnabled;
             case LauncherWorld.SET_TOGGLE_HAPTICS: return hapticsEnabled;
-            case LauncherWorld.SET_TOGGLE_POOL_SFX: return poolSoundsEnabled;
             case LauncherWorld.SET_ICON_GLOSS: return iconSpecular > 0.05f;
             case LauncherWorld.SET_DEFAULT_HOME: return isDefaultHome;
             default: return false;
@@ -863,93 +889,40 @@ public final class VitaLauncherRenderer {
         return "Gloss Max";
     }
 
-    /** 100% 3D Pool HUD: Home pill, live 8-Ball Match Status badge, Rerack pill & persistent 3D Glass Power Tube! */
-    public void drawPoolHudGooeyAndLabels(
-            float powerPull01,
-            boolean ballsMoving,
-            int shots,
-            boolean cleared,
-            String statusBanner,
-            int gameState,
-            float topInsetNorm,
-            float[] curTheme
-    ) {
+    /**
+     * Ultra-low-power OLED Always-On Display (AOD) Mode Area in authentic PS Vita style:
+     * - Pure #000000 OLED black (>95% pixels completely OFF)
+     * - Deterministic minute-based pixel shift to prevent OLED burn-in
+     * - Subtle dim 3D PS Vita ambient sapphire ring + razor-sharp clock, date & live battery %
+     */
+    public int drawAodModeFrame(String clockText, String metaText, int minuteShiftIdx, float[] curTheme) {
+        if (labelAtlas == null || labelAtlas.getTextureId() == 0) return 0;
         boolean landscape = viewportW > viewportH;
-        float hudY = landscape ? Math.max(0.095f, topInsetNorm + 0.048f) : Math.max(0.068f, topInsetNorm + 0.026f);
-        float zHud = 0.55f;
 
-        // 1. Zero-warp 3D glowing cyan-to-amber spherical plunger marble — ALWAYS crisp & visible even while balls roll!
-        float sliderX = LauncherGestureController.getPoolSliderX(landscape);
-        float sliderY = LauncherGestureController.getPoolSliderCenterY(landscape);
-        float sliderHalfH = LauncherGestureController.getPoolSliderHalfH(landscape);
-        float knobY = (sliderY - sliderHalfH) + powerPull01 * sliderHalfH * 2f;
-        int rr = Math.min(255, (int) ((0.22f + 0.78f * powerPull01) * 255));
-        int gg = Math.min(255, (int) ((0.90f - 0.36f * powerPull01) * 255));
-        int bb = Math.min(255, (int) ((1.00f - 0.78f * powerPull01) * 255));
-        int knobArgb = (0xFF << 24) | (rr << 16) | (gg << 8) | bb;
-        float knobR = landscape ? 0.017f : 0.028f;
-        drawOrthoMarble(sliderX, knobY, zHud, knobR, knobArgb, 1.95f, 0f, 0f, 0f, 1f, 0f, 0f, curTheme);
+        // Deterministic slow Lissajous OLED burn-in pixel shift (shifts gently every minute!)
+        float shiftX = (float) Math.sin(minuteShiftIdx * 0.61f) * (landscape ? 0.045f : 0.032f);
+        float shiftY = (float) Math.cos(minuteShiftIdx * 0.43f) * (landscape ? 0.038f : 0.055f);
+        float cx = 0.50f + shiftX;
+        float cy = (landscape ? 0.48f : 0.42f) + shiftY;
 
-        // 2. Authentic PS Vita Home, 8-Ball Status & Rerack pills + End banner + 2-Cap + 1-Tube Glass Power Tube!
-        chromeMesh.beginFrame(vpMatrix, camX, camY, cameraZ, curTheme, env9, wallpaperMode != 0);
-        GLES20.glEnable(GLES20.GL_DEPTH_TEST);
-        GLES20.glDepthMask(true);
-        GLES20.glEnable(GLES20.GL_CULL_FACE);
-        GLES20.glDisable(GLES20.GL_BLEND);
+        int calls = 0;
+        // 1. Dim subtle 3D PS Vita glowing sapphire ambient ring framing the clock (very low luminance for OLED!)
+        chromeMesh.beginFrame(vpMatrix, camX, camY, cameraZ, curTheme, env9, false);
+        normToWorld(cx, cy, 0.22f, worldTmp);
+        float ringNormR = landscape ? 0.165f : 0.305f;
+        float ringWorldR = normRadiusToWorld(ringNormR, 0.22f);
+        float accentR = 0.14f + curTheme[18] * 0.18f;
+        float accentG = 0.48f + curTheme[19] * 0.20f;
+        float accentB = 0.82f + curTheme[20] * 0.16f;
+        chromeMesh.draw3DOrbitRing(
+                worldTmp[0], worldTmp[1], 0.22f,
+                ringWorldR,
+                14f, -8f, (minuteShiftIdx * 6f) % 360f,
+                accentR, accentG, accentB, 0.24f
+        );
+        calls++;
 
-        float homeX = landscape ? 0.110f : 0.155f;
-        float statusX = 0.500f;
-        float rackX = landscape ? 0.890f : 0.845f;
-        float homeHwNorm = landscape ? 0.062f : 0.088f;
-        float statusHwNorm = landscape ? 0.115f : 0.168f;
-        float rackHwNorm = landscape ? 0.062f : 0.088f;
-        float hudHhNorm = landscape ? 0.036f : 0.025f;
-
-        normToWorld(homeX, hudY, zHud, worldTmp);
-        float hwHome = normRadiusToWorld(homeHwNorm, zHud);
-        float hhHud = normRadiusToWorld(hudHhNorm * (landscape ? ((float) viewportH / (float) viewportW) : 1.0f), zHud);
-        chromeMesh.draw3DCapsule(worldTmp[0], worldTmp[1], zHud, hwHome, hhHud, hhHud * 0.28f,
-                0f, 4f, 0.08f, 0.22f, 0.50f, 1.0f, 0.95f, 0.85f);
-
-        normToWorld(statusX, hudY, zHud, worldTmp);
-        float hwStatus = normRadiusToWorld(statusHwNorm, zHud);
-        boolean isFoulBanner = statusBanner != null && (statusBanner.contains("FOUL") || statusBanner.contains("HAND"));
-        chromeMesh.draw3DCapsule(worldTmp[0], worldTmp[1], zHud, hwStatus, hhHud, hhHud * 0.28f,
-                0f, 0f,
-                isFoulBanner ? 0.42f : 0.07f,
-                isFoulBanner ? 0.14f : 0.28f,
-                isFoulBanner ? 0.10f : 0.20f,
-                1.0f, 0.90f, 0.82f);
-
-        normToWorld(rackX, hudY, zHud, worldTmp);
-        float hwRack = normRadiusToWorld(rackHwNorm, zHud);
-        chromeMesh.draw3DCapsule(worldTmp[0], worldTmp[1], zHud, hwRack, hhHud, hhHud * 0.28f,
-                0f, -4f, 0.20f, 0.11f, 0.06f, 1.0f, 0.90f, 0.75f);
-
-        if (cleared || gameState != PoolPhysics3D.GAME_PLAYING) {
-            normToWorld(0.50f, 0.48f, 0.90f, worldTmp);
-            float cw = normRadiusToWorld(landscape ? 0.19f : 0.27f, 0.90f);
-            float ch = normRadiusToWorld(landscape ? 0.034f : 0.048f, 0.90f);
-            chromeMesh.draw3DCapsule(worldTmp[0], worldTmp[1], 0.90f, cw, ch, ch * 0.28f,
-                    0f, 0f, 0.90f, 0.97f, 1.00f, 1.0f, 1.0f, 0.95f);
-        }
-
-        // Two machined brushed-chrome cylinders + one straight crystal glass power tube (stays crystal clear after every shot!)
-        normToWorld(sliderX, sliderY, zHud, worldTmp);
-        float tubeR = normRadiusToWorld(landscape ? 0.020f : 0.032f, zHud);
-        float tubeH = (sliderHalfH + (landscape ? 0.024f : 0.015f)) * 2f * worldHalfHAtZ0 * ((cameraZ - zHud) / Math.max(1f, cameraZ));
-        float capR = tubeR * 1.16f;
-        float capH = tubeR * 0.60f;
-        chromeMesh.drawCylinderCap(worldTmp[0], worldTmp[1] + tubeH + capH * 0.80f, zHud, capR, capH, capR,
-                0.70f, 0.78f, 0.88f, 1.0f, 0.95f, 0.85f);
-        chromeMesh.drawCylinderCap(worldTmp[0], worldTmp[1] - tubeH - capH * 0.80f, zHud, capR, capH, capR,
-                0.70f, 0.78f, 0.88f, 1.0f, 0.95f, 0.85f);
-        chromeMesh.drawGlassTubePass(worldTmp[0], worldTmp[1], zHud, tubeR, tubeH, tubeR, false,
-                0.06f, 0.16f, 0.30f, 0.34f);
-        chromeMesh.drawGlassTubePass(worldTmp[0], worldTmp[1], zHud, tubeR, tubeH, tubeR, true,
-                0.35f, 0.80f, 1.00f, 0.64f);
-
-        // 3. True 3D Extruded Perspective-Locked HUD Labels
+        // 2. Crisp high-res OLED Clock + Date/Battery + subtle dim wake prompt (1 draw call!)
         GLES20.glDisable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(false);
         GLES20.glDisable(GLES20.GL_CULL_FACE);
@@ -959,17 +932,42 @@ public final class VitaLauncherRenderer {
                 GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA
         );
         quadCount = 0;
-        float textZ = zHud + hhHud * 0.55f;
-        float lblH = landscape ? 0.021f : 0.020f;
-        emit3DExtrudedFixedLabel(GlLabelAtlas.FIXED_CAT_BASE, homeX, hudY, textZ, lblH, 0.94f, 0.99f, 1.0f, 0.98f, homeHwNorm * 1.65f);
-        String badge = (statusBanner != null && !statusBanner.isEmpty()) ? statusBanner : "8-BALL";
-        emit3DExtrudedDynamicLabel(badge, statusX, hudY, textZ, lblH, 0.96f, 0.99f, 0.92f, 0.98f, statusHwNorm * 1.75f);
-        emit3DExtrudedFixedLabel(GlLabelAtlas.FIXED_RERACK, rackX, hudY, textZ, lblH, 0.98f, 0.94f, 0.86f, 0.98f, rackHwNorm * 1.65f);
-        if (cleared || gameState != PoolPhysics3D.GAME_PLAYING) {
-            String endTxt = (gameState == PoolPhysics3D.GAME_LOST_8BALL) ? "8-BALL FOUL" : "YOU WIN!";
-            emit3DExtrudedDynamicLabel(endTxt, 0.50f, 0.48f, 0.98f, 0.032f, 0.07f, 0.15f, 0.36f, 1f, landscape ? 0.32f : 0.46f);
+
+        float aspectInv = (float) viewportH / Math.max(1f, (float) viewportW);
+        // Large razor-sharp digital clock (220x56 high-res atlas slot)
+        labelAtlas.getAodClockUv(clockText, uvTmp, aspectTmp);
+        float clkH = landscape ? 0.160f : 0.088f;
+        float clkW = clkH * aspectTmp[0] * aspectInv;
+        float maxClkW = landscape ? 0.42f : 0.62f;
+        if (clkW > maxClkW) {
+            float fit = maxClkW / clkW;
+            clkW *= fit;
+            clkH *= fit;
         }
-        flushQuadBatch();
+        emitQuad(cx, cy - (landscape ? 0.032f : 0.018f), clkW, clkH, uvTmp, 0.80f, 0.90f, 0.98f, 0.90f);
+
+        // Date & live battery % subtitle (280x28 high-res atlas slot)
+        if (metaText != null && !metaText.isEmpty()) {
+            labelAtlas.getAodMetaUv(metaText, uvTmp, aspectTmp);
+            float metaH = landscape ? 0.044f : 0.025f;
+            float metaW = metaH * aspectTmp[0] * aspectInv;
+            float maxMetaW = landscape ? 0.46f : 0.72f;
+            if (metaW > maxMetaW) {
+                float fit = maxMetaW / metaW;
+                metaW *= fit;
+                metaH *= fit;
+            }
+            emitQuad(cx, cy + (landscape ? 0.078f : 0.050f), metaW, metaH, uvTmp, 0.50f, 0.72f, 0.88f, 0.74f);
+        }
+
+        // Subtle dim bottom wake prompt (shifts gently with pixel shift too!)
+        labelAtlas.getFixedUv(GlLabelAtlas.FIXED_AOD_WAKE, uvTmp, aspectTmp);
+        float wakeH = landscape ? 0.034f : 0.019f;
+        float wakeW = wakeH * aspectTmp[0] * aspectInv;
+        emitQuad(0.50f + shiftX * 0.6f, (landscape ? 0.88f : 0.86f) + shiftY * 0.4f, wakeW, wakeH, uvTmp, 0.48f, 0.64f, 0.78f, 0.34f);
+
+        calls += flushQuadBatch();
+        return calls;
     }
 
     private int drawAll3DProjectedLabels(LauncherWorld world, float fade, float[] curTheme) {
@@ -1089,8 +1087,8 @@ public final class VitaLauncherRenderer {
                 String txt = (id == LauncherWorld.SET_ICON_GLOSS) ? formatGlossLabel() : SETTINGS_LABELS[id];
                 if (txt == null || txt.isEmpty()) continue;
                 boolean active = isSettingControlActive(id);
-                boolean darkInk = active && id != LauncherWorld.SET_POOL
-                        && id != LauncherWorld.SET_SANDBOX
+                boolean darkInk = active && id != LauncherWorld.SET_SANDBOX
+                        && id != LauncherWorld.SET_AOD
                         && id != LauncherWorld.SET_PICK_HOME
                         && id != LauncherWorld.SET_DEFAULT_HOME
                         && id != LauncherWorld.SET_COLOR_PICKER;
@@ -1132,7 +1130,7 @@ public final class VitaLauncherRenderer {
             int fixedId, float normX, float normY, float wz,
             float heightNorm, float r, float g, float b, float a, float maxWidthNorm
     ) {
-        if (quadCount + 3 > MAX_QUADS) return;
+        if (quadCount + 2 > MAX_QUADS) return;
         float hScaled = heightNorm * ((viewportW > viewportH) ? 1.34f : 1.0f);
         labelAtlas.getFixedUv(fixedId, uvTmp, aspectTmp);
         float wNorm = hScaled * aspectTmp[0] * ((float) viewportH / (float) viewportW);
@@ -1142,21 +1140,13 @@ public final class VitaLauncherRenderer {
             hScaled *= fit;
         }
         boolean darkInk = (r + g + b) < 1.1f;
-        // Layer 0: deep 3D extruded shadow wall behind the letters
-        projectNormPoint(normX, normY + 0.0018f, wz - 0.080f, projNormTmp);
+        // 2-pass crisp 3D depth shadow + bright front face (33% less overdraw & sharper!)
+        projectNormPoint(normX, normY + 0.0014f, wz - 0.060f, projNormTmp);
         if (darkInk) {
             emitQuad(projNormTmp[0], projNormTmp[1], wNorm, hScaled, uvTmp, 0.62f, 0.84f, 0.98f, a * 0.28f);
         } else {
-            emitQuad(projNormTmp[0], projNormTmp[1], wNorm, hScaled, uvTmp, 0.02f, 0.05f, 0.14f, a * 0.82f);
+            emitQuad(projNormTmp[0], projNormTmp[1], wNorm, hScaled, uvTmp, 0.02f, 0.05f, 0.14f, a * 0.84f);
         }
-        // Layer 1: mid 3D bevel extrusion slice
-        projectNormPoint(normX, normY + 0.0009f, wz - 0.040f, projNormTmp);
-        if (darkInk) {
-            emitQuad(projNormTmp[0], projNormTmp[1], wNorm, hScaled, uvTmp, 0.34f, 0.56f, 0.78f, a * 0.34f);
-        } else {
-            emitQuad(projNormTmp[0], projNormTmp[1], wNorm, hScaled, uvTmp, r * 0.30f, g * 0.40f, b * 0.56f, a * 0.88f);
-        }
-        // Layer 2: bright lit 3D front face
         projectNormPoint(normX, normY, wz, projNormTmp);
         emitQuad(projNormTmp[0], projNormTmp[1], wNorm, hScaled, uvTmp, r, g, b, a);
     }
@@ -1173,7 +1163,7 @@ public final class VitaLauncherRenderer {
             String text, float normX, float normY, float wz,
             float heightNorm, float r, float g, float b, float a, float maxWidthNorm
     ) {
-        if (quadCount + 3 > MAX_QUADS) return;
+        if (quadCount + 2 > MAX_QUADS) return;
         float hScaled = heightNorm * ((viewportW > viewportH) ? 1.34f : 1.0f);
         labelAtlas.getDynamicLabelUv(text, uvTmp, aspectTmp);
         float wNorm = hScaled * aspectTmp[0] * ((float) viewportH / (float) viewportW);
@@ -1183,17 +1173,11 @@ public final class VitaLauncherRenderer {
             hScaled *= fit;
         }
         boolean darkInk = (r + g + b) < 1.1f;
-        projectNormPoint(normX, normY + 0.0018f, wz - 0.080f, projNormTmp);
+        projectNormPoint(normX, normY + 0.0014f, wz - 0.060f, projNormTmp);
         if (darkInk) {
             emitQuad(projNormTmp[0], projNormTmp[1], wNorm, hScaled, uvTmp, 0.62f, 0.84f, 0.98f, a * 0.28f);
         } else {
             emitQuad(projNormTmp[0], projNormTmp[1], wNorm, hScaled, uvTmp, 0.02f, 0.05f, 0.14f, a * 0.84f);
-        }
-        projectNormPoint(normX, normY + 0.0009f, wz - 0.040f, projNormTmp);
-        if (darkInk) {
-            emitQuad(projNormTmp[0], projNormTmp[1], wNorm, hScaled, uvTmp, 0.34f, 0.56f, 0.78f, a * 0.34f);
-        } else {
-            emitQuad(projNormTmp[0], projNormTmp[1], wNorm, hScaled, uvTmp, r * 0.30f, g * 0.40f, b * 0.56f, a * 0.88f);
         }
         projectNormPoint(normX, normY, wz, projNormTmp);
         emitQuad(projNormTmp[0], projNormTmp[1], wNorm, hScaled, uvTmp, r, g, b, a);
@@ -1236,7 +1220,7 @@ public final class VitaLauncherRenderer {
     }
 
     private int flushQuadBatchWithTexture(int texId) {
-        if (quadCount == 0 || texId == 0) return 0;
+        if (quadCount == 0 || texId == 0 || quadVbo == 0 || quadIbo == 0) return 0;
         quadShader.use();
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId);
@@ -1247,25 +1231,24 @@ public final class VitaLauncherRenderer {
         quadVertBuf.position(0);
 
         int stride = QUAD_FLOATS_PER_VERT * 4;
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
-        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, quadVbo);
+        GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, 0, floatCount * 4, quadVertBuf);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, quadIbo);
 
         GLES20.glEnableVertexAttribArray(aQuadPos);
-        quadVertBuf.position(0);
-        GLES20.glVertexAttribPointer(aQuadPos, 2, GLES20.GL_FLOAT, false, stride, quadVertBuf);
+        GLES20.glVertexAttribPointer(aQuadPos, 2, GLES20.GL_FLOAT, false, stride, 0);
         GLES20.glEnableVertexAttribArray(aQuadUv);
-        quadVertBuf.position(2);
-        GLES20.glVertexAttribPointer(aQuadUv, 2, GLES20.GL_FLOAT, false, stride, quadVertBuf);
+        GLES20.glVertexAttribPointer(aQuadUv, 2, GLES20.GL_FLOAT, false, stride, 2 * 4);
         GLES20.glEnableVertexAttribArray(aQuadCol);
-        quadVertBuf.position(4);
-        GLES20.glVertexAttribPointer(aQuadCol, 4, GLES20.GL_FLOAT, false, stride, quadVertBuf);
+        GLES20.glVertexAttribPointer(aQuadCol, 4, GLES20.GL_FLOAT, false, stride, 4 * 4);
 
-        quadIdxBuf.position(0);
-        GLES20.glDrawElements(GLES20.GL_TRIANGLES, quadCount * 6, GLES20.GL_UNSIGNED_SHORT, quadIdxBuf);
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, quadCount * 6, GLES20.GL_UNSIGNED_SHORT, 0);
 
         GLES20.glDisableVertexAttribArray(aQuadPos);
         GLES20.glDisableVertexAttribArray(aQuadUv);
         GLES20.glDisableVertexAttribArray(aQuadCol);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
         quadCount = 0;
         return 1;
     }
@@ -1310,7 +1293,7 @@ public final class VitaLauncherRenderer {
         float wr = normRadiusToWorld(normR, z);
         int p = idx * 4;
         orbPosR[p] = worldTmp[0]; orbPosR[p + 1] = worldTmp[1]; orbPosR[p + 2] = z; orbPosR[p + 3] = wr;
-        if (atlasSlot >= 0) {
+        if (atlasSlot >= 0 && iconAtlas != null && iconAtlas.isSlotUploaded(atlasSlot)) {
             AppIconAtlas.getTileUvRect(atlasSlot, uvTmp);
             orbUvRect[p] = uvTmp[0]; orbUvRect[p + 1] = uvTmp[1];
             orbUvRect[p + 2] = uvTmp[2]; orbUvRect[p + 3] = uvTmp[3];
