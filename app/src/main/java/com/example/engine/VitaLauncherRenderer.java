@@ -65,9 +65,13 @@ public final class VitaLauncherRenderer {
             0.08f, 0.16f, 0.42f
     };
 
-    // Batched 2D/3D-projected GL Quad locations & persistent GPU VBO + static IBO (zero per-frame client staging!)
+    // Batched 2D/3D-projected GL Quad locations & 4-slot ring VBO + dedicated static wallpaper VBO (zero GPU pipeline hazards!)
+    private static final int QUAD_VBO_RING = 4;
     private int uQuadTex, aQuadPos, aQuadUv, aQuadCol;
-    private int quadVbo = 0, quadIbo = 0;
+    private final int[] quadVbos = new int[QUAD_VBO_RING];
+    private int quadVboCursor = 0;
+    private int quadIbo = 0;
+    private int wallpaperVbo = 0;
     private final FloatBuffer quadVertBuf;
     private final ShortBuffer quadIdxBuf;
     private final float[] quadVerts = new float[MAX_QUADS * 4 * QUAD_FLOATS_PER_VERT];
@@ -195,8 +199,10 @@ public final class VitaLauncherRenderer {
         sparkleShader = null;
         sparkleVbo = 0;
         sparkleIbo = 0;
-        quadVbo = 0;
+        for (int i = 0; i < QUAD_VBO_RING; i++) quadVbos[i] = 0;
+        quadVboCursor = 0;
         quadIbo = 0;
+        wallpaperVbo = 0;
 
         orbShader = ShaderProgram.compile(
                 ShaderProgram.VITA_ORB_VERTEX_SHADER,
@@ -260,17 +266,19 @@ public final class VitaLauncherRenderer {
     }
 
     private void buildQuadBuffers() {
-        int[] bufs = new int[2];
-        GLES20.glGenBuffers(2, bufs, 0);
-        quadVbo = bufs[0];
-        quadIbo = bufs[1];
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, quadVbo);
-        GLES20.glBufferData(
-                GLES20.GL_ARRAY_BUFFER,
-                MAX_QUADS * 4 * QUAD_FLOATS_PER_VERT * 4,
-                null,
-                GLES20.GL_DYNAMIC_DRAW
-        );
+        int[] bufs = new int[QUAD_VBO_RING + 2];
+        GLES20.glGenBuffers(bufs.length, bufs, 0);
+        for (int i = 0; i < QUAD_VBO_RING; i++) {
+            quadVbos[i] = bufs[i];
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, quadVbos[i]);
+            GLES20.glBufferData(
+                    GLES20.GL_ARRAY_BUFFER,
+                    MAX_QUADS * 4 * QUAD_FLOATS_PER_VERT * 4,
+                    null,
+                    GLES20.GL_STREAM_DRAW
+            );
+        }
+        quadIbo = bufs[QUAD_VBO_RING];
         quadIdxBuf.position(0);
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, quadIbo);
         GLES20.glBufferData(
@@ -279,6 +287,20 @@ public final class VitaLauncherRenderer {
                 quadIdxBuf,
                 GLES20.GL_STATIC_DRAW
         );
+        // Dedicated immutable fullscreen quad VBO for Custom Photo wallpaper (never overwritten by labels!)
+        wallpaperVbo = bufs[QUAD_VBO_RING + 1];
+        float[] wpVerts = new float[]{
+                -1f,  1f, 0f, 0f, 1f, 1f, 1f, 1f,
+                -1f, -1f, 0f, 1f, 1f, 1f, 1f, 1f,
+                 1f, -1f, 1f, 1f, 1f, 1f, 1f, 1f,
+                 1f,  1f, 1f, 0f, 1f, 1f, 1f, 1f
+        };
+        FloatBuffer wpBuf = ByteBuffer.allocateDirect(wpVerts.length * 4)
+                .order(ByteOrder.nativeOrder()).asFloatBuffer();
+        wpBuf.put(wpVerts).position(0);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, wallpaperVbo);
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, wpVerts.length * 4, wpBuf, GLES20.GL_STATIC_DRAW);
+
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
     }
@@ -302,7 +324,7 @@ public final class VitaLauncherRenderer {
 
     public int getGpuBytes() {
         int sparkleBytes = (sparkleVbo != 0) ? (SPARKLE_COUNT * 4 * 6 * 4 + SPARKLE_COUNT * 6 * 2) : 0;
-        int quadBytes = (quadVbo != 0) ? (MAX_QUADS * 4 * QUAD_FLOATS_PER_VERT * 4 + MAX_QUADS * 6 * 2) : 0;
+        int quadBytes = (quadIbo != 0) ? (QUAD_VBO_RING * MAX_QUADS * 4 * QUAD_FLOATS_PER_VERT * 4 + MAX_QUADS * 6 * 2 + 128) : 0;
         return sparkleBytes + quadBytes + chromeMesh.getGpuBytes() + customWallpaperBytes;
     }
 
@@ -329,17 +351,31 @@ public final class VitaLauncherRenderer {
     }
 
     public void drawCustomWallpaperBackdrop(float tiltX, float tiltY) {
-        if (customWallpaperTexId == 0 || quadShader == null) return;
+        if (customWallpaperTexId == 0 || quadShader == null || wallpaperVbo == 0 || quadIbo == 0) return;
         GLES20.glDisable(GLES20.GL_DEPTH_TEST);
         GLES20.glDepthMask(false);
         GLES20.glDisable(GLES20.GL_CULL_FACE);
         GLES20.glDisable(GLES20.GL_BLEND);
 
-        // Zero-zoom full-screen stretched fill [0..1, 0..1] (no crop or parallax zoom-in!)
-        quadCount = 0;
-        uvTmp[0] = 0f; uvTmp[1] = 0f; uvTmp[2] = 1f; uvTmp[3] = 1f;
-        emitQuad(0.5f, 0.5f, 1.0f, 1.0f, uvTmp, 1.0f, 1.0f, 1.0f, 1.0f);
-        flushQuadBatchWithTexture(customWallpaperTexId);
+        // Zero-zoom full-screen stretched fill via immutable static VBO (never collides with label quad ring!)
+        quadShader.use();
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, customWallpaperTexId);
+        int stride = QUAD_FLOATS_PER_VERT * 4;
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, wallpaperVbo);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, quadIbo);
+        GLES20.glEnableVertexAttribArray(aQuadPos);
+        GLES20.glVertexAttribPointer(aQuadPos, 2, GLES20.GL_FLOAT, false, stride, 0);
+        GLES20.glEnableVertexAttribArray(aQuadUv);
+        GLES20.glVertexAttribPointer(aQuadUv, 2, GLES20.GL_FLOAT, false, stride, 2 * 4);
+        GLES20.glEnableVertexAttribArray(aQuadCol);
+        GLES20.glVertexAttribPointer(aQuadCol, 4, GLES20.GL_FLOAT, false, stride, 4 * 4);
+        GLES20.glDrawElements(GLES20.GL_TRIANGLES, 6, GLES20.GL_UNSIGNED_SHORT, 0);
+        GLES20.glDisableVertexAttribArray(aQuadPos);
+        GLES20.glDisableVertexAttribArray(aQuadUv);
+        GLES20.glDisableVertexAttribArray(aQuadCol);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0);
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0);
     }
 
     public void drawSparkles(float waveTimeSec, float parallaxX, float[] curTheme) {
@@ -1220,7 +1256,11 @@ public final class VitaLauncherRenderer {
     }
 
     private int flushQuadBatchWithTexture(int texId) {
-        if (quadCount == 0 || texId == 0 || quadVbo == 0 || quadIbo == 0) return 0;
+        if (quadCount == 0 || texId == 0 || quadIbo == 0) return 0;
+        int vbo = quadVbos[quadVboCursor];
+        if (vbo == 0) return 0;
+        quadVboCursor = (quadVboCursor + 1) % QUAD_VBO_RING;
+
         quadShader.use();
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId);
@@ -1231,8 +1271,9 @@ public final class VitaLauncherRenderer {
         quadVertBuf.position(0);
 
         int stride = QUAD_FLOATS_PER_VERT * 4;
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, quadVbo);
-        GLES20.glBufferSubData(GLES20.GL_ARRAY_BUFFER, 0, floatCount * 4, quadVertBuf);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo);
+        // Orphan-upload into a 4-frame rotating VBO ring so ANGLE/Mali never races with in-flight frames!
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, floatCount * 4, quadVertBuf, GLES20.GL_STREAM_DRAW);
         GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, quadIbo);
 
         GLES20.glEnableVertexAttribArray(aQuadPos);

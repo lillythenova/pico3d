@@ -234,6 +234,7 @@ public final class LauncherWorld {
     public float letterGlideOffset = 0f;
     private float letterGlideVel = 0f;
     private float letterGlideDir = 1f;
+    private float letterGlideSpan = 0.52f;
 
     // 3D Floating Settings Deck state
     public boolean settingsOpen = false;
@@ -1095,7 +1096,24 @@ public final class LauncherWorld {
                     }
                     prevLetterCount = snapN;
                     letterGlideDir = (idx > prevIdx) ? 1.0f : -1.0f;
-                    letterGlideOffset = letterGlideDir * 0.72f;
+                    // Exact off-screen exit distance: outgoing icons ALWAYS glide 100% past the screen edge (zero mid-screen pop/vanish!)
+                    boolean isLand = aspect >= 1.0f;
+                    int[] rIdxs = isLand ? SLOT_ROW_IDX_LAND : SLOT_ROW_IDX;
+                    int maxRow = 0;
+                    for (int i = 0; i < snapN; i++) {
+                        if (rIdxs[i] > maxRow) maxRow = rIdxs[i];
+                    }
+                    float rPadY = baseOrbNormR * aspect;
+                    float topCY = gridTopNorm + rPadY + (isLand ? 0.028f : 0.020f);
+                    float botCY = gridBotNorm - rPadY - (isLand ? 0.048f : 0.030f);
+                    float rowStep = isLand ? Math.max(0.08f, botCY - topCY) : ((botCY - topCY) / 3.0f);
+                    if (letterGlideDir > 0f) {
+                        float outBottomY = topCY + maxRow * rowStep;
+                        letterGlideSpan = clamp(outBottomY + 0.17f, 0.42f, 1.06f);
+                    } else {
+                        letterGlideSpan = clamp(1.17f - topCY, 0.72f, 1.02f);
+                    }
+                    letterGlideOffset = letterGlideDir;
                     letterGlideVel = 0f;
                 } else if (!wasActive) {
                     prevLetterCount = 0;
@@ -1485,12 +1503,11 @@ public final class LauncherWorld {
             toastTimerSec = Math.max(0f, toastTimerSec - dt);
         }
 
-        // 3B. Critically damped A-Z letter-switch vertical glide (ZERO bounce/overshoot even across missing letters!)
+        // 3B. Critically damped A-Z letter-switch vertical glide (ZERO bounce/overshoot, full off-screen exit!)
         if (Math.abs(letterGlideOffset) > 0.001f || Math.abs(letterGlideVel) > 0.004f) {
-            float lgAcc = -letterGlideOffset * 240.0f - letterGlideVel * 32.5f;
+            float lgAcc = -letterGlideOffset * 260.0f - letterGlideVel * 34.0f;
             letterGlideVel += lgAcc * dt;
             float nextOff = letterGlideOffset + letterGlideVel * dt;
-            // Clamp against sign flip (strictly zero bounce!)
             if (letterGlideOffset * nextOff < 0f) {
                 letterGlideOffset = 0f;
                 letterGlideVel = 0f;
@@ -1762,12 +1779,11 @@ public final class LauncherWorld {
 
         float catShiftX = getClampedCategoryDelta() * strideX;
         if (tubeFilterActive && Math.abs(letterGlideOffset) > 0.004f) {
-            float letterStrideY = strideY * 0.78f;
-            float inShiftY = letterGlideOffset * letterStrideY + pullOffsetY;
+            float inShiftY = letterGlideOffset * letterGlideSpan + pullOffsetY;
             emitFromList(filteredApps, filteredCount, pageIndex, true, inShiftY, catShiftX, dimFactor,
                     gridW, topCenterY, rowStepY, colFracs, rowIdxs);
             if (prevLetterCount > 0) {
-                float outShiftY = (letterGlideOffset - letterGlideDir) * letterStrideY + pullOffsetY;
+                float outShiftY = (letterGlideOffset - letterGlideDir) * letterGlideSpan + pullOffsetY;
                 emitFromList(prevLetterApps, prevLetterCount, 0, false, outShiftY, catShiftX, dimFactor,
                         gridW, topCenterY, rowStepY, colFracs, rowIdxs);
             }
@@ -1879,7 +1895,7 @@ public final class LauncherWorld {
                 float pinchScale = 1.0f - 0.48f * pinchProgress;
                 orbScale[outIdx] = sScale * pinchScale * (1.0f - 0.08f * dimFactor);
                 orbAlpha[outIdx] = (1.0f - dimFactor) * edgeAlpha;
-                rxRad = (isPrimaryPage ? slotRotX[i] : 0f) + (float) Math.sin(phase * 1.05f) * 0.095f;
+                rxRad = (isPrimaryPage ? slotRotX[i] : scrollPitchDrive) + (float) Math.sin(phase * 1.05f) * 0.095f;
                 ryRad = (isPrimaryPage ? slotRotY[i] : 0f) + (float) Math.cos(phase * 0.92f) * 0.115f - clamp(catShiftX * 0.58f, -0.55f, 0.55f);
             }
             orbNormR[outIdx] = baseOrbNormR * orbScale[outIdx];

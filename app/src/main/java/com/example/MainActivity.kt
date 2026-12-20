@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
     private var iconSpecularState by mutableFloatStateOf(0.65f)
 
     private var aodReceiverRegistered = false
+    private var aodWindowApplied = false
     private val aodStatusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             pushAodClockAndBattery(if (intent?.action == Intent.ACTION_BATTERY_CHANGED) intent else null)
@@ -575,6 +576,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applyAodWindowState(enabled: Boolean) {
+        if (enabled == aodWindowApplied) {
+            if (enabled) pushAodClockAndBattery()
+            return
+        }
+        aodWindowApplied = enabled
         val lp = window.attributes
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         if (enabled) {

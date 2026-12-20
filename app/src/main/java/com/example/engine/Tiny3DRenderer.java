@@ -1195,6 +1195,7 @@ public final class Tiny3DRenderer implements GLSurfaceView.Renderer {
 
         // Single-pass native-res FP16 PS3 XMB / PS Vita silk wave (Early-Z skips sphere pixels, zero FBO flush!)
         vitaBgShader.use();
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures.getWaveTextureId());
         GLES20.glUniform1f(uVitaBgTime, waveTimeSec);
         GLES20.glUniform1f(uVitaBgAspect, viewportAspect);

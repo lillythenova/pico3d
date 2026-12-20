@@ -177,6 +177,7 @@ public final class AppIconAtlas {
     public int uploadPendingBatchOnGlThread(int maxPerFrame) {
         if (!glInitialized || textureId == 0) return 0;
         int uploaded = 0;
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId);
         GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
 
@@ -201,12 +202,16 @@ public final class AppIconAtlas {
             mipmapsDirty = true;
         }
 
+        if (uploaded > 0 && mipmapsReady) {
+            // Keep GL_LINEAR while new tiles have only mip level 0 so mip level 1 never flashes stale/black!
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+            mipmapsReady = false;
+        }
+
         if (mipmapsDirty && highPriorityQueue.isEmpty() && normalPriorityQueue.isEmpty()) {
             GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
-            if (!mipmapsReady) {
-                GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR);
-                mipmapsReady = true;
-            }
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR_MIPMAP_LINEAR);
+            mipmapsReady = true;
             mipmapsDirty = false;
         }
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
