@@ -471,8 +471,6 @@ public final class LauncherWorld {
         rebuildFilteredCategory();
         if (clearingTube || closingDrawer) {
             popVisibleOrbsCascade();
-        } else {
-            wobbleAllOrbs(wrapped > categoryIndex ? -0.45f : 0.45f, 0f, 0.85f);
         }
         rebuildVisibleOrbs();
         settledTimerSec = 0f;
@@ -649,20 +647,6 @@ public final class LauncherWorld {
         return SET_NONE;
     }
 
-    /** Playful bouncy jelly wobble impulse across all visible menu orbs! */
-    private void wobbleAllOrbs(float dirX, float dirY, float strength) {
-        for (int i = 0; i < ORBS_PER_PAGE; i++) {
-            float phase = (i % 4) * 0.14f;
-            float sign = ((i & 1) == 0) ? 1.0f : -0.82f;
-            slotVelX[i] = clamp(slotVelX[i] + dirX * (0.28f + phase) * strength, -0.55f, 0.55f);
-            slotVelY[i] = clamp(slotVelY[i] + dirY * (0.24f + phase) * strength, -0.48f, 0.48f);
-            slotVelZ[i] = clamp(slotVelZ[i] + (0.45f + (i % 3) * 0.22f) * strength * sign, -1.2f, 1.2f);
-            slotRotVelY[i] = clamp(slotRotVelY[i] + dirX * (5.2f + phase * 6f) * strength, -9.5f, 9.5f);
-            slotRotVelX[i] = clamp(slotRotVelX[i] - dirY * (5.2f + phase * 6f) * strength, -9.5f, 9.5f);
-            slotScaleVel[i] = clamp(slotScaleVel[i] + (1.35f * sign) * strength, -4.5f, 4.5f);
-        }
-    }
-
     /** Super bouncy, joyful PS Vita jelly-wobble on shake (wiggles & jiggles playfully without chaotic pinballing!). */
     public void applyShakeImpulse(float dirX, float dirY, float strength) {
         if (poolActive || settingsOpen) return;
@@ -748,7 +732,6 @@ public final class LauncherWorld {
             pageVisualPos = 0f;
             pageVel = 0f;
             rebuildFilteredCategory();
-            wobbleAllOrbs(-step * 0.65f, 0f, 1.0f);
             rebuildVisibleOrbs();
         }
         settledTimerSec = 0f;
@@ -783,7 +766,6 @@ public final class LauncherWorld {
     public void onVerticalDrag(float deltaNormY) {
         if (orbitOpen || scrubberActive || poolActive) return;
         vertDragging = true;
-        scrollPitchDrive = clamp(scrollPitchDrive + deltaNormY * 5.2f, -0.62f, 0.62f);
         if (pageIndex == 0 && pageVisualPos <= 0.02f && deltaNormY > 0f) {
             // Pulling down past Page 1: closes 3D All-Apps Drawer if open, else pulls down Search
             pullSearchProgress = clamp(pullSearchProgress + deltaNormY * 1.8f, 0f, 1.5f);
@@ -844,7 +826,6 @@ public final class LauncherWorld {
             } else if (delta < -0.20f || velocityNormY > 0.60f) {
                 pageIndex = (pageIndex > 0) ? (pageIndex - 1) : 0;
             }
-            wobbleAllOrbs(0f, (velocityNormY < 0f) ? -0.55f : 0.55f, 0.90f);
             rebuildVisibleOrbs();
         }
         return false;
@@ -1372,12 +1353,12 @@ public final class LauncherWorld {
         swayX += (targetSwayX - swayX) * swayAlpha;
         swayY += (targetSwayY - swayY) * swayAlpha;
 
-        // 2. Category horizontal spring (silky fluid M3E glide: k=215, c=26.5 — zero wrap tweak!)
+        // 2. Category horizontal glide (critically damped: k=215, c=31.0 -> silky smooth, ZERO bounce/overshoot!)
         if (!horizDragging) {
             float diff = categoryWrapSwipe
                     ? wrappedDistance(categoryIndex, categoryVisualPos, CATEGORY_COUNT)
                     : (categoryIndex - categoryVisualPos);
-            float acc = diff * 215.0f - categoryVel * 26.5f;
+            float acc = diff * 215.0f - categoryVel * 31.0f;
             categoryVel += acc * dt;
             float prevPos = categoryVisualPos;
             categoryVisualPos += categoryVel * dt;
@@ -1398,10 +1379,10 @@ public final class LauncherWorld {
         float catFrac = Math.abs(categoryVisualPos - Math.round(categoryVisualPos));
         categoryMergeStrength = clamp(catFrac * 2.4f, 0f, 1f);
 
-        // 3. Vertical page spring + 3D All-Apps Drawer spring (velvety M3E fluid curves)
+        // 3. Vertical page glide & 3D All-Apps Drawer (critically damped: ZERO bounce/overshoot!)
         if (!vertDragging) {
             float pDiff = pageIndex - pageVisualPos;
-            float pAcc = pDiff * 225.0f - pageVel * 26.5f;
+            float pAcc = pDiff * 225.0f - pageVel * 31.6f;
             pageVel += pAcc * dt;
             pageVisualPos += pageVel * dt;
             if (Math.abs(pDiff) < 0.0015f && Math.abs(pageVel) < 0.005f) {
@@ -1416,9 +1397,9 @@ public final class LauncherWorld {
             }
         }
         float targetDrawer = allAppsDrawerOpen ? 1.0f : 0.0f;
-        float drAcc = (targetDrawer - drawerAnimProgress) * 215f - drawerAnimVel * 25.5f;
+        float drAcc = (targetDrawer - drawerAnimProgress) * 215f - drawerAnimVel * 31.0f;
         drawerAnimVel += drAcc * dt;
-        drawerAnimProgress = clamp(drawerAnimProgress + drawerAnimVel * dt, 0f, 1.04f);
+        drawerAnimProgress = clamp(drawerAnimProgress + drawerAnimVel * dt, 0f, 1.0f);
         if (Math.abs(targetDrawer - drawerAnimProgress) < 0.002f && Math.abs(drawerAnimVel) < 0.006f) {
             drawerAnimProgress = targetDrawer;
             drawerAnimVel = 0f;
@@ -1429,9 +1410,9 @@ public final class LauncherWorld {
 
         // 4. Fun, super wobbly under-damped PS Vita jelly-orb 3D springs + bouncy squash-pop!
         boolean anySlotMoving = false;
-        scrollPitchDrive *= (float) Math.exp(-dt * (scrubberActive || vertDragging ? 4.4f : 7.5f));
+        scrollPitchDrive *= (float) Math.exp(-dt * (scrubberActive ? 4.4f : 7.5f));
         if (Math.abs(scrollPitchDrive) < 0.002f) scrollPitchDrive = 0f;
-        float scrollDirPitch = clamp(scrollPitchDrive + tubeBallVelY * 0.42f - pageVel * 0.24f, -0.64f, 0.64f);
+        float scrollDirPitch = clamp(scrollPitchDrive + tubeBallVelY * 0.42f, -0.64f, 0.64f);
 
         float gravForceX = clamp(gx, -1.2f, 1.2f) * 3.8f + clamp(inertX, -8f, 8f) * 0.24f;
         float gravForceY = clamp(gy + 1.0f, -1.2f, 1.2f) * 2.8f + clamp(inertY, -8f, 8f) * 0.18f;

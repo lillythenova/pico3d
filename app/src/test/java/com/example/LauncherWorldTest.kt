@@ -269,6 +269,39 @@ class LauncherWorldTest {
     }
 
     @Test
+    fun slideTransitions_horizontalAndVerticalHaveZeroBounceOvershoot() {
+        val w = LauncherWorld()
+        w.setViewport(1080f, 2400f, 140f, 80f)
+        val n = 20
+        val cats = IntArray(n) { 1 } // Games (2 pages of 10 apps!)
+        val letters = CharArray(n) { ('A'.code + it).toChar() }
+        val pinned = IntArray(6) { it }
+        val atlas = IntArray(n) { it }
+        w.setCatalog(n, cats, letters, pinned, atlas)
+        repeat(90) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+
+        // 1. Horizontal category slide 0 -> 1 must converge cleanly with ZERO overshoot/bounce!
+        w.onHorizontalDrag(-0.30f)
+        w.onHorizontalRelease(-0.8f)
+        assertEquals(1, w.categoryIndex)
+        for (f in 0 until 90) {
+            w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+            assertTrue("Category slide must not bounce past 1.0 (pos=${w.categoryVisualPos})", w.categoryVisualPos <= 1.005f)
+        }
+        assertEquals(1.0f, w.categoryVisualPos, 0.01f)
+
+        // 2. Vertical page slide 0 -> 1 must converge cleanly with ZERO overshoot/bounce!
+        w.onVerticalDrag(-0.30f)
+        w.onVerticalRelease(-0.8f)
+        assertEquals(1, w.pageIndex)
+        for (f in 0 until 90) {
+            w.step(0.016f, 0f, -1f, 0f, 0f, 0f)
+            assertTrue("Vertical page slide must not bounce past 1.0 (pos=${w.pageVisualPos})", w.pageVisualPos <= 1.005f)
+        }
+        assertEquals(1.0f, w.pageVisualPos, 0.01f)
+    }
+
+    @Test
     fun glassTubeScroll_pitches3DOrbsInScrollDirection_andHasGenerousNiagaraSizeAndBottomPadding() {
         val w = buildWorldWithApps(10)
         // Tall Niagara sidebar + proper Home bottom padding above gesture bar

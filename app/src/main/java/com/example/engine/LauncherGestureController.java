@@ -224,10 +224,8 @@ public final class LauncherGestureController {
 
         if (gestureMode == MODE_HORIZ) {
             world.onHorizontalDrag(dx);
-            world.nudgeOrbsNear(normX, normY, dx, dy);
         } else if (gestureMode == MODE_VERT) {
             world.onVerticalDrag(dy);
-            world.nudgeOrbsNear(normX, normY, dx, dy);
         }
     }
 
