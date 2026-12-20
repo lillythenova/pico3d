@@ -261,26 +261,16 @@ public final class VitaLauncherRenderer {
     }
 
     /**
-     * Generates the authentic PS Vita (PowerVR SGX543MP4+ LiveArea) 128x128 RGBA8888 Spherical
-     * Lighting LUT (64KB VRAM, L1-cached):
-     * - R: OLED Half-Lambert studio wrap diffuse + inner acrylic lens depth ring
-     * - G: Curved upper-dome polycarbonate window reflection + overhead catchlight
-     * - B: Lower-crescent internal refractive caustic bounce glow
-     * - A: Crisp outer Fresnel glass bevel rim
+     * Generates the authentic 2011 PlayStation Vita (SceShell LiveArea / PowerVR SGX543MP4+)
+     * 128x128 RGBA8888 Spherical Lighting LUT (64KB VRAM, L1-cached):
+     * - R: Bright 2011 Vita OLED gel-bubble tone + subtle outer sticker/bevel darkening
+     * - G: Iconic 2011 Sony Frutiger-Aero curved upper-half white gloss arc (top ~45%)
+     * - B: Thin bright inner glass ring + classic soft lower-crescent gel bounce
+     * - A: Subtle outer Fresnel rim for wave/wallpaper harmony & focus glow
      */
     private void buildVitaSphericalLightMap() {
         int size = VITA_LUT_SIZE;
         ByteBuffer buf = ByteBuffer.allocateDirect(size * size * 4).order(ByteOrder.nativeOrder());
-
-        // Authentic PS Vita overhead-front-left LiveArea studio key light
-        float lx = -0.18f, ly = 0.66f, lz = 0.73f;
-        float lLen = (float) Math.sqrt(lx * lx + ly * ly + lz * lz);
-        lx /= lLen; ly /= lLen; lz /= lLen;
-
-        // Blinn-Phong half-vector with view = (0, 0, 1)
-        float hx = lx, hy = ly, hz = lz + 1.0f;
-        float hLen = (float) Math.sqrt(hx * hx + hy * hy + hz * hz);
-        hx /= hLen; hy /= hLen; hz /= hLen;
 
         for (int py = 0; py < size; py++) {
             float rawNy = 1.0f - ((py + 0.5f) / size) * 2.0f;
@@ -298,36 +288,32 @@ public final class VitaLauncherRenderer {
                 }
                 float nz = (float) Math.sqrt(Math.max(0.0f, 1.0f - r2));
 
-                // R: Luminous PS Vita OLED wrap Half-Lambert + subtle inner glass refraction ring
-                float ndl = Math.max(0.0f, nx * lx + ny * ly + nz * lz);
-                float halfL = ndl * 0.5f + 0.5f;
-                float wrapDiff = 0.74f + 0.28f * (halfL * halfL);
-                float innerRing = smoothStep(0.74f, 0.93f, r) * (1.0f - smoothStep(0.94f, 1.0f, r));
-                float rCh = clamp01(wrapDiff * (1.0f - 0.13f * innerRing));
+                // R: Authentic 2011 PS Vita bright flat-gel tone (no dark modern PBR bowling-ball shadow!)
+                // Gentle upper-to-lower 2011 glossy button gradient + classic crisp outer bevel edge
+                float vertTone = 0.94f + 0.08f * ny;
+                float outerBevelShadow = smoothStep(0.84f, 0.99f, r);
+                float rCh = clamp01(vertTone * (1.0f - 0.28f * outerBevelShadow));
 
-                // G: Signature PS Vita curved upper-dome glass reflection + crisp overhead glint
-                float archLine = 0.10f + 0.32f * nx * nx;
-                float archMask = smoothStep(archLine - 0.10f, archLine + 0.24f, ny);
-                float domeInset = 1.0f - smoothStep(0.76f, 0.94f, r);
-                float curvedCap = archMask * domeInset * (0.36f + 0.44f * smoothStep(0.18f, 0.86f, ny));
-                float nh = Math.max(0.0f, nx * hx + ny * hy + nz * hz);
-                float nh2 = nh * nh;
-                float nh4 = nh2 * nh2;
-                float nh8 = nh4 * nh4;
-                float nh28 = nh8 * nh8 * nh8 * nh4;
-                float glint = nh28 * 0.82f + nh8 * 0.14f;
-                float gCh = clamp01(curvedCap * 0.56f + glint * 0.70f);
+                // G: Iconic 2011 PS Vita LiveArea curved upper-half glossy white crescent (top ~45%)
+                // Distinct curved horizon line curving smoothly up toward the left & right edges!
+                float arcCut = 0.04f + 0.28f * nx * nx;
+                float upperArc = smoothStep(arcCut - 0.045f, arcCut + 0.085f, ny);
+                float domeInset = 1.0f - smoothStep(0.83f, 0.94f, r);
+                // Classic Sony 2011 linear fade: brightest near the top rim, softly tapering to the curved horizon
+                float topFade = 0.28f + 0.72f * smoothStep(0.05f, 0.88f, ny);
+                float gCh = clamp01(upperArc * domeInset * topFade);
 
-                // B: Signature PS Vita lower-crescent internal refractive caustic bounce
-                float botBand = smoothStep(-0.12f, -0.78f, ny);
-                float botRing = smoothStep(0.54f, 0.82f, r) * (1.0f - smoothStep(0.93f, 1.0f, r));
-                float bCh = clamp01(botBand * botRing * 0.92f
-                        + smoothStep(-0.34f, -0.90f, ny) * smoothStep(0.35f, 0.85f, r) * 0.24f);
+                // B: Classic 2011 Vita thin bright inner glass border + soft lower-edge gel bounce
+                float innerRing = smoothStep(0.80f, 0.90f, r) * (1.0f - smoothStep(0.92f, 0.99f, r));
+                float botBounce = smoothStep(-0.20f, -0.82f, ny)
+                        * smoothStep(0.50f, 0.86f, r)
+                        * (1.0f - smoothStep(0.92f, 1.0f, r));
+                float bCh = clamp01(innerRing * (0.45f + 0.25f * clamp01(ny * 0.5f + 0.5f)) + botBounce * 0.68f);
 
-                // A: Crisp Fresnel glass bevel rim
+                // A: Clean outer Fresnel rim (subtle — keeps bubbles looking authentic 2011 Sony, not modern chrome!)
                 float invV = 1.0f - nz;
-                float fresnel = (float) Math.pow(invV, 2.55);
-                float aCh = clamp01(fresnel * (0.78f + 0.22f * clamp01(ny * 0.5f + 0.5f)));
+                float fresnel = (float) Math.pow(invV, 2.9);
+                float aCh = clamp01(fresnel * (0.75f + 0.25f * clamp01(ny * 0.5f + 0.5f)));
 
                 buf.put((byte) Math.round(rCh * 255.0f));
                 buf.put((byte) Math.round(gCh * 255.0f));

@@ -552,8 +552,9 @@ public final class ShaderProgram {
             "  vec4 pr = uOrbPosR[id];\n" +
             "  vec4 q = uOrbQuat[id];\n" +
             "  vec4 accA = uOrbAccentAlpha[id];\n" +
-            "  vec3 shapedPos = (uUseQuatUv < 0.5) ? vec3(aNormal.x, aNormal.y, aNormal.z * 0.66) : aNormal;\n" +
-            "  vec3 shapedN = (uUseQuatUv < 0.5) ? normalize(vec3(aNormal.x, aNormal.y, aNormal.z * 1.42)) : aNormal;\n" +
+            // Authentic 2011 PS Vita LiveArea shallow 3D gel-cushion bubble (vs full 3D sphere in Sandbox!)
+            "  vec3 shapedPos = (uUseQuatUv < 0.5) ? vec3(aNormal.x, aNormal.y, aNormal.z * 0.40) : aNormal;\n" +
+            "  vec3 shapedN = aNormal;\n" +
             "  vec3 wOff = qrot(q, shapedPos) * pr.w;\n" +
             "  vec3 N = normalize(qrot(q, shapedN));\n" +
             "  vec3 wPos = pr.xyz + wOff;\n" +
@@ -561,24 +562,25 @@ public final class ShaderProgram {
             "  gl_Position = clipP;\n" +
             "  vec2 ndc = clipP.xy / max(abs(clipP.w), 0.0001);\n" +
             "  vec2 screenUv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);\n" +
-            // Authentic SGX543MP4+ view-space spherical environment mapping (MatCap LUT coords)
+            // Authentic SGX543MP4+ view-space spherical environment mapping (1:1 LiveArea bubble disk!)
             "  vec3 V = normalize(uCameraPos - wPos);\n" +
             "  vec3 upRef = (abs(V.y) > 0.98) ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);\n" +
             "  vec3 viewR = normalize(cross(upRef, V));\n" +
             "  vec3 viewU = cross(V, viewR);\n" +
-            "  vec2 vn = vec2(dot(N, viewR), dot(N, viewU)) + vec2(uTilt.x * 0.16, -uTilt.y * 0.13);\n" +
+            "  vec2 vn = vec2(dot(N, viewR), dot(N, viewU)) + vec2(uTilt.x * 0.11, -uTilt.y * 0.09);\n" +
             "  float vnLen = length(vn);\n" +
-            "  if (vnLen > 0.97) vn *= (0.97 / vnLen);\n" +
+            "  if (vnLen > 0.98) vn *= (0.98 / vnLen);\n" +
             "  vec2 lightUv = vec2(vn.x * 0.5 + 0.5, 0.5 - vn.y * 0.5);\n" +
             "  vec3 R = reflect(-V, N);\n" +
-            "  vWallUv = clamp(screenUv + vec2(R.x * 0.11, -R.y * 0.08), 0.01, 0.99);\n" +
+            "  vWallUv = clamp(screenUv + vec2(R.x * 0.08, -R.y * 0.06), 0.01, 0.99);\n" +
             "  vec3 envRefl = (R.y >= 0.0) ? mix(uEnvMid, uEnvTop, clamp(R.y * 1.25, 0.0, 1.0)) : mix(uEnvMid, uEnvBot, clamp(-R.y * 1.25, 0.0, 1.0));\n" +
             "  float hor = (R.y - 0.10) * 3.6;\n" +
-            "  envRefl += uThemeGlow * (0.36 / (1.0 + hor * hor));\n" +
+            "  envRefl += uThemeGlow * (0.28 / (1.0 + hor * hor));\n" +
             "  float focusBoost = smoothstep(1.3, 1.9, accA.a);\n" +
             "  float dimMask = clamp(accA.a, 0.25, 1.0);\n" +
             "  float specAmt = (uUseQuatUv > 0.5) ? max(0.65, clamp(uIconSpecular, 0.0, 1.0)) : clamp(uIconSpecular, 0.0, 1.0);\n" +
-            "  float depthCue = mix(1.0, clamp(0.84 + wPos.z * 0.085, 0.68, 1.06), step(0.5, uUseQuatUv));\n" +
+            "  float sbKey = max(dot(N, normalize(vec3(-0.26, 0.68, 0.68))), 0.0) * 0.68 + 0.34;\n" +
+            "  float depthCue = mix(1.0, sbKey * clamp(0.86 + wPos.z * 0.085, 0.68, 1.06), step(0.5, uUseQuatUv));\n" +
             "  vLocalNormal = aNormal;\n" +
             "  vUvRect = uOrbUvRect[id];\n" +
             "  vAccentDepth = vec4(accA.rgb, depthCue);\n" +
@@ -628,24 +630,36 @@ public final class ShaderProgram {
             "      baseCol = mix(accent, texture2D(uAtlasTex, uv).rgb, medMask);\n" +
             "    }\n" +
             "  }\n" +
-            // Single L1-cached PowerVR SGX543MP4+ LiveArea Spherical Lighting LUT fetch:
-            // R=Vita Half-Lambert+inner glass depth, G=curved upper acrylic dome sheen,
-            // B=lower internal refractive caustic arc, A=outer Fresnel glass bevel!
+            // Single L1-cached 2011 PS Vita LiveArea LUT fetch:
+            // R=bright 2011 gel tone + outer bevel edge, G=classic curved white top-half gloss arc,
+            // B=thin inner glass ring + lower gel bounce, A=subtle outer rim
             "  vec4 lut = texture2D(uVitaLightMap, vLightSpec.xy);\n" +
             "  vec3 envRefl = vEnvDim.rgb;\n" +
             "  if (uHasWallTex > 0.5) {\n" +
-            "    envRefl = mix(envRefl, texture2D(uWallTex, vWallUv).rgb, 0.86);\n" +
+            "    envRefl = mix(envRefl, texture2D(uWallTex, vWallUv).rgb, 0.80);\n" +
             "  }\n" +
             "  float specAmt = vLightSpec.z;\n" +
             "  float focusBoost = vLightSpec.w;\n" +
             "  float isSandbox = step(0.5, uUseQuatUv);\n" +
-            "  float shade = mix(lut.r, lut.r * lut.r * 1.08 + 0.06, isSandbox) * vAccentDepth.a;\n" +
-            "  float reflW = clamp(lut.a * (0.18 + 0.32 * specAmt), 0.0, 0.56);\n" +
-            "  vec3 specCol = mix(vec3(0.97, 0.99, 1.0), envRefl * 0.35 + vec3(0.76), 0.18) * (lut.g * specAmt * mix(0.92, 1.15, isSandbox));\n" +
-            "  vec3 causticCol = mix(accent, envRefl * 0.70 + vec3(0.32), 0.52) * (lut.b * (0.28 + 0.24 * specAmt));\n" +
-            "  vec3 rimTint = mix(mix(envRefl, vec3(0.90, 0.97, 1.0), 0.45), vec3(0.78, 0.98, 1.0), focusBoost);\n" +
-            "  vec3 rimCol = rimTint * (lut.a * (0.28 + 0.26 * specAmt + 0.55 * focusBoost));\n" +
-            "  vec3 col = mix(baseCol * shade, envRefl, reflW) + specCol + causticCol + rimCol;\n" +
+            // Classic 2011 Vita PCH-1000 OLED slightly punchy color + flat-gel brightness (no modern PBR dark sphere!)
+            "  float luma = dot(baseCol, vec3(0.299, 0.587, 0.114));\n" +
+            "  vec3 vitaBase = mix(vec3(luma), baseCol, 1.12);\n" +
+            "  float shade = mix(lut.r, vAccentDepth.a * (0.76 + 0.30 * lut.r), isSandbox);\n" +
+            "  vec3 col = vitaBase * shade;\n" +
+            // Subtle environment reflection ONLY near outer edge (never overly modern CGI chrome!)
+            "  float reflW = clamp(lut.a * (0.08 + 0.14 * specAmt), 0.0, 0.22);\n" +
+            "  col = mix(col, envRefl, reflW);\n" +
+            // Authentic 2011 Sony Frutiger-Aero curved white top-half glass sheen (alpha-blended like real icon0 gloss!)
+            "  float topGloss = lut.g * specAmt * mix(0.54, 0.48, isSandbox);\n" +
+            "  col = mix(col, vec3(0.97, 0.99, 1.0), topGloss);\n" +
+            // Classic thin Vita inner glass ring + soft lower gel bounce + focus halo
+            "  vec3 innerTint = mix(vec3(0.92, 0.96, 1.0), envRefl * 0.55 + vec3(0.48), 0.38);\n" +
+            "  col += innerTint * (lut.b * (0.20 + 0.16 * specAmt));\n" +
+            "  vec3 rimTint = mix(mix(envRefl, vec3(0.88, 0.95, 1.0), 0.55), vec3(0.76, 0.98, 1.0), focusBoost);\n" +
+            "  col += rimTint * (lut.a * (0.14 + 0.14 * specAmt + 0.58 * focusBoost));\n" +
+            // Subtle 2011 PowerVR SGX543 6-bit handheld tonal feel (takes off sterile 2025 CGI polish without banding!)
+            "  vec3 qCol = floor(col * 52.0 + 0.5) / 52.0;\n" +
+            "  col = mix(col, qCol, 0.28 * (1.0 - isSandbox));\n" +
             "  vec3 muted = vec3(0.05, 0.10, 0.22);\n" +
             "  col = mix(muted, col, vEnvDim.a);\n" +
             "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);\n" +
