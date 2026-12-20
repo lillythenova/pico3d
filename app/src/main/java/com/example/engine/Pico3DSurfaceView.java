@@ -596,6 +596,19 @@ public final class Pico3DSurfaceView extends GLSurfaceView {
         }
     }
 
+    /** Preserves Private Space bubbles & bottom Lock/Manage/Done bar when returning from a launched app. */
+    public void onReturnFromLaunchedApp() {
+        boolean modeChanged = renderer.getEngineMode() != Tiny3DRenderer.MODE_LAUNCHER;
+        queueEvent(() -> {
+            renderer.setEngineMode(Tiny3DRenderer.MODE_LAUNCHER);
+            launcherWorld.onReturnFromLaunchedApp();
+        });
+        wakeEngine(false);
+        if (modeChanged && launcherCallback != null) {
+            launcherCallback.onModeChanged(Tiny3DRenderer.MODE_LAUNCHER);
+        }
+    }
+
     public void setWaveThemeLock(int themeMode) {
         renderer.setWaveThemeLock(themeMode);
         wakeEngine(false);

@@ -643,6 +643,7 @@ public final class LauncherWorld {
     }
 
     public void returnToHomeRoot() {
+        boolean wasSpecialMode = allAppsDrawerOpen || privateSpaceOpen || tubeFilterActive;
         closeOrbit();
         closeScrubber();
         closeSettings();
@@ -658,6 +659,23 @@ public final class LauncherWorld {
         pullSearchProgress = 0f;
         swipeUpDrawerProgress = 0f;
         setCategory(0);
+        if (wasSpecialMode) {
+            rebuildFilteredCategory();
+            popVisibleOrbsCascade();
+            rebuildVisibleOrbs();
+        }
+    }
+
+    /** Called when returning to the launcher from an app: preserves active Private Space & its bottom Lock bar! */
+    public void onReturnFromLaunchedApp() {
+        closeOrbit();
+        closeScrubber();
+        closeSettings();
+        sandboxActive = false;
+        pinchTarget = 0f;
+        pullSearchProgress = 0f;
+        swipeUpDrawerProgress = 0f;
+        settledTimerSec = 0f;
     }
 
     public void openSettings() {

@@ -53,10 +53,12 @@ public final class VitaLauncherRenderer {
     private int sparkleVbo = 0, sparkleIbo = 0;
 
     // Vita Orb locations
-    private int uOrbVp, uOrbCam, uOrbAtlas, uOrbWallTex, uOrbHasWallTex, uOrbIconSpecular, uOrbTilt, uOrbUseQuat, uOrbThemeGlow;
+    private int uOrbVp, uOrbCam, uOrbAtlas, uOrbWallTex, uOrbVitaLightMap, uOrbHasWallTex, uOrbIconSpecular, uOrbTilt, uOrbUseQuat, uOrbThemeGlow;
     private int uOrbEnvTop, uOrbEnvMid, uOrbEnvBot;
     private int uOrbPosR, uOrbUvRect, uOrbAccentAlpha, uOrbQuat;
     private int aOrbNormal, aOrbUv, aOrbInst;
+    private int vitaLightMapTexId = 0;
+    private static final int VITA_LUT_SIZE = 128;
 
     // Live 3-band background environment reflection colors (Top RGB, Mid RGB, Bot RGB)
     private final float[] env9 = new float[]{
@@ -223,6 +225,7 @@ public final class VitaLauncherRenderer {
         uOrbCam = orbShader.getUniform("uCameraPos");
         uOrbAtlas = orbShader.getUniform("uAtlasTex");
         uOrbWallTex = orbShader.getUniform("uWallTex");
+        uOrbVitaLightMap = orbShader.getUniform("uVitaLightMap");
         uOrbHasWallTex = orbShader.getUniform("uHasWallTex");
         uOrbIconSpecular = orbShader.getUniform("uIconSpecular");
         uOrbTilt = orbShader.getUniform("uTilt");
@@ -245,14 +248,119 @@ public final class VitaLauncherRenderer {
         aQuadCol = quadShader.getAttrib("aColor");
 
         buildQuadBuffers();
+        buildVitaSphericalLightMap();
         customWallpaperTexId = 0;
         customWallpaperBytes = 0;
 
         orbShader.use();
         GLES20.glUniform1i(uOrbAtlas, 0);
         GLES20.glUniform1i(uOrbWallTex, 1);
+        GLES20.glUniform1i(uOrbVitaLightMap, 2);
         quadShader.use();
         GLES20.glUniform1i(uQuadTex, 0);
+    }
+
+    /**
+     * Generates the authentic PS Vita (PowerVR SGX543MP4+ LiveArea) 128x128 RGBA8888 Spherical
+     * Lighting LUT (64KB VRAM, L1-cached):
+     * - R: OLED Half-Lambert studio wrap diffuse + inner acrylic lens depth ring
+     * - G: Curved upper-dome polycarbonate window reflection + overhead catchlight
+     * - B: Lower-crescent internal refractive caustic bounce glow
+     * - A: Crisp outer Fresnel glass bevel rim
+     */
+    private void buildVitaSphericalLightMap() {
+        int size = VITA_LUT_SIZE;
+        ByteBuffer buf = ByteBuffer.allocateDirect(size * size * 4).order(ByteOrder.nativeOrder());
+
+        // Authentic PS Vita overhead-front-left LiveArea studio key light
+        float lx = -0.18f, ly = 0.66f, lz = 0.73f;
+        float lLen = (float) Math.sqrt(lx * lx + ly * ly + lz * lz);
+        lx /= lLen; ly /= lLen; lz /= lLen;
+
+        // Blinn-Phong half-vector with view = (0, 0, 1)
+        float hx = lx, hy = ly, hz = lz + 1.0f;
+        float hLen = (float) Math.sqrt(hx * hx + hy * hy + hz * hz);
+        hx /= hLen; hy /= hLen; hz /= hLen;
+
+        for (int py = 0; py < size; py++) {
+            float rawNy = 1.0f - ((py + 0.5f) / size) * 2.0f;
+            for (int px = 0; px < size; px++) {
+                float rawNx = ((px + 0.5f) / size) * 2.0f - 1.0f;
+                float r2 = rawNx * rawNx + rawNy * rawNy;
+                float r = (float) Math.sqrt(r2);
+                float nx = rawNx;
+                float ny = rawNy;
+                if (r > 1.0f) {
+                    nx /= r;
+                    ny /= r;
+                    r = 1.0f;
+                    r2 = 1.0f;
+                }
+                float nz = (float) Math.sqrt(Math.max(0.0f, 1.0f - r2));
+
+                // R: Luminous PS Vita OLED wrap Half-Lambert + subtle inner glass refraction ring
+                float ndl = Math.max(0.0f, nx * lx + ny * ly + nz * lz);
+                float halfL = ndl * 0.5f + 0.5f;
+                float wrapDiff = 0.74f + 0.28f * (halfL * halfL);
+                float innerRing = smoothStep(0.74f, 0.93f, r) * (1.0f - smoothStep(0.94f, 1.0f, r));
+                float rCh = clamp01(wrapDiff * (1.0f - 0.13f * innerRing));
+
+                // G: Signature PS Vita curved upper-dome glass reflection + crisp overhead glint
+                float archLine = 0.10f + 0.32f * nx * nx;
+                float archMask = smoothStep(archLine - 0.10f, archLine + 0.24f, ny);
+                float domeInset = 1.0f - smoothStep(0.76f, 0.94f, r);
+                float curvedCap = archMask * domeInset * (0.36f + 0.44f * smoothStep(0.18f, 0.86f, ny));
+                float nh = Math.max(0.0f, nx * hx + ny * hy + nz * hz);
+                float nh2 = nh * nh;
+                float nh4 = nh2 * nh2;
+                float nh8 = nh4 * nh4;
+                float nh28 = nh8 * nh8 * nh8 * nh4;
+                float glint = nh28 * 0.82f + nh8 * 0.14f;
+                float gCh = clamp01(curvedCap * 0.56f + glint * 0.70f);
+
+                // B: Signature PS Vita lower-crescent internal refractive caustic bounce
+                float botBand = smoothStep(-0.12f, -0.78f, ny);
+                float botRing = smoothStep(0.54f, 0.82f, r) * (1.0f - smoothStep(0.93f, 1.0f, r));
+                float bCh = clamp01(botBand * botRing * 0.92f
+                        + smoothStep(-0.34f, -0.90f, ny) * smoothStep(0.35f, 0.85f, r) * 0.24f);
+
+                // A: Crisp Fresnel glass bevel rim
+                float invV = 1.0f - nz;
+                float fresnel = (float) Math.pow(invV, 2.55);
+                float aCh = clamp01(fresnel * (0.78f + 0.22f * clamp01(ny * 0.5f + 0.5f)));
+
+                buf.put((byte) Math.round(rCh * 255.0f));
+                buf.put((byte) Math.round(gCh * 255.0f));
+                buf.put((byte) Math.round(bCh * 255.0f));
+                buf.put((byte) Math.round(aCh * 255.0f));
+            }
+        }
+        buf.position(0);
+
+        int[] ids = new int[1];
+        GLES20.glGenTextures(1, ids, 0);
+        vitaLightMapTexId = ids[0];
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, vitaLightMapTexId);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 4);
+        GLES20.glTexImage2D(
+                GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA,
+                size, size, 0,
+                GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf
+        );
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+    }
+
+    private static float clamp01(float v) {
+        return Math.max(0.0f, Math.min(1.0f, v));
+    }
+
+    private static float smoothStep(float edge0, float edge1, float x) {
+        float t = clamp01((x - edge0) / (edge1 - edge0));
+        return t * t * (3.0f - 2.0f * t);
     }
 
     private void ensureSparkleResources() {
@@ -330,7 +438,8 @@ public final class VitaLauncherRenderer {
     public int getGpuBytes() {
         int sparkleBytes = (sparkleVbo != 0) ? (SPARKLE_COUNT * 4 * 6 * 4 + SPARKLE_COUNT * 6 * 2) : 0;
         int quadBytes = (quadIbo != 0) ? (QUAD_VBO_RING * MAX_QUADS * 4 * QUAD_FLOATS_PER_VERT * 4 + MAX_QUADS * 6 * 2 + 128) : 0;
-        return sparkleBytes + quadBytes + chromeMesh.getGpuBytes() + customWallpaperBytes;
+        int lutBytes = (vitaLightMapTexId != 0) ? (VITA_LUT_SIZE * VITA_LUT_SIZE * 4) : 0;
+        return sparkleBytes + quadBytes + lutBytes + chromeMesh.getGpuBytes() + customWallpaperBytes;
     }
 
     public boolean hasCustomWallpaper() {
@@ -439,6 +548,10 @@ public final class VitaLauncherRenderer {
         if (useWallTex) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, customWallpaperTexId);
+        }
+        if (vitaLightMapTexId != 0) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, vitaLightMapTexId);
         }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, iconAtlas.getTextureId());
@@ -589,6 +702,10 @@ public final class VitaLauncherRenderer {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, customWallpaperTexId);
         }
+        if (vitaLightMapTexId != 0) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, vitaLightMapTexId);
+        }
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, iconAtlas.getTextureId());
         GLES20.glUniformMatrix4fv(uOrbVp, 1, false, orthoVp, 0);
@@ -629,7 +746,7 @@ public final class VitaLauncherRenderer {
         float uiFade = 1.0f - Math.min(1.0f, world.pinchProgress * 1.4f);
         if (uiFade <= 0.01f) return 0;
 
-        chromeMesh.beginFrame(vpMatrix, camX, camY, cameraZ, curTheme, env9, wallpaperMode != 0);
+        chromeMesh.beginFrame(vpMatrix, camX, camY, cameraZ, curTheme, env9, wallpaperMode != 0, vitaLightMapTexId);
 
         // A. Floating 3D Soft Circular Drop Shadows behind Home icons
         GLES20.glEnable(GLES20.GL_DEPTH_TEST);

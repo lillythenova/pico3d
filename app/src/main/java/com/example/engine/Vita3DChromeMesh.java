@@ -20,7 +20,7 @@ public final class Vita3DChromeMesh {
     private static final int FLOATS_PER_VERT = 6; // px, py, pz, nx, ny, nz
 
     private ShaderProgram chromeShader;
-    private int uVp, uModel, uRoundBox, uCam, uBaseCol, uParams, uThemeGlow;
+    private int uVp, uModel, uRoundBox, uCam, uBaseCol, uParams, uThemeGlow, uVitaLightMap;
     private int uEnvTop, uEnvMid, uEnvBot;
     private int aPos, aNormal;
 
@@ -50,11 +50,15 @@ public final class Vita3DChromeMesh {
         uBaseCol = chromeShader.getUniform("uBaseColor");
         uParams = chromeShader.getUniform("uChromeParams");
         uThemeGlow = chromeShader.getUniform("uThemeGlow");
+        uVitaLightMap = chromeShader.getUniform("uVitaLightMap");
         uEnvTop = chromeShader.getUniform("uEnvTop");
         uEnvMid = chromeShader.getUniform("uEnvMid");
         uEnvBot = chromeShader.getUniform("uEnvBot");
         aPos = chromeShader.getAttrib("aPos");
         aNormal = chromeShader.getAttrib("aNormal");
+
+        chromeShader.use();
+        GLES20.glUniform1i(uVitaLightMap, 2);
 
         totalGpuBytes = 0;
         buildPillMesh();
@@ -69,14 +73,19 @@ public final class Vita3DChromeMesh {
     }
 
     public void beginFrame(float[] vpMatrix, float camX, float camY, float camZ, float[] curTheme, float[] env9) {
-        beginFrame(vpMatrix, camX, camY, camZ, curTheme, env9, false);
+        beginFrame(vpMatrix, camX, camY, camZ, curTheme, env9, false, 0);
     }
 
     public void beginFrame(
             float[] vpMatrix, float camX, float camY, float camZ,
-            float[] curTheme, float[] env9, boolean useEnvGlow
+            float[] curTheme, float[] env9, boolean useEnvGlow, int vitaLightMapTexId
     ) {
         chromeShader.use();
+        if (vitaLightMapTexId != 0) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, vitaLightMapTexId);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        }
         GLES20.glUniformMatrix4fv(uVp, 1, false, vpMatrix, 0);
         GLES20.glUniform3f(uCam, camX, camY, camZ);
         if (useEnvGlow && env9 != null && env9.length >= 9) {

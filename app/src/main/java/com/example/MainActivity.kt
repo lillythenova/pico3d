@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
     private var pinnedKeysState by mutableStateOf<Set<String>>(emptySet())
     private var privateSpaceState by mutableStateOf(AppRepository.PrivateSpaceState())
     private var pendingOpenPrivateVaultAfterUnlock = false
+    private var isActivityResumed = false
     private var categoryPickerApp by mutableStateOf<LauncherApp?>(null)
     private var isDefaultHomeState by mutableStateOf(false)
     private var wallpaperModeState by mutableIntStateOf(LauncherPrefs.WALLPAPER_VITA_WAVE)
@@ -634,9 +635,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        // Pressing Home returns cleanly to ★ Home Page 0 with all modals & Orbit dismissed
         setModal(LauncherModal.NONE)
-        glSurfaceView?.returnToHomeRoot()
+        if (!isActivityResumed) {
+            // Returning from a launched app (e.g. inside Private Space): keep Private Space bubbles & bottom Lock bar intact!
+            glSurfaceView?.onReturnFromLaunchedApp()
+        } else {
+            // Already on the launcher & pressed Home again: return cleanly to ★ Home Page 0
+            glSurfaceView?.returnToHomeRoot()
+        }
     }
 
     override fun onAttachedToWindow() {
@@ -653,6 +659,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        isActivityResumed = true
         isDefaultHomeState = appRepo.isDefaultHome()
         appRepo.refreshPrivateSpaceAsync()
         sync3DSettingsVisuals()
@@ -673,6 +680,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        isActivityResumed = false
         launcherSensorController?.stop()
         glSurfaceView?.pauseEngine()
         super.onPause()

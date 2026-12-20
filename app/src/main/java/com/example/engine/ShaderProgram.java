@@ -514,9 +514,11 @@ public final class ShaderProgram {
             "}\n";
 
     // =========================================================================
-    // 6. AUTHENTIC 2011 PS VITA HARDWARE VERTEX-LIT CANDY ORBS & PHYSICS ORBS
-    //    (PowerVR SGX543MP4+ style: ALL lighting, gloss, Fresnel & env UV computed
-    //     per-vertex -> ~75% less fragment ALU + iconic glossy 2011 PS Vita look!)
+    // 6. AUTHENTIC PS VITA (PowerVR SGX543MP4+ LiveArea) SPHERICAL-LUT BUBBLES
+    //    Uses real Vita TBDR tech: vertex shader projects view-space normal +
+    //    gyro tilt into a 64KB L1-cached 128x128 Spherical Lighting LUT (MatCap)
+    //    so fragment shader renders crisp curved Vita glass dome reflection,
+    //    lower refractive caustic arc, & Fresnel bevel in 1 FP16 texture fetch!
     // =========================================================================
     public static final String VITA_ORB_VERTEX_SHADER =
             "uniform mat4 uVpMatrix;\n" +
@@ -537,8 +539,8 @@ public final class ShaderProgram {
             "attribute float aInstanceId;\n" +
             "varying mediump vec3 vLocalNormal;\n" +
             "varying mediump vec4 vUvRect;\n" +
-            "varying mediump vec4 vAccentDiff;\n" +
-            "varying mediump vec4 vSpecRefl;\n" +
+            "varying mediump vec4 vAccentDepth;\n" +
+            "varying mediump vec4 vLightSpec;\n" +
             "varying mediump vec4 vEnvDim;\n" +
             "varying mediump vec2 vWallUv;\n" +
             "vec3 qrot(vec4 q, vec3 v) {\n" +
@@ -550,8 +552,8 @@ public final class ShaderProgram {
             "  vec4 pr = uOrbPosR[id];\n" +
             "  vec4 q = uOrbQuat[id];\n" +
             "  vec4 accA = uOrbAccentAlpha[id];\n" +
-            "  vec3 shapedPos = (uUseQuatUv < 0.5) ? vec3(aNormal.x, aNormal.y, aNormal.z * 0.62) : aNormal;\n" +
-            "  vec3 shapedN = (uUseQuatUv < 0.5) ? normalize(vec3(aNormal.x, aNormal.y, aNormal.z * 1.48)) : aNormal;\n" +
+            "  vec3 shapedPos = (uUseQuatUv < 0.5) ? vec3(aNormal.x, aNormal.y, aNormal.z * 0.66) : aNormal;\n" +
+            "  vec3 shapedN = (uUseQuatUv < 0.5) ? normalize(vec3(aNormal.x, aNormal.y, aNormal.z * 1.42)) : aNormal;\n" +
             "  vec3 wOff = qrot(q, shapedPos) * pr.w;\n" +
             "  vec3 N = normalize(qrot(q, shapedN));\n" +
             "  vec3 wPos = pr.xyz + wOff;\n" +
@@ -559,47 +561,28 @@ public final class ShaderProgram {
             "  gl_Position = clipP;\n" +
             "  vec2 ndc = clipP.xy / max(abs(clipP.w), 0.0001);\n" +
             "  vec2 screenUv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);\n" +
-            // Authentic 2011 PS Vita Gouraud + Blinn-Phong vertex lighting + candy-coat top crescent!
+            // Authentic SGX543MP4+ view-space spherical environment mapping (MatCap LUT coords)
             "  vec3 V = normalize(uCameraPos - wPos);\n" +
-            "  float ndv = clamp(dot(N, V), 0.0, 1.0);\n" +
-            "  float invV = 1.0 - ndv;\n" +
-            "  float fresnel = invV * invV * sqrt(invV);\n" +
+            "  vec3 upRef = (abs(V.y) > 0.98) ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);\n" +
+            "  vec3 viewR = normalize(cross(upRef, V));\n" +
+            "  vec3 viewU = cross(V, viewR);\n" +
+            "  vec2 vn = vec2(dot(N, viewR), dot(N, viewU)) + vec2(uTilt.x * 0.16, -uTilt.y * 0.13);\n" +
+            "  float vnLen = length(vn);\n" +
+            "  if (vnLen > 0.97) vn *= (0.97 / vnLen);\n" +
+            "  vec2 lightUv = vec2(vn.x * 0.5 + 0.5, 0.5 - vn.y * 0.5);\n" +
             "  vec3 R = reflect(-V, N);\n" +
             "  vWallUv = clamp(screenUv + vec2(R.x * 0.11, -R.y * 0.08), 0.01, 0.99);\n" +
             "  vec3 envRefl = (R.y >= 0.0) ? mix(uEnvMid, uEnvTop, clamp(R.y * 1.25, 0.0, 1.0)) : mix(uEnvMid, uEnvBot, clamp(-R.y * 1.25, 0.0, 1.0));\n" +
-            "  float hor = (R.y - 0.12) * 3.8;\n" +
-            "  envRefl += uThemeGlow * (0.34 / (1.0 + hor * hor));\n" +
+            "  float hor = (R.y - 0.10) * 3.6;\n" +
+            "  envRefl += uThemeGlow * (0.36 / (1.0 + hor * hor));\n" +
             "  float focusBoost = smoothstep(1.3, 1.9, accA.a);\n" +
             "  float dimMask = clamp(accA.a, 0.25, 1.0);\n" +
             "  float specAmt = (uUseQuatUv > 0.5) ? max(0.65, clamp(uIconSpecular, 0.0, 1.0)) : clamp(uIconSpecular, 0.0, 1.0);\n" +
-            "  vec3 Lkey = normalize(vec3(-0.30 + uTilt.x * 0.22, 0.76 - uTilt.y * 0.16, 0.72));\n" +
-            "  vec3 Hkey = normalize(Lkey + V);\n" +
-            "  float ndl = max(dot(N, Lkey), 0.0);\n" +
-            // Home orbs stay bright & playful; 3D Sandbox spheres get dramatic studio 3D wrap lighting + Z-depth cue!
-            "  float diffHome = ndl * 0.24 + 0.78;\n" +
-            "  float rimBack = max(dot(N, normalize(vec3(0.50, -0.32, -0.58))), 0.0) * 0.22;\n" +
-            "  float depthCue = clamp(0.86 + wPos.z * 0.075, 0.70, 1.05);\n" +
-            "  float diffSandbox = (ndl * 0.74 + 0.30 + rimBack) * depthCue;\n" +
-            "  float diff = mix(diffHome, diffSandbox, step(0.5, uUseQuatUv));\n" +
-            "  float nh = max(dot(N, Hkey), 0.0);\n" +
-            "  float nh2 = nh * nh;\n" +
-            "  float nh4 = nh2 * nh2;\n" +
-            "  float nh16 = (nh4 * nh4) * (nh4 * nh4);\n" +
-            "  float sbSpecBoost = mix(1.0, 1.38, step(0.5, uUseQuatUv));\n" +
-            "  float vitaGloss = (nh16 * 0.68 + nh4 * 0.15) * specAmt * sbSpecBoost;\n" +
-            // Iconic 2011 PS Vita polycarbonate upper dome crescent reflection
-            "  float vitaCrescent = smoothstep(0.20, 0.86, N.y) * smoothstep(0.26, 0.92, ndv) * 0.22 * specAmt;\n" +
-            "  float edgeOnly = 1.0 - smoothstep(0.30, 0.80, ndv);\n" +
-            "  float botBounce = smoothstep(0.18, 0.88, -N.y) * edgeOnly;\n" +
-            "  vec3 rimTint = mix(mix(envRefl, vec3(0.90, 0.97, 1.0), 0.42), vec3(0.78, 0.98, 1.0), focusBoost);\n" +
-            "  vec3 specAdd = mix(vec3(0.96, 0.99, 1.0), envRefl * 0.30 + vec3(0.76), 0.22) * (vitaGloss + vitaCrescent)\n" +
-            "               + mix(accA.rgb, envRefl, 0.50) * botBounce * (0.22 + 0.16 * specAmt)\n" +
-            "               + rimTint * fresnel * (0.26 + 0.26 * specAmt + 0.52 * focusBoost);\n" +
-            "  float reflWeight = clamp(fresnel * (0.20 + 0.36 * specAmt), 0.0, 0.65);\n" +
+            "  float depthCue = mix(1.0, clamp(0.84 + wPos.z * 0.085, 0.68, 1.06), step(0.5, uUseQuatUv));\n" +
             "  vLocalNormal = aNormal;\n" +
             "  vUvRect = uOrbUvRect[id];\n" +
-            "  vAccentDiff = vec4(accA.rgb, diff);\n" +
-            "  vSpecRefl = vec4(specAdd, reflWeight);\n" +
+            "  vAccentDepth = vec4(accA.rgb, depthCue);\n" +
+            "  vLightSpec = vec4(lightUv, specAmt, focusBoost);\n" +
             "  vEnvDim = vec4(envRefl, dimMask);\n" +
             "}\n";
 
@@ -607,20 +590,20 @@ public final class ShaderProgram {
             "precision mediump float;\n" +
             "uniform sampler2D uAtlasTex;\n" +
             "uniform sampler2D uWallTex;\n" +
+            "uniform sampler2D uVitaLightMap;\n" +
             "uniform mediump float uHasWallTex;\n" +
             "uniform mediump float uUseQuatUv;\n" +
             "varying mediump vec3 vLocalNormal;\n" +
             "varying mediump vec4 vUvRect;\n" +
-            "varying mediump vec4 vAccentDiff;\n" +
-            "varying mediump vec4 vSpecRefl;\n" +
+            "varying mediump vec4 vAccentDepth;\n" +
+            "varying mediump vec4 vLightSpec;\n" +
             "varying mediump vec4 vEnvDim;\n" +
             "varying mediump vec2 vWallUv;\n" +
             "void main() {\n" +
-            "  vec3 accent = vAccentDiff.rgb;\n" +
+            "  vec3 accent = vAccentDepth.rgb;\n" +
             "  vec3 baseCol = accent;\n" +
             "  if (vUvRect.z > 0.0) {\n" +
             "    if (uUseQuatUv < 0.5) {\n" +
-            // Ultra-light FP16 PS Vita bubble face (ZERO per-pixel normalize/reflect/pow/sqrt!)
             "      vec2 domeUv = vec2(vLocalNormal.x, -vLocalNormal.y) * 0.475 + vec2(0.5);\n" +
             "      vec2 uv = vUvRect.xy + clamp(domeUv, 0.012, 0.988) * vUvRect.zw;\n" +
             "      vec3 texCol = texture2D(uAtlasTex, uv).rgb;\n" +
@@ -645,11 +628,24 @@ public final class ShaderProgram {
             "      baseCol = mix(accent, texture2D(uAtlasTex, uv).rgb, medMask);\n" +
             "    }\n" +
             "  }\n" +
+            // Single L1-cached PowerVR SGX543MP4+ LiveArea Spherical Lighting LUT fetch:
+            // R=Vita Half-Lambert+inner glass depth, G=curved upper acrylic dome sheen,
+            // B=lower internal refractive caustic arc, A=outer Fresnel glass bevel!
+            "  vec4 lut = texture2D(uVitaLightMap, vLightSpec.xy);\n" +
             "  vec3 envRefl = vEnvDim.rgb;\n" +
             "  if (uHasWallTex > 0.5) {\n" +
             "    envRefl = mix(envRefl, texture2D(uWallTex, vWallUv).rgb, 0.86);\n" +
             "  }\n" +
-            "  vec3 col = mix(baseCol * vAccentDiff.a, envRefl, vSpecRefl.a) + vSpecRefl.rgb;\n" +
+            "  float specAmt = vLightSpec.z;\n" +
+            "  float focusBoost = vLightSpec.w;\n" +
+            "  float isSandbox = step(0.5, uUseQuatUv);\n" +
+            "  float shade = mix(lut.r, lut.r * lut.r * 1.08 + 0.06, isSandbox) * vAccentDepth.a;\n" +
+            "  float reflW = clamp(lut.a * (0.18 + 0.32 * specAmt), 0.0, 0.56);\n" +
+            "  vec3 specCol = mix(vec3(0.97, 0.99, 1.0), envRefl * 0.35 + vec3(0.76), 0.18) * (lut.g * specAmt * mix(0.92, 1.15, isSandbox));\n" +
+            "  vec3 causticCol = mix(accent, envRefl * 0.70 + vec3(0.32), 0.52) * (lut.b * (0.28 + 0.24 * specAmt));\n" +
+            "  vec3 rimTint = mix(mix(envRefl, vec3(0.90, 0.97, 1.0), 0.45), vec3(0.78, 0.98, 1.0), focusBoost);\n" +
+            "  vec3 rimCol = rimTint * (lut.a * (0.28 + 0.26 * specAmt + 0.55 * focusBoost));\n" +
+            "  vec3 col = mix(baseCol * shade, envRefl, reflW) + specCol + causticCol + rimCol;\n" +
             "  vec3 muted = vec3(0.05, 0.10, 0.22);\n" +
             "  col = mix(muted, col, vEnvDim.a);\n" +
             "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);\n" +
@@ -683,8 +679,9 @@ public final class ShaderProgram {
             "}\n";
 
     // =========================================================================
-    // 8. 2011 PS VITA VERTEX-LIT 3D CHROME (GOURAUD ACRYLIC KEYS & GLASS TUBE!)
-    //     Fragment shader is literally 1 line for UI pills & glass tube!
+    // 8. AUTHENTIC PS VITA (PowerVR SGX543MP4+) SPHERICAL-LUT 3D ACRYLIC CHROME
+    //    Shares the exact same 64KB Spherical Lighting LUT as LiveArea bubbles so
+    //    category pills, Settings keys, Private bar & glass tube match cohesively!
     // =========================================================================
     public static final String VITA_3D_CHROME_VERTEX_SHADER =
             "uniform mat4 uVpMatrix;\n" +
@@ -699,8 +696,10 @@ public final class ShaderProgram {
             "uniform vec3 uEnvBot;\n" +
             "attribute vec3 aPos;\n" +
             "attribute vec3 aNormal;\n" +
-            "varying mediump vec4 vLitColor;\n" +
-            "varying mediump vec3 vLocalAndMode;\n" +
+            "varying mediump vec4 vBaseAlpha;\n" +
+            "varying mediump vec4 vEnvGloss;\n" +
+            "varying mediump vec4 vLightMode;\n" +
+            "varying mediump vec3 vLocalBevel;\n" +
             "void main() {\n" +
             "  vec3 objPos = aPos;\n" +
             "  vec3 localNormPos = aPos;\n" +
@@ -716,9 +715,11 @@ public final class ShaderProgram {
             "  vec4 wp = uModelMatrix * vec4(objPos, 1.0);\n" +
             "  gl_Position = uVpMatrix * wp;\n" +
             "  float mode = uChromeParams.x;\n" +
-            "  vLocalAndMode = vec3(localNormPos.xy, mode);\n" +
+            "  vBaseAlpha = uBaseColor;\n" +
             "  if (mode > 2.5) {\n" +
-            "    vLitColor = vec4(0.01, 0.03, 0.10, uBaseColor.a);\n" +
+            "    vEnvGloss = vec4(0.01, 0.03, 0.10, 0.0);\n" +
+            "    vLightMode = vec4(0.5, 0.5, mode, 0.0);\n" +
+            "    vLocalBevel = vec3(localNormPos.xy, 0.0);\n" +
             "    return;\n" +
             "  }\n" +
             "  vec3 c0 = normalize(uModelMatrix[0].xyz);\n" +
@@ -726,60 +727,70 @@ public final class ShaderProgram {
             "  vec3 c2 = normalize(uModelMatrix[2].xyz);\n" +
             "  vec3 N = normalize(c0 * aNormal.x + c1 * aNormal.y + c2 * aNormal.z);\n" +
             "  vec3 V = normalize(uCameraPos - wp.xyz);\n" +
-            "  float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);\n" +
-            "  float invV = 1.0 - ndv;\n" +
-            "  float fresnel = invV * invV * invV;\n" +
-            "  vec3 R = reflect(-V, N);\n" +
+            // Real PS Vita molded acrylic button curve: slightly dome flat front faces for cohesive Vita LUT reflection!
+            "  float bevelMask = (mode < 0.5) ? (1.0 - smoothstep(0.76, 0.96, abs(N.z))) : 0.0;\n" +
+            "  vec3 lutN = (mode < 0.5) ? normalize(N + vec3(localNormPos.x * 0.15, localNormPos.y * 0.36, 0.0) * (1.0 - bevelMask)) : N;\n" +
+            "  vec3 upRef = (abs(V.y) > 0.98) ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);\n" +
+            "  vec3 viewR = normalize(cross(upRef, V));\n" +
+            "  vec3 viewU = cross(V, viewR);\n" +
+            "  vec2 vn = vec2(dot(lutN, viewR), dot(lutN, viewU));\n" +
+            "  float vnLen = length(vn);\n" +
+            "  if (vnLen > 0.97) vn *= (0.97 / vnLen);\n" +
+            "  vec2 lightUv = vec2(vn.x * 0.5 + 0.5, 0.5 - vn.y * 0.5);\n" +
+            "  vec3 R = reflect(-V, lutN);\n" +
             "  vec3 envRefl = (R.y >= 0.0) ? mix(uEnvMid, uEnvTop, clamp(R.y * 1.2, 0.0, 1.0)) : mix(uEnvMid, uEnvBot, clamp(-R.y * 1.2, 0.0, 1.0));\n" +
-            "  vec3 L1 = normalize(vec3(-0.34, 0.80, 0.66));\n" +
-            "  vec3 H1 = normalize(L1 + V);\n" +
-            "  float diff = max(dot(N, L1), 0.0) * 0.44 + 0.62;\n" +
-            "  float nh = max(dot(N, H1), 0.0);\n" +
-            "  float nh4 = (nh * nh) * (nh * nh);\n" +
-            "  float spec1 = nh4 * nh4 * nh4;\n" +
-            "  if (mode > 1.5) {\n" +
-            "    vec3 col = mix(uBaseColor.rgb, vec3(0.90, 0.99, 1.0), fresnel * 0.65 + spec1 * 0.5);\n" +
-            "    float a = uBaseColor.a * (0.45 + 0.55 * fresnel + spec1 * 0.4);\n" +
-            "    vLitColor = vec4(clamp(col, 0.0, 1.0), clamp(a, 0.0, 1.0));\n" +
-            "    return;\n" +
-            "  }\n" +
-            "  if (mode > 0.5) {\n" +
-            "    float edgeRim = invV * invV * invV;\n" +
-            "    float sx = (N.x + 0.68) * 9.0;\n" +
-            "    float fineStreak = (1.0 / (1.0 + sx * sx)) * 0.72;\n" +
-            "    vec3 tint = mix(vec3(0.03, 0.07, 0.16), envRefl * 0.45, 0.30);\n" +
-            "    vec3 glassCol = mix(tint, vec3(0.88, 0.97, 1.0), clamp(edgeRim * 0.82 + fineStreak + spec1 * 0.70, 0.0, 1.0));\n" +
-            "    float alpha = clamp(uBaseColor.a * (0.14 + edgeRim * 0.74 + fineStreak * 0.48 + spec1 * 0.48), 0.0, 0.78);\n" +
-            "    vLitColor = vec4(clamp(glassCol, 0.0, 1.0), alpha);\n" +
-            "    return;\n" +
-            "  }\n" +
-            // Classic 2011 PS Vita glossy acrylic Gouraud button face + crisp bright upper bevel
-            "  float bevelMask = 1.0 - smoothstep(0.78, 0.97, abs(N.z));\n" +
-            "  float topSheen = smoothstep(0.04, 0.88, localNormPos.y) * (1.0 - bevelMask) * (0.10 + 0.14 * uChromeParams.y);\n" +
-            "  float vertGrad = 0.88 + 0.14 * localNormPos.y;\n" +
-            "  float hairlineRim = smoothstep(0.16, 0.82, bevelMask);\n" +
-            "  float topRim = smoothstep(0.15, 0.88, N.y) * bevelMask;\n" +
-            "  vec3 col = uBaseColor.rgb * vertGrad * (0.84 + 0.18 * diff);\n" +
-            "  col = mix(col, envRefl, (0.05 + fresnel * 0.16) * uChromeParams.y);\n" +
-            "  col += vec3(0.95, 0.99, 1.0) * (topSheen + topRim * 0.36 + spec1 * 0.26 * uChromeParams.y);\n" +
-            "  vec3 vitaEdgeCol = mix(vec3(0.76, 0.95, 1.0), uThemeGlow * 0.55 + vec3(0.45), 0.35);\n" +
-            "  col += vitaEdgeCol * hairlineRim * (0.28 + 0.36 * uChromeParams.z);\n" +
-            "  vLitColor = vec4(clamp(col, 0.0, 1.0), uBaseColor.a);\n" +
+            "  envRefl = mix(envRefl, uThemeGlow * 0.55 + vec3(0.42), 0.28);\n" +
+            "  vEnvGloss = vec4(envRefl, uChromeParams.y);\n" +
+            "  vLightMode = vec4(lightUv, mode, uChromeParams.z);\n" +
+            "  vLocalBevel = vec3(localNormPos.xy, bevelMask);\n" +
             "}\n";
 
     public static final String VITA_3D_CHROME_FRAGMENT_SHADER =
             "precision mediump float;\n" +
-            "varying mediump vec4 vLitColor;\n" +
-            "varying mediump vec3 vLocalAndMode;\n" +
+            "uniform sampler2D uVitaLightMap;\n" +
+            "varying mediump vec4 vBaseAlpha;\n" +
+            "varying mediump vec4 vEnvGloss;\n" +
+            "varying mediump vec4 vLightMode;\n" +
+            "varying mediump vec3 vLocalBevel;\n" +
             "void main() {\n" +
-            "  if (vLocalAndMode.z > 2.5) {\n" +
-            "    float r2 = dot(vLocalAndMode.xy, vLocalAndMode.xy);\n" +
+            "  float mode = vLightMode.z;\n" +
+            "  if (mode > 2.5) {\n" +
+            "    float r2 = dot(vLocalBevel.xy, vLocalBevel.xy);\n" +
             "    if (r2 > 1.0) discard;\n" +
             "    float s = 1.0 - smoothstep(0.05, 1.0, r2);\n" +
-            "    gl_FragColor = vec4(0.01, 0.03, 0.10, s * s * vLitColor.a);\n" +
+            "    gl_FragColor = vec4(0.01, 0.03, 0.10, s * s * vBaseAlpha.a);\n" +
             "    return;\n" +
             "  }\n" +
-            "  gl_FragColor = vLitColor;\n" +
+            "  vec4 lut = texture2D(uVitaLightMap, vLightMode.xy);\n" +
+            "  vec3 envRefl = vEnvGloss.rgb;\n" +
+            "  float gloss = vEnvGloss.a;\n" +
+            "  float rimBoost = vLightMode.w;\n" +
+            "  if (mode > 1.5) {\n" +
+            "    vec3 col = mix(vBaseAlpha.rgb, vec3(0.92, 0.99, 1.0), lut.a * 0.65 + lut.g * 0.55);\n" +
+            "    float a = vBaseAlpha.a * (0.45 + 0.55 * lut.a + lut.g * 0.35);\n" +
+            "    gl_FragColor = vec4(clamp(col, 0.0, 1.0), clamp(a, 0.0, 1.0));\n" +
+            "    return;\n" +
+            "  }\n" +
+            "  if (mode > 0.5) {\n" +
+            // Crystal Glass Tube: crisp cylindrical optical edge & longitudinal vertical specular streak from Vita LUT
+            "    float nx = vLightMode.x * 2.0 - 1.0;\n" +
+            "    float sx = (nx + 0.62) * 8.5;\n" +
+            "    float fineStreak = (1.0 / (1.0 + sx * sx)) * 0.72;\n" +
+            "    vec3 tint = mix(vec3(0.03, 0.07, 0.16), envRefl * 0.45, 0.30);\n" +
+            "    vec3 glassCol = mix(tint, vec3(0.90, 0.98, 1.0), clamp(lut.a * 0.85 + fineStreak + lut.g * 0.55, 0.0, 1.0));\n" +
+            "    float alpha = clamp(vBaseAlpha.a * (0.14 + lut.a * 0.76 + fineStreak * 0.48 + lut.g * 0.40), 0.0, 0.78);\n" +
+            "    gl_FragColor = vec4(clamp(glassCol, 0.0, 1.0), alpha);\n" +
+            "    return;\n" +
+            "  }\n" +
+            // Classic PS Vita LiveArea acrylic hardware pill/key using shared Spherical Lighting LUT!
+            "  float bevel = vLocalBevel.z;\n" +
+            "  vec3 col = vBaseAlpha.rgb * (0.82 + 0.24 * lut.r);\n" +
+            "  col = mix(col, envRefl, (0.05 + lut.a * 0.16) * gloss);\n" +
+            "  col += vec3(0.96, 0.99, 1.0) * (lut.g * (0.20 + 0.30 * gloss) * (1.0 - bevel * 0.35));\n" +
+            "  col += mix(vBaseAlpha.rgb, envRefl, 0.50) * (lut.b * 0.24);\n" +
+            "  vec3 edgeCol = mix(vec3(0.78, 0.95, 1.0), envRefl, 0.35);\n" +
+            "  col += edgeCol * (max(bevel * 0.75, lut.a) * (0.26 + 0.34 * rimBoost));\n" +
+            "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), vBaseAlpha.a);\n" +
             "}\n";
 
     public final int programId;

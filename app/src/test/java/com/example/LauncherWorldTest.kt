@@ -691,7 +691,23 @@ class LauncherWorldTest {
         assertEquals(LauncherWorld.PRIV_ACT_MANAGE, w.hitTestPrivateBar(LauncherWorld.PRIV_BAR_CX[1], LauncherWorld.PRIV_BAR_Y))
         assertEquals(LauncherWorld.PRIV_ACT_EXIT, w.hitTestPrivateBar(LauncherWorld.PRIV_BAR_CX[2], LauncherWorld.PRIV_BAR_Y))
 
+        // Returning from a launched app preserves Private Space bubbles & bottom Lock bar!
+        w.onReturnFromLaunchedApp()
+        repeat(15) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        assertTrue("Returning from an app must keep Private Space open", w.privateSpaceOpen)
+        assertTrue("Bottom Lock/Manage/Done bar must stay visible", w.privateSpaceAnimProgress > 0.9f)
+        assertEquals(4, w.visibleOrbCount)
+
+        // Pressing Home while already on launcher (returnToHomeRoot) cleanly exits Private Space AND rebuilds Home bubbles
+        w.returnToHomeRoot()
+        repeat(30) { w.step(0.016f, 0f, -1f, 0f, 0f, 0f) }
+        assertFalse(w.privateSpaceOpen)
+        for (i in 0 until w.visibleOrbCount) {
+            assertFalse("returnToHomeRoot must never leave stranded private bubbles", LauncherWorld.isPrivateAppIdx(w.orbAppIdx[i]))
+        }
+
         // Locking/closing Private Space restores normal public orbs with zero leakage
+        w.openPrivateSpace()
         w.closePrivateSpace()
         w.setPrivateCatalog(0, null)
         assertFalse(w.privateSpaceOpen)
